@@ -39,7 +39,7 @@ status: { visibility: 'technical' }
 
 **Filters on option fields are exact, not substring.** `select` / `radio` / `multiselect` / `reference` filters match the stored code or id exactly (`toner` never matches `toner_pad`); only text filters are substring. A stored "suits everything" value (`['all']`) needs `filter: { wildcard: 'all' }` on the field, never an extra filter option. See CRUD.md "Filters".
 
-**Picker / dialog filters: give `EntityFilters` a `filterKey`.** Without it, the dialog shares (and URL-syncs) the page list's filter state. A custom key never touches the URL unless `urlSync` is set. See CRUD.md "Filters" (URL sync).
+**Picker / dialog filters: give `EntityFilters` a `filterKey`.** Without it, the dialog shares (and URL-syncs) the page list's filter state. A custom key never touches the URL unless `urlSync` is set. See CRUD.md "Filters" (URL sync). Such a picker has no list applying the sort: pass `hideSort` (and `barSort: false` to its list hook).
 
 **Several forms on one record: give each a stable `formId`.** The auto-saved draft key includes it.
 
@@ -60,6 +60,8 @@ import { useController } from '@donotdev/crud';
 **Price field is structured:** `{ amount, currency, vatIncluded, discountPercent }`. Don't store computed discount amounts.
 
 **File uploads are deferred** - files upload on form submit, not on selection. Images show optimistic blob URLs.
+
+**`EntityFormRenderer` never shows internal values.** Technical fields (`id`, `createdAt`, owner ids such as `userId`) are not rendered, on create or edit; only a technical field made editable for the viewer's role (`editable: 'admin'`) is, as an input. `getFieldsForOperation` / `useEntityForm().fields` still return the read-only technical fields on edit (admins) for pages that lay out a metadata section themselves.
 
 **Generated fields are excluded from forms; computed fields are shown read-only.** Fields with `editable: 'generated'` (DB-generated columns) are left out of create and edit forms and never written. Fields with `editable: 'computed'` (UI-derived values) are shown read-only by `getFieldsForOperation` (`editable: false`, `written: true`), kept in form state and written by the default writer. Use `'generated'` for PostgreSQL `GENERATED ALWAYS` columns. Use `'computed'` for fields derived from other form values.
 

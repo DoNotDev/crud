@@ -37,6 +37,8 @@ export interface ResolvedExtension {
   entity: AnyEntity;
   /** Its reference field pointing at the extended record */
   field: string;
+  /** Which of the record's rows (equality filter, `{}`: its only row); set on insert */
+  where: Readonly<Record<string, string | number | boolean>>;
   /** The viewer may read it (`access.read`); otherwise it does not exist for them */
   readable: boolean;
   /** The viewer may insert / update it (`access.create` / `access.update`) */
@@ -45,9 +47,10 @@ export interface ResolvedExtension {
 }
 
 /** Fields never shown or written through an extension (the framework owns them). */
-function isOwnedField(ext: { field: string }, name: string): boolean {
+function isOwnedField(ext: Pick<ResolvedExtension, 'field' | 'where'>, name: string): boolean {
   return (
     name === ext.field ||
+    Object.hasOwn(ext.where, name) ||
     name === 'status' ||
     BACKEND_GENERATED_FIELD_NAMES.includes(
       name as (typeof BACKEND_GENERATED_FIELD_NAMES)[number]
@@ -57,8 +60,9 @@ function isOwnedField(ext: { field: string }, name: string): boolean {
 
 /**
  * Validate and resolve `extend` for a viewer. Throws on a key with `.`, a key
- * equal to a field of the extended entity, or a `field` that is not a reference
- * to the extended entity's collection.
+ * equal to a field of the extended entity, a `field` that is not a reference
+ * to the extended entity's collection, or a `where` key that is not another
+ * field of the extension entity.
  *
  * @param entity - The extended entity
  * @param extend - The extensions (`undefined`: none)
@@ -85,11 +89,20 @@ export function resolveExtensions(
         `extend.${key}: "${spec.field}" is not a reference of entity "${spec.entity.name}" to "${entity.collection}".`
       );
     }
+    const where = spec.where ?? {};
+    for (const name of Object.keys(where)) {
+      if (!(name in spec.entity.fields) || name === spec.field) {
+        throw new Error(
+          `extend.${key}.where: "${name}" is not a field of entity "${spec.entity.name}" (other than "${spec.field}").`
+        );
+      }
+    }
     const readable = hasRoleAccess(viewerRole, spec.entity.access.read);
     return {
       key,
       entity: spec.entity,
       field: spec.field,
+      where,
       readable,
       create: readable && hasRoleAccess(viewerRole, spec.entity.access.create),
       update: readable && hasRoleAccess(viewerRole, spec.entity.access.update),
@@ -103,7 +116,7 @@ export function extensionsSignature(
 ): string {
   if (!extend) return '';
   return Object.entries(extend)
-    .map(([key, spec]) => `${key}:${spec.entity.collection}:${spec.field}`)
+    .map(([key, spec]) => `${key}:${spec.entity.collection}:${spec.field}:${JSON.stringify(spec.where ?? {})}`)
     .join('|');
 }
 

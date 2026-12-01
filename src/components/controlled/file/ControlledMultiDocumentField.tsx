@@ -51,7 +51,9 @@ export function ControlledMultiDocumentField(
             multiple={true}
             maxFiles={options.maxFiles ?? 10}
             maxSize={fieldSpecific?.maxSize}
+            accept={fieldSpecific?.accept}
             storagePath={fieldSpecific?.storagePath}
+            private={fieldSpecific?.private}
           />
         );
       }}

@@ -2,8 +2,8 @@
 
 /**
  * @fileoverview Client side of the CRUD rules
- * @description What every client write site (`add` / `set` / `update` / `remove`, `bulk`,
- * `bulkAcross`) shares around the CRUD rules (`prepareCreate` / `prepareUpdate` /
+ * @description What every client write site (`add` / `set` / `update` / `remove`, `bulk`)
+ * shares around the CRUD rules (`prepareCreate` / `prepareUpdate` /
  * `prepareRemove`, core/schemas crud/):
  * - `storedRowsFor`: the stored row each update needs (the caller's, else the cache, else
  *   one read), so client and server run the same rule on the same record;

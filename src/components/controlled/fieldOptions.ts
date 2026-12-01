@@ -47,21 +47,20 @@ export function fieldInfo(
 }
 
 /**
- * Upload fields' `options.fieldSpecific` (`maxSize`, `storagePath`, plus `image` processing
- * options for image fields).
+ * Upload fields' `options.fieldSpecific` (`maxSize`, `storagePath`, `private` for file and
+ * document fields, plus `image` processing options for image fields).
  *
  * @param fieldConfig - Entity field of an upload type (file, image, document, ...)
  * @returns The field-specific options, `undefined` when absent
  */
 export function uploadFieldSpecific(fieldConfig: EntityField):
-  | (NonNullable<UIFieldOptions<'image'>['fieldSpecific']> & {
+  | (NonNullable<UIFieldOptions<'file'>['fieldSpecific']> & {
       image?: unknown;
     })
   | undefined {
-  // why: controlled fields receive EntityField<FieldType>, so fieldSpecific is the union of every type's shape; the registry only routes upload types here. `image` is read raw and validated by readImageProcessingOptions.
+  // why: controlled fields receive EntityField<FieldType>, so fieldSpecific is the union of every type's shape; the registry only routes upload types here. `image` is read raw and validated by readImageProcessingOptions; `private` is declared for file and document types only.
   return fieldConfig.options?.fieldSpecific as
-    | (UIFieldOptions<'image'>['fieldSpecific'] & { image?: unknown })
-    | undefined;
+    (UIFieldOptions<'file'>['fieldSpecific'] & { image?: unknown }) | undefined;
 }
 
 /**

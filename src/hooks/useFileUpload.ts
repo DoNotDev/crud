@@ -24,6 +24,7 @@ import {
   generateStandaloneFormId,
 } from '../stores/UploadStore';
 import type { FileEntry, UploadResult } from '../stores/UploadStore';
+import { isFileAccepted } from '../utils/fileStorage';
 
 /** Backwards-compatible alias */
 export type FileMetadata = FileEntry;
@@ -41,7 +42,11 @@ export interface UseFileUploadOptions {
   maxFiles?: number;
   /** Max file size in bytes (default: 10MB) */
   maxSize?: number;
-  /** Accepted MIME types (e.g., ['image/*'], ['application/pdf']) */
+  /**
+   * Accepted types, HTML `accept` syntax: MIME types, `type/*` families and `.ext`
+   * extensions; an entry may hold several, comma-separated (e.g. ['image/*,application/pdf']).
+   * Empty: every type.
+   */
   accept?: string[];
   /** Storage path prefix */
   storagePath?: string;
@@ -76,17 +81,8 @@ function validateFile(
   accept: string[],
   maxSize: number
 ): { valid: boolean; error?: string } {
-  if (accept.length > 0) {
-    const isAccepted = accept.some((pattern) => {
-      if (pattern.endsWith('/*')) {
-        const type = pattern.slice(0, -2);
-        return file.type.startsWith(type);
-      }
-      return file.type === pattern;
-    });
-    if (!isAccepted) {
-      return { valid: false, error: `File type ${file.type} not accepted` };
-    }
+  if (!isFileAccepted(file, accept)) {
+    return { valid: false, error: `File type ${file.type} not accepted` };
   }
 
   if (file.size > maxSize) {
@@ -99,7 +95,7 @@ function validateFile(
 
 /**
  * Extract URL signature from a value for comparison.
- * Works with Picture (fullUrl), FileAsset (url), or arrays of either.
+ * Works with Picture (fullUrl), FileAsset (public `url`, private `path`), or arrays of either.
  */
 function getValueSignature(value: unknown): string | null {
   if (!value) return null;
@@ -110,6 +106,7 @@ function getValueSignature(value: unknown): string | null {
         return (
           (item as Record<string, string>).fullUrl ??
           (item as Record<string, string>).url ??
+          (item as Record<string, string>).path ??
           ''
         );
       }
@@ -129,16 +126,18 @@ function valueToFileEntries(value: unknown): FileEntry[] {
     .filter((item) => {
       if (typeof item !== 'object' || item === null) return false;
       const record = item as Record<string, string>;
-      return record.fullUrl || record.url;
+      return record.fullUrl || record.url || record.path;
     })
     .map((item, index) => {
       const record = item as Record<string, string>;
+      // A private FileAsset has a storage path, no URL: no preview URL for it
       const url = record.fullUrl ?? record.url ?? '';
+      const key = url || record.path || '';
       const thumbUrl = record.thumbUrl ?? url;
       const filename =
-        record.filename ?? url.split('/').pop()?.split('?')[0] ?? 'existing';
+        record.filename ?? key.split('/').pop()?.split('?')[0] ?? 'existing';
       return {
-        id: `${generateStableId(url)}-existing-${index}`,
+        id: `${generateStableId(key)}-existing-${index}`,
         file: new File([], filename),
         previewURL: thumbUrl || url,
         status: 'complete' as const,

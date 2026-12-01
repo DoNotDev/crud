@@ -87,7 +87,9 @@ import {
   ImagePlaceholder,
   LIST_THUMBNAIL_SIZE,
 } from './components/DisplayThumbnail';
+import { PrivateFileLink } from './components/fields/display/PrivateFileLink';
 import { translateLabel } from './forms/utils/translateFieldLabel';
+import { isPrivateFileAsset } from './utils/fileStorage';
 import { sanitizeHtml } from './utils/sanitizeHtml';
 
 // Heavy editors load on first render in a form, not with the module: importing any
@@ -489,32 +491,44 @@ const displayFormatters: Record<string, DisplayFormatter> = {
     return (
       <Stack gap="tight">
         {/* eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: field value type is erased at registry dispatch (FieldType) */}
-        {value.map((file: any, i) => (
-          <a
-            key={i}
-            href={sanitizeHref(file.url || file)}
-            target="_blank"
-            rel="noopener noreferrer"
-            style={{
-              color: 'var(--primary)',
-              textDecoration: 'none',
-              display: 'flex',
-              alignItems: 'center',
-              fontSize: 'var(--font-size-sm)',
-            }}
-          >
-            {file.filename || `File ${i + 1}`}
-            {file.size && (
-              <Text
-                level="caption"
-                variant="muted"
-                style={{ marginLeft: 'var(--gap-sm)' }}
-              >
-                ({Math.round(file.size / 1024)} KB)
-              </Text>
-            )}
-          </a>
-        ))}
+        {value.map((file: any, i) => {
+          const content = (
+            <>
+              {file.filename || `File ${i + 1}`}
+              {file.size && (
+                <Text
+                  level="caption"
+                  variant="muted"
+                  style={{ marginLeft: 'var(--gap-sm)' }}
+                >
+                  ({Math.round(file.size / 1024)} KB)
+                </Text>
+              )}
+            </>
+          );
+          // Private file: signed URL on click, never a permanent link
+          return isPrivateFileAsset(file) ? (
+            <PrivateFileLink key={i} asset={file} layout="list">
+              {content}
+            </PrivateFileLink>
+          ) : (
+            <a
+              key={i}
+              href={sanitizeHref(file.url || file)}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{
+                color: 'var(--primary)',
+                textDecoration: 'none',
+                display: 'flex',
+                alignItems: 'center',
+                fontSize: 'var(--font-size-sm)',
+              }}
+            >
+              {content}
+            </a>
+          );
+        })}
       </Stack>
     );
   },
@@ -526,32 +540,44 @@ const displayFormatters: Record<string, DisplayFormatter> = {
     return (
       <Stack gap="tight">
         {/* eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: field value type is erased at registry dispatch (FieldType) */}
-        {value.map((file: any, i) => (
-          <a
-            key={i}
-            href={sanitizeHref(file.url || file)}
-            target="_blank"
-            rel="noopener noreferrer"
-            style={{
-              color: 'var(--primary)',
-              textDecoration: 'none',
-              display: 'flex',
-              alignItems: 'center',
-              fontSize: 'var(--font-size-sm)',
-            }}
-          >
-            {file.filename || `File ${i + 1}`}
-            {file.size && (
-              <Text
-                level="caption"
-                variant="muted"
-                style={{ marginLeft: 'var(--gap-sm)' }}
-              >
-                ({Math.round(file.size / 1024)} KB)
-              </Text>
-            )}
-          </a>
-        ))}
+        {value.map((file: any, i) => {
+          const content = (
+            <>
+              {file.filename || `File ${i + 1}`}
+              {file.size && (
+                <Text
+                  level="caption"
+                  variant="muted"
+                  style={{ marginLeft: 'var(--gap-sm)' }}
+                >
+                  ({Math.round(file.size / 1024)} KB)
+                </Text>
+              )}
+            </>
+          );
+          // Private file: signed URL on click, never a permanent link
+          return isPrivateFileAsset(file) ? (
+            <PrivateFileLink key={i} asset={file} layout="list">
+              {content}
+            </PrivateFileLink>
+          ) : (
+            <a
+              key={i}
+              href={sanitizeHref(file.url || file)}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{
+                color: 'var(--primary)',
+                textDecoration: 'none',
+                display: 'flex',
+                alignItems: 'center',
+                fontSize: 'var(--font-size-sm)',
+              }}
+            >
+              {content}
+            </a>
+          );
+        })}
       </Stack>
     );
   },
@@ -563,13 +589,8 @@ const displayFormatters: Record<string, DisplayFormatter> = {
     const url = typeof value === 'string' ? value : value.url;
     const name =
       typeof value === 'string' ? 'View file' : value.filename || 'View file';
-    return (
-      <a
-        href={url}
-        target="_blank"
-        rel="noopener noreferrer"
-        style={{ color: 'var(--primary)', textDecoration: 'none' }}
-      >
+    const content = (
+      <>
         {name}
         {typeof value === 'object' && value.size && (
           <span
@@ -581,6 +602,24 @@ const displayFormatters: Record<string, DisplayFormatter> = {
             ({Math.round(value.size / 1024)} KB)
           </span>
         )}
+      </>
+    );
+    // Private file: signed URL on click, never a permanent link
+    if (isPrivateFileAsset(value)) {
+      return (
+        <PrivateFileLink asset={value} layout="inline">
+          {content}
+        </PrivateFileLink>
+      );
+    }
+    return (
+      <a
+        href={url}
+        target="_blank"
+        rel="noopener noreferrer"
+        style={{ color: 'var(--primary)', textDecoration: 'none' }}
+      >
+        {content}
       </a>
     );
   },
@@ -592,13 +631,8 @@ const displayFormatters: Record<string, DisplayFormatter> = {
     const url = typeof value === 'string' ? value : value.url;
     const name =
       typeof value === 'string' ? 'View file' : value.filename || 'View file';
-    return (
-      <a
-        href={url}
-        target="_blank"
-        rel="noopener noreferrer"
-        style={{ color: 'var(--primary)', textDecoration: 'none' }}
-      >
+    const content = (
+      <>
         {name}
         {typeof value === 'object' && value.size && (
           <span
@@ -610,6 +644,24 @@ const displayFormatters: Record<string, DisplayFormatter> = {
             ({Math.round(value.size / 1024)} KB)
           </span>
         )}
+      </>
+    );
+    // Private file: signed URL on click, never a permanent link
+    if (isPrivateFileAsset(value)) {
+      return (
+        <PrivateFileLink asset={value} layout="inline">
+          {content}
+        </PrivateFileLink>
+      );
+    }
+    return (
+      <a
+        href={url}
+        target="_blank"
+        rel="noopener noreferrer"
+        style={{ color: 'var(--primary)', textDecoration: 'none' }}
+      >
+        {content}
       </a>
     );
   },

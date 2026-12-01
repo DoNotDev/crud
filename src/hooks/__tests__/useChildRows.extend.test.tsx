@@ -14,12 +14,24 @@ import { useChildRows } from '../useChildRows';
 // 1:1 extensions (`extend`): a record split across two tables read, edited and
 // saved as one, in useChildRows and useEntityForm.
 
+type Ops = {
+  inserts?: Array<Record<string, unknown>>;
+  updates?: Array<{ id: string; patch: Record<string, unknown> }>;
+  deletes?: string[];
+};
+
 const { list, service } = vi.hoisted(() => ({
   list: { items: [] as Array<Record<string, unknown> & { id: string }> },
   service: {
     offers: [] as Array<Record<string, unknown> & { id: string }>,
     query: vi.fn(),
-    bulkAcross: vi.fn(async () => ({ results: {} })),
+    // A server: every row written, inserts get server ids (`srv-1`, ...).
+    bulk: vi.fn(async (_collection: string, ops: Ops, _schemas?: unknown, _options?: unknown) => ({
+      insertedIds: (ops.inserts ?? []).map((_row, index) => `srv-${index + 1}`),
+      updatedIds: (ops.updates ?? []).map((update) => update.id),
+      deletedIds: ops.deletes ?? [],
+      failed: [] as Array<{ op: string; id?: string; index?: number; error: string }>,
+    })),
     invalidateCollection: vi.fn(async () => {}),
   },
 }));
@@ -43,7 +55,6 @@ vi.mock('../../useCrudList', () => ({
 vi.mock('../../useCrud', () => ({
   EMPTY_OPTIMISTIC: {},
   getCrudServiceInstance: () => service,
-  useCrud: () => ({ bulk: vi.fn() }),
 }));
 
 const listOptions: unknown[] = [];
@@ -71,7 +82,7 @@ beforeEach(() => {
   service.query.mockImplementation(async (_collection: string, options: { where: Array<{ value: string[] }> }) => ({
     items: service.offers.filter((offer) => options.where[0]!.value.includes(String(offer.productId))),
   }));
-  service.bulkAcross.mockClear();
+  service.bulk.mockClear();
   useFormStore.setState({ drafts: {}, forms: {}, openRecords: [], childEdits: {}, childWriters: {}, childDrafts: {} });
   localStorage.clear();
 });
@@ -116,15 +127,36 @@ describe('useChildRows extend', () => {
     expect(result.current.items[0]).toMatchObject({ offer: { price: 12 }, 'offer.price': 12 });
     expect(() => result.current.update('p1', { 'secret.cost': 1 })).toThrow(/not writable/);
     await act(async () => { await result.current.save(); });
-    const [batches] = service.bulkAcross.mock.calls[0] as unknown as [Array<Record<string, unknown>>];
-    expect(batches).toEqual([
-      expect.objectContaining({
-        collection: 'product_offers',
-        updates: [{ id: 'o1', patch: { price: 12 } }],
-        inserts: [expect.objectContaining({ productId: 'p2', price: 4 })],
-      }),
-    ]);
+    // No product field changed: only the extension's write.
+    expect(service.bulk).toHaveBeenCalledOnce();
+    expect(service.bulk.mock.calls[0]![0]).toBe('product_offers');
+    expect(service.bulk.mock.calls[0]![1]).toEqual({
+      updates: [{ id: 'o1', patch: { price: 12 } }],
+      inserts: [expect.objectContaining({ productId: 'p2', price: 4 })],
+    });
+    expect(service.bulk.mock.calls[0]![1].inserts![0]).not.toHaveProperty('id');
     expect(result.current.hasEdits).toBe(false);
+  });
+
+  it('a refused extension keeps its edits and its cell is marked; the other rows are saved', async () => {
+    service.bulk.mockImplementationOnce(async (_collection: string, ops: Ops) => ({
+      insertedIds: (ops.inserts ?? []).map((_row, index) => `srv-${index + 1}`),
+      updatedIds: [],
+      deletedIds: [],
+      failed: [{ op: 'update', id: 'o1', error: 'raw backend text' }],
+    }));
+    const { result } = renderHook(() => useChildRows(productEntity, undefined, { viewerRole: 'admin', extend }), { wrapper });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => {
+      result.current.update('p1', { 'offer.price': 12 });
+      result.current.update('p2', { 'offer.price': 4 });
+    });
+    let outcome: unknown;
+    await act(async () => { outcome = await result.current.save(); });
+    expect(outcome).toEqual({ saved: 1, refused: 1, skipped: 0 });
+    expect(result.current.edits.changes).toEqual({ p1: { 'offer.price': 12 } });
+    expect(result.current.errors['p1']!['offer.price']).toContain('form.saveFailed');
+    expect(JSON.stringify(result.current.errors)).not.toContain('raw backend text');
   });
 });
 
@@ -148,40 +180,37 @@ describe('useEntityForm extend', () => {
     expect(names.some((name) => name.startsWith('secret.'))).toBe(false);
   });
 
-  it('default writer: record update + extension update in one bulkAcross', async () => {
+  it('default writer: the record update, then the extension update', async () => {
     const { result } = mountForm({ id: 'p1', name: 'Toner' });
     await waitFor(() => expect(result.current.getValues()).toMatchObject({ offer: { price: 10 } }));
     act(() => { result.current.setValue('offer.price' as never, 15 as never); });
     await act(async () => { await result.current.handleSubmit()(); });
-    const [batches] = service.bulkAcross.mock.calls[0] as unknown as [Array<Record<string, unknown>>];
-    expect(batches[0]).toMatchObject({ collection: 'products', updates: [{ id: 'p1', patch: { name: 'Toner' } }] });
-    expect(batches[1]).toMatchObject({ collection: 'product_offers', updates: [{ id: 'o1', patch: { price: 15 } }] });
+    expect(service.bulk.mock.calls.map(([collection]) => collection)).toEqual(['products', 'product_offers']);
+    expect(service.bulk.mock.calls[0]![1]).toMatchObject({ updates: [{ id: 'p1', patch: { name: 'Toner' } }] });
+    expect(service.bulk.mock.calls[1]![1]).toMatchObject({ updates: [{ id: 'o1', patch: { price: 15 } }] });
   });
 
-  it('inserts a missing extension; on create after the record (pre-minted id)', async () => {
+  it('inserts a missing extension; on create linked to the id the server assigned', async () => {
     const edit = mountForm({ id: 'p2', name: 'Cream' });
     await waitFor(() => expect(edit.result.current.getValues()).toHaveProperty('offer'));
     act(() => { edit.result.current.setValue('offer.price' as never, 7 as never); });
     await act(async () => { await edit.result.current.handleSubmit()(); });
-    const [editBatches] = service.bulkAcross.mock.calls[0] as unknown as [Array<Record<string, unknown>>];
-    expect(editBatches[1]).toMatchObject({ collection: 'product_offers', inserts: [{ productId: 'p2', price: 7 }] });
-    expect(editBatches[1]).not.toHaveProperty('dependsOn');
+    expect(service.bulk.mock.calls[1]!.slice(0, 2)).toMatchObject(['product_offers', { inserts: [{ productId: 'p2', price: 7 }] }]);
     edit.unmount();
+    service.bulk.mockClear();
 
     const create = mountForm(null);
     act(() => {
       create.result.current.setValue('name' as never, 'Serum' as never);
       create.result.current.setValue('offer.price' as never, 3 as never);
     });
-    await act(async () => { await create.result.current.handleSubmit()(); });
-    const [createBatches] = service.bulkAcross.mock.calls[1] as unknown as [Array<Record<string, Array<Record<string, unknown>>>>];
-    const newId = createBatches[0]!.inserts![0]!.id;
-    expect(typeof newId).toBe('string');
-    expect(createBatches[1]).toMatchObject({
-      collection: 'product_offers',
-      inserts: [{ productId: newId, price: 3 }],
-      dependsOn: ['products'],
-    });
+    let written: unknown;
+    await act(async () => { written = await create.result.current.handleSubmit()(); });
+    expect(service.bulk.mock.calls[0]![0]).toBe('products');
+    expect(service.bulk.mock.calls[0]![1].inserts![0]).not.toHaveProperty('id');
+    expect(service.bulk.mock.calls[1]!.slice(0, 2)).toMatchObject(['product_offers', { inserts: [{ productId: 'srv-1', price: 3 }] }]);
+    expect(service.bulk.mock.calls[1]![1].inserts![0]).not.toHaveProperty('id');
+    expect(written).toEqual({ id: 'srv-1' });
   });
 
   it('validates extension fields with the record (a missing extension, inserted, against its create rules)', async () => {
@@ -193,59 +222,54 @@ describe('useEntityForm extend', () => {
     expect(result.current.formState.errors).toHaveProperty('offer.price');
   });
 
-  it('app writer: pendingWrites() carries the extension; unread → explicit error', async () => {
+  it('app writer: writePending() writes the extension; an app writing it itself need not call it', async () => {
     const { result } = mountForm({ id: 'p1', name: 'Toner' });
     await waitFor(() => expect(result.current.getValues()).toMatchObject({ offer: { price: 10 } }));
-    let writes: unknown;
     await act(async () => {
-      await result.current.handleSubmit(async () => { writes = result.current.pendingWrites(); })();
+      await result.current.handleSubmit(async () => { await result.current.writePending(); })();
     });
-    // The update carries the stored extension row (the CRUD update rules run on it).
-    expect(writes).toEqual([expect.objectContaining({
-      collection: 'product_offers',
-      updates: [{ id: 'o1', patch: { price: 10 }, stored: expect.objectContaining({ id: 'o1', price: 10 }) }],
-    })]);
-    await act(async () => {
-      await expect(result.current.handleSubmit(async () => {})()).rejects.toThrow();
-    });
+    expect(service.bulk.mock.calls[0]!.slice(0, 2)).toMatchObject(['product_offers', { updates: [{ id: 'o1', patch: { price: 10 } }] }]);
+    service.bulk.mockClear();
+    await act(async () => { await result.current.handleSubmit(async () => {})(); });
+    expect(service.bulk).not.toHaveBeenCalled();
   });
 });
 
-describe('deterministic minted ids', () => {
-  const mountForm = (record: { id: string; name: string } | null) =>
-    renderHook(() => useEntityForm(productEntity, {
+describe('create retried after a refused extension', () => {
+  it('updates the record the first try wrote, never inserts it twice', async () => {
+    const refusedOffer = async (_collection: string, ops: Ops) => ({
+      insertedIds: [] as string[],
+      updatedIds: [] as string[],
+      deletedIds: [] as string[],
+      failed: (ops.inserts ?? []).map((_row, index) => ({ op: 'insert', index, error: 'denied' })),
+    });
+    const { result } = renderHook(() => useEntityForm(productEntity, {
       formId: 'product',
-      operation: record ? 'edit' : 'create',
-      ...(record && { defaultValues: record }),
+      operation: 'create',
       viewerRole: 'admin',
       successPath: null,
       extend,
     }), { wrapper });
-
-  it('pendingWrites() returns the same extension insert id on every call', async () => {
-    const { result } = mountForm({ id: 'p2', name: 'Cream' });
-    await waitFor(() => expect(result.current.getValues()).toHaveProperty('offer'));
-    const first = result.current.pendingWrites();
-    const second = result.current.pendingWrites();
-    expect(first[0]!.inserts![0]!.id).toBeDefined();
-    expect(second).toEqual(first);
-  });
-
-  it('a retried create sends the same ids; success releases them', async () => {
-    useFormStore.setState({ mintedIds: {} });
-    service.bulkAcross.mockRejectedValueOnce(new Error('timeout'));
-    const { result } = mountForm(null);
     act(() => {
       result.current.setValue('name' as never, 'Serum' as never);
       result.current.setValue('offer.price' as never, 3 as never);
     });
+    // First try: the product is written (srv-1), its offer refused.
+    service.bulk
+      .mockImplementationOnce(async (_collection: string, ops: Ops) => ({
+        insertedIds: (ops.inserts ?? []).map(() => 'srv-1'),
+        updatedIds: [],
+        deletedIds: [],
+        failed: [],
+      }))
+      .mockImplementationOnce(refusedOffer);
     await act(async () => {
-      await expect(result.current.handleSubmit()()).rejects.toThrow('timeout');
+      await expect(result.current.handleSubmit()()).rejects.toThrow();
     });
+    service.bulk.mockClear();
     await act(async () => { await result.current.handleSubmit()(); });
-    const calls = service.bulkAcross.mock.calls as unknown as Array<[Array<{ inserts: Array<{ id: string }> }>]>;
-    const [failed, retried] = calls.slice(-2).map(([batches]) => batches.map((batch) => batch.inserts[0]!.id));
-    expect(retried).toEqual(failed);
-    expect(useFormStore.getState().mintedIds).toEqual({});
+    expect(service.bulk.mock.calls[0]!.slice(0, 2)).toMatchObject(['products', { updates: [{ id: 'srv-1' }] }]);
+    expect(service.bulk.mock.calls[0]![1]).not.toHaveProperty('inserts');
+    expect(service.bulk.mock.calls[1]!.slice(0, 2)).toMatchObject(['product_offers', { inserts: [{ productId: 'srv-1', price: 3 }] }]);
   });
 });

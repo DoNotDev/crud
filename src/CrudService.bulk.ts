@@ -488,14 +488,16 @@ export async function bulkImpl<T extends Record<string, unknown>>(
         result.deletedIds.length >
       0;
     if (result.failed.length > 0) {
-      const i18n = getI18nInstance();
-      toast(
-        'error',
-        i18n.t('messages.bulkPartialError', {
-          ns: 'crud',
-          count: result.failed.length,
-        })
-      );
+      if (options?.showErrorToast !== false) {
+        const i18n = getI18nInstance();
+        toast(
+          'error',
+          i18n.t('messages.bulkPartialError', {
+            ns: 'crud',
+            count: result.failed.length,
+          })
+        );
+      }
     } else if (anySucceeded && shouldShowSuccessToast(self, options)) {
       const i18n = getI18nInstance();
       const entityName = getEntityName(collection);

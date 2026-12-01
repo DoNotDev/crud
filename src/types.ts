@@ -16,9 +16,6 @@
 
 import type {
   AnyEntity,
-  BulkAcrossBatch,
-  BulkAcrossOptions,
-  BulkAcrossResult,
   BulkOperations,
   BulkResult,
   CrudCreateInput,
@@ -84,12 +81,29 @@ export type FilterState = Record<
   string | string[] | { min?: string; max?: string }
 >;
 
+/** A sort the visitor chose: entity field and direction. */
+export interface CrudSortChoice {
+  field: string;
+  direction: 'asc' | 'desc';
+}
+
 /**
- * Collection UI state (filters, favorites toggle)
+ * A sort the app computes itself (EntityFilters `extraSorts`), e.g. a price read from another
+ * table: `field` is not an entity field (the list hooks never send it to the database), `label`
+ * is the translated option text.
+ */
+export interface CrudExtraSort extends CrudSortChoice {
+  label: string;
+}
+
+/**
+ * Collection UI state (filters, sort, favorites toggle)
  * Persists across navigation
  */
 export interface CollectionUIState {
   filters: FilterState;
+  /** Sort the visitor chose in the filters bar (`EntityFilters`); absent = nothing chosen yet */
+  sort?: CrudSortChoice;
   showFavoritesOnly: boolean;
   /** Persisted items-per-page preference (survives navigation) */
   pageSize?: number;
@@ -147,6 +161,7 @@ export interface CrudActions {
 
   // UI state (filters, favorites, pageSize) - persists across navigation
   setFilters: (collection: string, filters: FilterState) => void;
+  setSort: (collection: string, sort: CrudSortChoice) => void;
   setShowFavoritesOnly: (collection: string, show: boolean) => void;
   setPageSize: (collection: string, pageSize: number) => void;
   getFilters: (collection: string) => FilterState;
@@ -246,6 +261,15 @@ export interface MutationOptions {
    * - undefined: use global setting (hideSuccessToasts)
    */
   showSuccessToast?: boolean;
+  /**
+   * `false`: no error toast for a failed `add` and for the rows a `bulk` reports
+   * refused (the caller reports them, e.g. one summary for a save made of several
+   * writes, or a background write the visitor never asked for). A failed `add` is
+   * then not logged either: it is thrown (its code, the backend's message in
+   * `details.originalMessage`) for the caller to log once. Default: shown.
+   * @since 0.3.9
+   */
+  showErrorToast?: boolean;
   /**
    * The collection's read schema (`useCrud` passes it): the stored row a write
    * returns is filtered with it for the requester's role before it is cached.
@@ -355,18 +379,6 @@ export interface CrudServiceInterface {
     },
     options?: MutationOptions
   ): Promise<BulkResult>;
-
-  /**
-   * Cross-collection bulk write. Legacy execution is ordered but not atomic.
-   * Atomic execution requires an adapter capability and rejects without writing when unsupported.
-   *
-   * @throws {BulkCollisionError} Id collision within a single batch.
-   * @throws {BulkAcrossCycleError} `dependsOn` contains a cycle.
-   */
-  bulkAcross(
-    batches: BulkAcrossBatch[],
-    options?: BulkAcrossOptions
-  ): Promise<BulkAcrossResult>;
 
   // Subscriptions (with cache sync)
   subscribe<T>(

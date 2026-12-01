@@ -21,7 +21,12 @@ import { useEntityForm } from '../useEntityForm';
 
 const { service } = vi.hoisted(() => ({
   service: {
-    bulkAcross: vi.fn(async () => ({ results: {} })),
+    bulk: vi.fn(async (_collection: string, ops: { inserts?: unknown[]; updates?: Array<{ id: string }> }, _schemas?: unknown, _options?: unknown) => ({
+      insertedIds: (ops.inserts ?? []).map((_row, index) => `srv-${index + 1}`),
+      updatedIds: (ops.updates ?? []).map((update) => update.id),
+      deletedIds: [] as string[],
+      failed: [] as Array<{ op: string; error: string }>,
+    })),
     invalidateCollection: vi.fn(async () => {}),
   },
 }));
@@ -49,7 +54,7 @@ function mount(defaultValues: Record<string, unknown> = record) {
 beforeEach(() => {
   useFormStore.setState({ drafts: {}, forms: {} });
   localStorage.clear();
-  service.bulkAcross.mockClear();
+  service.bulk.mockClear();
 });
 afterEach(() => {
   cleanup();
@@ -86,19 +91,8 @@ describe('useEntityForm projection', () => {
     const { result } = mount();
     act(() => { result.current.setValue('total' as never, 4 as never); });
     await act(async () => { await result.current.handleSubmit()(); });
-    const [batches] = service.bulkAcross.mock.calls[0] as unknown as [Array<{ updates: Array<{ patch: Record<string, unknown> }> }>];
-    expect(batches[0]!.updates[0]!.patch).toEqual({ title: 'T', titleI18n: { fr: 'T fr' }, total: 4 });
-  });
-
-  // Regression: the resolver validated with the stored status (defaultValues.status)
-  // while bulkAcross picked the schema from its caches only: a stored draft not in
-  // the caches was validated with the update schema on write.
-  // The writer passes the stored row (`stored`; `storedStatus` is no longer read).
-  it('default writer passes the stored status the resolver validated with', async () => {
-    const { result } = mount({ ...record, status: 'draft' });
-    await act(async () => { await result.current.handleSubmit()(); });
-    const [batches] = service.bulkAcross.mock.calls[0] as unknown as [Array<{ updates: Array<{ stored?: Record<string, unknown> | null }> }>];
-    expect(batches[0]!.updates[0]!.stored?.status).toBe('draft');
+    const ops = service.bulk.mock.calls[0]![1] as { updates: Array<{ patch: Record<string, unknown> }> };
+    expect(ops.updates[0]!.patch).toEqual({ title: 'T', titleI18n: { fr: 'T fr' }, total: 4 });
   });
 
   it('passes onValid the written fields only', async () => {
@@ -166,8 +160,9 @@ describe('useEntityForm projection', () => {
     }));
     expect(result.current.getValues()).not.toHaveProperty('status');
     await act(async () => { await result.current.handleSubmit()(); });
-    const [batches] = service.bulkAcross.mock.calls[0] as unknown as [Array<{ inserts: Array<Record<string, unknown>> }>];
-    expect(batches[0]!.inserts[0]).toMatchObject({ title: 'New', status: 'draft' });
+    const ops = service.bulk.mock.calls[0]![1] as { inserts: Array<Record<string, unknown>> };
+    expect(ops.inserts[0]).toMatchObject({ title: 'New', status: 'draft' });
+    expect(ops.inserts[0]).not.toHaveProperty('id');
   });
 });
 

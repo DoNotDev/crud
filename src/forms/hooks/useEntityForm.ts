@@ -39,11 +39,9 @@ import type {
 } from 'react-hook-form';
 
 import { toast, ToastAction } from '@donotdev/components';
-import { createSchemas, statusOf, useTranslation } from '@donotdev/core';
+import { statusOf, useAppConfig, useTranslation } from '@donotdev/core';
 import type {
   AnyEntity,
-  BulkAcrossBatch,
-  BulkAcrossResult,
   EntityExtensions,
   FieldOperation,
   FormValues,
@@ -52,7 +50,7 @@ import type {
 
 import {
   childRowsKey,
-  extensionMintKey,
+  NEW_RECORD_ID,
   useFormStore,
   useFormStatus,
   useUploadProgress,
@@ -61,11 +59,11 @@ import type { ChildRowEdits, ChildRowsWriter } from '../../stores';
 import { useExtensionRows } from '../../hooks/useExtensionRows';
 import { getCrudServiceInstance } from '../../useCrud';
 import {
+  bulkSchemasOf,
   hasChildEdits,
-  mergeBatches,
   pickFields,
-  rebaseChildEdits,
   schemasOf,
+  settleChildEdits,
   writableFields,
 } from '../childRows';
 import {
@@ -88,10 +86,12 @@ import type {
   EntityFormReturn,
   EntityFormState,
   EntityFormSubmitOptions,
+  EntityFormWriteResult,
 } from '../types';
 import { injectScope } from '../../utils/scopeUtils';
 import { getFieldsForOperation, translateFieldLabel } from '../utils';
 import { createConditionAwareResolver, getFormConditionStates } from '../utils/conditionAwareResolver';
+import { refusalMessage } from '../utils/refusalMessage';
 import {
   buildInitialFromRecord,
   buildSchemaDefaults,
@@ -99,6 +99,12 @@ import {
 
 /** Draft extras key of the joined child rows' edits: `{ [collection]: { [field]: edits } }`. */
 const CHILD_ROWS_EXTRA = '@childRows';
+
+/**
+ * Draft extras key of the edits of child rows of joined rows (a grandchild list):
+ * `{ [rowId]: { [collection]: { [field]: edits } } }`.
+ */
+const NESTED_CHILD_ROWS_EXTRA = '@nestedChildRows';
 
 /** Draft extras key of the stored row the edit started from (`form.record`). */
 const RECORD_EXTRA = '@record';
@@ -120,8 +126,10 @@ interface JoinedRows {
   key: string;
   /** The child collection (from the key) */
   collection: string;
-  /** The child's field pointing at this record (from the key) */
+  /** The child's field pointing at its parent (from the key) */
   field: string;
+  /** Its parent: this record, or a row of another joined list (from the key) */
+  recordId: string;
   /** How it validates and writes (registered by its useChildRows) */
   writer: ChildRowsWriter;
   /** Its unsaved edits */
@@ -244,10 +252,13 @@ function stripBlobUrls(data: unknown): unknown {
  * `successPath: null` to stay.
  *
  * `handleSubmit()` without `onValid` uses the default writer: the record
- * (update, or add on create) with the fields the form writes, plus the child
- * rows joined to this form (`useChildRows` / a nested `EntityList`), in one
- * `bulkAcross`. With `onValid`, write the joined rows from `form.pendingWrites()`
- * (the submit fails explicitly when joined rows have edits and it was not read).
+ * (update, or insert on create: the server assigns the id) with the fields the
+ * form writes, then `form.writePending()`: its 1:1 extensions and the child rows
+ * joined to this form (`useChildRows` / a nested `EntityList`), each written
+ * with `bulk`, saving as much as it can (refused rows keep their edits, their
+ * cells marked; the submit then fails with the count). It resolves the record
+ * id. With `onValid`, write the record, then `await form.writePending({ recordId })`
+ * (the submit fails explicitly when joined rows have edits and it was not called).
  *
  * @template E - Entity type from defineEntity()
  * @template Op - Form operation (`options.operation`; both when not given)
@@ -306,10 +317,13 @@ export function useEntityForm<
     [entity, extendSignature, viewerRole]
   );
 
+  // The app's own database errors (`publish_blocked`) in the form's message.
+  const errorsNamespace = useAppConfig().crud?.errorsNamespace;
   const { t: entityT } = useTranslation([
     entity.namespace,
     'crud',
     ...extensions.map((ext) => ext.entity.namespace),
+    ...(errorsNamespace ? [errorsNamespace] : []),
   ]);
   const t = tProp ?? entityT;
 
@@ -344,7 +358,7 @@ export function useEntityForm<
   const recordDefaults = defaultValues as Record<string, unknown> | undefined;
   // Status the form starts from: the stored row's (edit) or the caller's default
   // (create); a status the viewer may not edit is not in form state. The resolver
-  // and the default writer's bulkAcross both read it (same write schema).
+  // and the default writer both read it (same write schema).
   const baseStatus = statusOf(recordDefaults);
   // Fields the form writes (form state, local draft, default writer payload).
   const ownWritten = useMemo(
@@ -606,23 +620,29 @@ export function useEntityForm<
   const hasLoadedDraft = useRef(false);
 
   // Child rows of the edited record join this form (useChildRows): their edits
-  // live in FormStore under this form's key and are saved in its draft.
+  // live in FormStore under this form's key and are saved in its draft. A create
+  // form is open on NEW_RECORD_ID: its rows are written after the record, with
+  // the id the server assigned.
   const formKey = useId();
-  const openRecordId = operation === 'edit' ? documentId : undefined;
-  /** Store keys of this record's joined lists (`[key, collection, field]`) in an entries map. */
-  const ownKeys = (entries: Record<string, unknown>): Array<[string, string, string]> => {
+  const openRecordId = operation === 'edit' ? documentId : NEW_RECORD_ID;
+  /**
+   * Store keys of the lists joined to this form (`[key, collection, field, recordId]`)
+   * in an entries map: this record's child lists, and the lists of their rows' own
+   * child rows (`recordId` = that row).
+   */
+  const ownKeys = (entries: Record<string, unknown>): Array<[string, string, string, string]> => {
     if (!openRecordId) return [];
     return Object.keys(entries).flatMap((key) => {
       const [owner, recordId, collection, field] = key.split('\u0000');
-      return owner === formKey && recordId === openRecordId && collection && field
-        ? [[key, collection, field] as [string, string, string]]
+      return owner === formKey && recordId && collection && field
+        ? [[key, collection, field, recordId] as [string, string, string, string]]
         : [];
     });
   };
   /** This form's joined child lists with edits, with the writer their useChildRows registered. */
   const joinedRows = (): JoinedRows[] => {
     const { childEdits, childWriters } = useFormStore.getState();
-    return ownKeys(childEdits).flatMap(([key, collection, field]) => {
+    return ownKeys(childEdits).flatMap(([key, collection, field, recordId]) => {
       const edits = childEdits[key]!;
       if (!hasChildEdits(edits)) return [];
       const writer = childWriters[key];
@@ -631,32 +651,43 @@ export function useEntityForm<
           `useEntityForm(${entity.name}): joined rows ${collection}.${field} have edits but no useChildRows registered how to write them.`
         );
       }
-      return [{ key, collection, field, writer, edits }];
+      return [{ key, collection, field, recordId, writer, edits }];
     });
   };
   /**
    * Joined edits as stored in the draft (parsed ones, and ones read back but not
    * parsed yet: no list mounted), or undefined when there are none.
    */
-  const collectChildRows = (): Record<string, Record<string, unknown>> | undefined => {
+  const collectChildRows = (): Record<string, unknown> | undefined => {
     const { childEdits, childDrafts } = useFormStore.getState();
-    const byCollection: Record<string, Record<string, unknown>> = {};
-    for (const [key, collection, field] of ownKeys(childDrafts)) {
-      byCollection[collection] = { ...byCollection[collection], [field]: childDrafts[key] };
+    // This record's lists by collection and field; the lists of its rows' rows by row first.
+    const own: Record<string, Record<string, unknown>> = {};
+    const nested: Record<string, Record<string, Record<string, unknown>>> = {};
+    const put = (recordId: string, collection: string, field: string, value: unknown) => {
+      const byCollection = recordId === openRecordId ? own : (nested[recordId] ??= {});
+      byCollection[collection] = { ...byCollection[collection], [field]: value };
+    };
+    for (const [key, collection, field, recordId] of ownKeys(childDrafts)) {
+      put(recordId, collection, field, childDrafts[key]);
     }
-    for (const [key, collection, field] of ownKeys(childEdits)) {
+    for (const [key, collection, field, recordId] of ownKeys(childEdits)) {
       const edits = childEdits[key]!;
-      if (!hasChildEdits(edits)) continue;
-      byCollection[collection] = { ...byCollection[collection], [field]: edits };
+      if (hasChildEdits(edits)) put(recordId, collection, field, edits);
     }
-    return Object.keys(byCollection).length > 0 ? byCollection : undefined;
+    const hasOwn = Object.keys(own).length > 0;
+    const hasNested = Object.keys(nested).length > 0;
+    if (!hasOwn && !hasNested) return undefined;
+    return {
+      ...(hasOwn && { [CHILD_ROWS_EXTRA]: own }),
+      ...(hasNested && { [NESTED_CHILD_ROWS_EXTRA]: nested }),
+    };
   };
   /**
    * Joined edits read back from the draft (untrusted): kept raw until the list's
    * useChildRows validates them with the child entity's rules and extensions.
    */
-  const restoreChildRows = (raw: unknown) => {
-    if (raw === undefined || !openRecordId) return;
+  const restoreChildRows = (raw: unknown, recordId: string | undefined = openRecordId) => {
+    if (raw === undefined || !recordId) return;
     if (!isRecord(raw)) {
       console.warn('[useEntityForm] draft child rows rejected: not an object');
       return;
@@ -666,8 +697,20 @@ export function useEntityForm<
       for (const [field, value] of Object.entries(byField)) {
         useFormStore
           .getState()
-          .setChildDraft(childRowsKey(formKey, openRecordId, collection, field), value);
+          .setChildDraft(childRowsKey(formKey, recordId, collection, field), value);
       }
+    }
+  };
+  /** The lists of joined rows' own rows, read back by row id (untrusted: ids without the key separator only). */
+  const restoreNestedChildRows = (raw: unknown) => {
+    if (raw === undefined) return;
+    if (!isRecord(raw)) {
+      console.warn('[useEntityForm] draft nested child rows rejected: not an object');
+      return;
+    }
+    for (const [rowId, byCollection] of Object.entries(raw)) {
+      if (rowId === '' || rowId.includes('\u0000')) continue;
+      restoreChildRows(byCollection, rowId);
     }
   };
 
@@ -692,7 +735,7 @@ export function useEntityForm<
     if (!childRows && !baseRecord) return slots;
     return {
       ...slots,
-      ...(childRows && { [CHILD_ROWS_EXTRA]: childRows }),
+      ...childRows,
       ...(baseRecord && { [RECORD_EXTRA]: baseRecord }),
     };
   };
@@ -703,7 +746,7 @@ export function useEntityForm<
    */
   const restoreRecord = (raw: unknown) => {
     if (raw === undefined) return;
-    if (!isRecord(raw) || !openRecordId || raw.id !== openRecordId) {
+    if (!isRecord(raw) || operation !== 'edit' || !documentId || raw.id !== documentId) {
       console.warn('[useEntityForm] draft record rejected: not the edited record');
       return;
     }
@@ -733,6 +776,7 @@ export function useEntityForm<
       if (key in extras) slot.restore(extras[key]);
     }
     restoreChildRows(extras[CHILD_ROWS_EXTRA]);
+    restoreNestedChildRows(extras[NESTED_CHILD_ROWS_EXTRA]);
     restoreRecord(extras[RECORD_EXTRA]);
   };
   const resetSlots = () => {
@@ -1097,11 +1141,10 @@ export function useEntityForm<
   const submittedRows = useRef<JoinedRows[] | null>(null);
   /** The values the submit in flight writes (extensions included), null outside a submit. */
   const submittedData = useRef<Record<string, unknown> | null>(null);
-  /** Whether `pendingWrites()` was read during the submit in flight. */
-  const pendingWritesRead = useRef(false);
-
-  /** Minted-id key of the record this create form inserts (stable until written). */
-  const newRecordMintKey = `record\u0000${draftKey}`;
+  /** Whether `writePending()` was called during the submit in flight. */
+  const writePendingCalled = useRef(false);
+  /** The server id of the record this create form wrote while the rest of the Save was refused: the retry updates it. */
+  const createdRecordId = useRef<string | null>(null);
 
   /** Extensions this form writes: updated when their row exists, else inserted. */
   const writableExtensions = () =>
@@ -1109,16 +1152,35 @@ export function useEntityForm<
       extensionOperation(ext.key) === 'edit' ? ext.update : ext.create
     );
 
+  /** One collection's write, quiet: the form reports the outcome (its error, one toast). */
+  const writeQuiet = (
+    collection: string,
+    ops: Parameters<NonNullable<ReturnType<typeof getCrudServiceInstance>>['bulk']>[1],
+    schemas: ReturnType<typeof schemasOf>
+  ) => {
+    const service = getCrudServiceInstance();
+    if (!service) throw new Error(t('crud:form.saveFailed'));
+    return service.bulk(collection, ops, bulkSchemasOf(schemas), { showSuccessToast: false, showErrorToast: false });
+  };
+
   /**
-   * The extensions' writes for `data`: update of an existing row with the fields
-   * the viewer may write, or insert of a missing one (link field = the record;
-   * depends on the record's insert on create).
+   * The form's message for a refused write: `t(i18nKey)` when the backend gave one, else the
+   * app rule's code in the app's errors namespace, else the generic failure (never its raw text).
    */
-  const extensionBatches = (
+  const refusedMessage = (failure: { i18nKey?: string; reason?: string } | undefined) =>
+    refusalMessage(t, failure, errorsNamespace);
+
+  /**
+   * Write the extensions of the record `recordId`: update of an existing row with
+   * the fields the viewer may write, or insert of a missing one linked to the
+   * record (its id from the server on create). Throws the form's message when
+   * one is refused.
+   */
+  const writeExtensions = async (
     data: Record<string, unknown>,
-    recordId: string | undefined
-  ): BulkAcrossBatch[] =>
-    writableExtensions().map((ext) => {
+    recordId: string
+  ): Promise<void> => {
+    for (const ext of writableExtensions()) {
       const extOperation = extensionOperation(ext.key);
       const allowed = new Set(
         [...extensionWritable(ext, viewerRole, extOperation)].map(
@@ -1130,40 +1192,17 @@ export function useEntityForm<
         ext.entity,
         pickFields(isRecord(raw) ? raw : {}, allowed)
       );
-      const extSchemas = schemasOf(ext.entity);
       const extRow = extensionRowOf(ext.key);
-      if (extRow) {
-        return {
-          collection: ext.entity.collection,
-          // The extension row as read: the CRUD update rules run on it.
-          updates: [{ id: extRow.id, patch: values, stored: extRow }],
-          schemas: extSchemas,
-        };
-      }
-      if (!recordId) {
-        throw new Error(
-          `useEntityForm(${entity.name}): inserting extension "${ext.key}" on create needs the record id: pendingWrites({ recordId }) (pre-mint it).`
-        );
-      }
-      return {
-        collection: ext.entity.collection,
-        inserts: [
-          injectScope(
-            {
-              ...values,
-              // The same id on every call / retry until written.
-              id: useFormStore
-                .getState()
-                .mintId(extensionMintKey(ext.entity.collection, recordId)),
-              [ext.field]: recordId,
-            },
-            ext.entity.scope
-          ),
-        ],
-        schemas: extSchemas,
-        ...(operation === 'create' && { dependsOn: [entity.collection] }),
-      };
-    });
+      const result = await writeQuiet(
+        ext.entity.collection,
+        extRow
+          ? { updates: [{ id: extRow.id, patch: values }] }
+          : { inserts: [injectScope({ ...values, ...ext.where, [ext.field]: recordId }, ext.entity.scope)] },
+        schemasOf(ext.entity)
+      );
+      if (result.failed.length > 0) throw new Error(refusedMessage(result.failed[0]));
+    }
+  };
 
   /**
    * Logical delete of the open record (CRUD rule 3): `{ status: 'deleted' }` only, so the
@@ -1180,17 +1219,87 @@ export function useEntityForm<
     useFormStore.getState().clearDraft(draftKey);
   };
 
-  const pendingWrites = (
+  /**
+   * Write what the form joins to the record `recordId` (default: the edited
+   * record): its extensions, then each joined child list (rows, then their
+   * extensions linked to the rows' server ids), then the lists of those rows'
+   * own child rows (linked to the server ids of the rows just inserted), saving
+   * as much as it can. What
+   * was written leaves the joined edits; refused rows keep theirs and their cells
+   * are marked. Throws the form's message when something was refused. For an
+   * app writer (`onValid`): write the record first (`add` / `update`, the server
+   * assigns a new record's id), then `await form.writePending({ recordId })`.
+   */
+  const writePending = async (
     writeOptions: { recordId?: string } = {}
-  ): BulkAcrossBatch[] => {
-    pendingWritesRead.current = true;
+  ): Promise<void> => {
+    writePendingCalled.current = true;
     const rows = submittedRows.current ?? joinedRows();
     const data =
       submittedData.current ?? (formMethodsRef.current.getValues() as Record<string, unknown>);
-    return mergeBatches([
-      ...extensionBatches(data, openRecordId ?? writeOptions.recordId),
-      ...rows.flatMap(({ writer, edits }) => writer.batches(edits)),
-    ]);
+    const recordId = operation === 'edit' ? documentId : writeOptions.recordId;
+    if (writableExtensions().length > 0 || (operation === 'create' && rows.length > 0)) {
+      if (!recordId) {
+        throw new Error(
+          `useEntityForm(${entity.name}): writePending({ recordId }) needs the record id (the server's, after add) to write its extensions and joined rows.`
+        );
+      }
+      if (writableExtensions().length > 0) await writeExtensions(data, recordId);
+    }
+    // Each list after its parent: this record's lists, then the lists of their rows'
+    // rows, linked to the server ids of the rows the same Save inserted.
+    let refused = 0;
+    const serverIds: Record<string, string> = {};
+    const notWritten = new Set<string>();
+    const ownRecord = (entry: JoinedRows) => entry.recordId === openRecordId;
+    let pending = [...rows.filter(ownRecord), ...rows.filter((entry) => !ownRecord(entry))];
+    const localIds = new Set(rows.flatMap((entry) => entry.edits.added.map((row) => row.id)));
+    while (pending.length > 0) {
+      // A list is ready once its parent is this record, a saved row, or a row already written (or refused).
+      const ready = pending.filter(
+        (entry) =>
+          ownRecord(entry) ||
+          !localIds.has(entry.recordId) ||
+          entry.recordId in serverIds ||
+          notWritten.has(entry.recordId)
+      );
+      if (ready.length === 0) break;
+      pending = pending.filter((entry) => !ready.includes(entry));
+      for (const entry of ready) {
+        const { key, collection, field, writer, edits } = entry;
+        const parentId = ownRecord(entry) ? recordId : (serverIds[entry.recordId] ?? (localIds.has(entry.recordId) ? null : entry.recordId));
+        if (parentId === null) {
+          // Its parent row was refused: nothing written, the edits stay (and its rows' rows).
+          for (const row of edits.added) notWritten.add(row.id);
+          refused += edits.added.length + Object.keys(edits.changes).length + edits.removed.length;
+          continue;
+        }
+        const result = await writer.write(edits, parentId);
+        refused += Object.keys(result.refused).length;
+        for (const row of edits.added) {
+          const id = result.insertedIds[row.id];
+          if (id) serverIds[row.id] = id;
+          else notWritten.add(row.id);
+        }
+        const store = useFormStore.getState();
+        const current = store.childEdits[key];
+        const next = current ? settleChildEdits(current, result) : null;
+        const left = next && hasChildEdits(next) ? next : null;
+        if (!ownRecord(entry) && parentId && parentId !== entry.recordId) {
+          // The parent row now has its server id: what is left moves under it.
+          store.setChildEdits(key, null);
+          store.setChildEdits(childRowsKey(formKey, parentId, collection, field), left);
+        } else {
+          store.setChildEdits(key, left);
+        }
+        void getCrudServiceInstance()?.invalidateCollection(collection);
+      }
+    }
+    // Lists whose parent row is in none of the lists written: not written, the edits stay.
+    for (const { edits } of pending) {
+      refused += edits.added.length + Object.keys(edits.changes).length + edits.removed.length;
+    }
+    if (refused > 0) throw new Error(t('crud:messages.bulkPartialError', { count: refused }));
   };
 
   /**
@@ -1225,18 +1334,13 @@ export function useEntityForm<
       : {};
 
   /**
-   * Default writer: the record with the fields the form writes (update, or add
-   * on create), plus the joined rows, in one bulkAcross.
+   * Default writer: the record with the fields the form writes (update, or
+   * insert on create: the server assigns the id), then what the form joins to it
+   * (`writePending`). Resolves the record id.
    */
   const writeRecord = async (
     data: Record<string, unknown>
-  ): Promise<BulkAcrossResult> => {
-    const service = getCrudServiceInstance();
-    if (!service) {
-      console.error('[useEntityForm] default writer: the CRUD service is not ready');
-      throw new Error(t('crud:form.saveFailed'));
-    }
-    const schemas = createSchemas(entity);
+  ): Promise<EntityFormWriteResult> => {
     // The fields the form writes: inputs editable for the viewer, computed fields, companions.
     const values = pickFields(data, ownWritten);
     if (operation === 'edit' && !documentId) {
@@ -1244,32 +1348,21 @@ export function useEntityForm<
         `useEntityForm(${entity.name}): the default writer needs defaultValues.id in edit mode.`
       );
     }
-    // On create, an extension insert references the record: pre-mint its id
-    // (the same on retries until the write succeeds).
-    const newId =
-      operation === 'create' && writableExtensions().length > 0
-        ? useFormStore.getState().mintId(newRecordMintKey)
-        : undefined;
-    const record: BulkAcrossBatch =
-      operation === 'edit' && documentId
-        ? {
-            collection: entity.collection,
-            // The record the edit started from (form.record): the CRUD update rules
-            // run on it, as the resolver did.
-            updates: [{ id: documentId, patch: values, stored: recordRef.current }],
-            schemas,
-          }
-        : {
-            collection: entity.collection,
-            inserts: [
-              injectScope(
-                { ...values, ...callerCreateStatus(), ...(newId && { id: newId }) },
-                entity.scope
-              ),
-            ],
-            schemas,
-          };
-    return service.bulkAcross([record, ...pendingWrites({ recordId: newId })]);
+    // Create retried after the record was written (an extension refused): update it, never insert it again.
+    const existingId = operation === 'edit' ? documentId : createdRecordId.current;
+    const result = await writeQuiet(
+      entity.collection,
+      existingId
+        ? { updates: [{ id: existingId, patch: values }] }
+        : { inserts: [injectScope({ ...values, ...callerCreateStatus() }, entity.scope)] },
+      schemasOf(entity)
+    );
+    if (result.failed.length > 0) throw new Error(refusedMessage(result.failed[0]));
+    const recordId = existingId ?? result.insertedIds[0]!;
+    if (operation === 'create') createdRecordId.current = recordId;
+    await writePending({ recordId });
+    createdRecordId.current = null;
+    return { id: recordId };
   };
 
   // ============================================================================
@@ -1278,7 +1371,7 @@ export function useEntityForm<
 
   const originalHandleSubmit = formMethods.handleSubmit;
 
-  const handleSubmitWithOrchestration: EntityFormHandleSubmit<Values, State> = <TResult = BulkAcrossResult,>(
+  const handleSubmitWithOrchestration: EntityFormHandleSubmit<Values, State> = <TResult = EntityFormWriteResult,>(
     onValid?: SubmitHandler<Values, TResult>,
     onInvalid?: SubmitErrorHandler<State>,
     submitOptions?: EntityFormSubmitOptions
@@ -1405,43 +1498,29 @@ export function useEntityForm<
             }
             submittedRows.current = rows;
             submittedData.current = cleanedData;
-            pendingWritesRead.current = false;
+            writePendingCalled.current = false;
             useFormStore.getState().updateOpenRecord(formKey, { submitting: true });
             result = onValid
               ? await onValid(cleanedData as Values, event)
-              : // why: without onValid, TResult is its default (BulkAcrossResult), what the default writer returns
+              : // why: without onValid, TResult is its default (EntityFormWriteResult), what the default writer returns
                 ((await writeRecord(cleanedData)) as Awaited<TResult>);
-            const unread = [
-              ...rows.map(({ collection }) => collection),
-              ...writableExtensions().map((ext) => ext.entity.collection),
-            ];
-            if (unread.length > 0 && !pendingWritesRead.current) {
+            // Joined rows: onValid does not receive them, so it must call writePending().
+            // The form's extensions are in onValid's values: the app writes them, or calls it.
+            const unread = rows.map(({ collection }) => collection);
+            if (unread.length > 0 && !writePendingCalled.current) {
               console.error(
-                `[useEntityForm] ${entity.name}: ${unread.join(', ')} have writes but onValid did not read form.pendingWrites(); they were not saved.`
+                `[useEntityForm] ${entity.name}: ${unread.join(', ')} have writes but onValid did not call form.writePending(); they were not saved.`
               );
               throw new Error(t('crud:childRows.notSaved'));
             }
-            // Written: joined edits leave (edits made meanwhile stay), rows refetch.
-            let laterRows = false;
-            for (const { key, collection, edits } of rows) {
+            // Joined edits were settled by writePending (edits made meanwhile stay).
+            const laterRows = rows.some(({ key }) => {
               const current = useFormStore.getState().childEdits[key];
-              const next = current ? rebaseChildEdits(current, edits) : null;
-              laterRows ||= !!next && hasChildEdits(next);
-              useFormStore.getState().setChildEdits(key, next && hasChildEdits(next) ? next : null);
-              void getCrudServiceInstance()?.invalidateCollection(collection);
-            }
+              return !!current && hasChildEdits(current);
+            });
             for (const ext of extensions) {
               void getCrudServiceInstance()?.invalidateCollection(ext.entity.collection);
             }
-            // Written: minted ids are spent (the next create mints new ones).
-            const mintedRecordId = useFormStore.getState().mintedIds[newRecordMintKey];
-            const writtenRecordId = openRecordId ?? mintedRecordId;
-            useFormStore.getState().releaseMintedIds([
-              newRecordMintKey,
-              ...(writtenRecordId
-                ? extensions.map((ext) => extensionMintKey(ext.entity.collection, writtenRecordId))
-                : []),
-            ]);
 
             const methods = formMethodsRef.current;
             const currentValues = methods.getValues();
@@ -1642,7 +1721,7 @@ export function useEntityForm<
     // why: initial values are the form state (FormValues projection), built field by field
     originalValues: initialValues as Partial<Values> | undefined,
     draftState,
-    pendingWrites,
+    writePending,
     remove,
   };
 }

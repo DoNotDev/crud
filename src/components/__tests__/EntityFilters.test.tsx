@@ -1,3 +1,6 @@
+import { readFileSync, readdirSync } from 'node:fs';
+import { resolve } from 'node:path';
+
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
@@ -5,14 +8,18 @@ import { defineEntity, useTranslation } from '@donotdev/core';
 
 import { EntityFilters } from '../EntityFilters';
 import { useCrudFilters } from '../../hooks/useCrudFilters';
+import { useCrudStore } from '../../CrudStore';
 import { adminOnlyFieldEntity, filterProductEntity, statusFilterEntity } from '@dndev/test-entities';
 
 // Mock dependencies - use importOriginal to avoid brittle manual re-exports
 vi.mock('@donotdev/core', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@donotdev/core')>();
-  const mockT = Object.assign((key: string) => key, {
-    t: (key: string) => key,
-  });
+  // Keys as text; the chip format interpolates like the en locale ("{{label}}: {{value}}")
+  const mockT = Object.assign(
+    (key: string, options?: Record<string, unknown>) =>
+      key === 'filters.chip' ? `${options?.label}: ${options?.value}` : key,
+    { t: (key: string) => key }
+  );
   return {
     ...actual,
     useTranslation: vi.fn(() => ({ t: mockT, i18n: { language: 'en' } })),
@@ -187,7 +194,7 @@ describe('EntityFilters', () => {
       },
     });
     const { container } = render(
-      <EntityFilters entity={ratedEntity} data={[{ id: '1', rating: 4, stock: 3 }]} />
+      <EntityFilters entity={ratedEntity} data={[{ id: '1', rating: 4, stock: 3 }]} hideSort />
     );
     const grid = container.querySelector('[data-cols]')!;
     // Visible label (the floating label every filter has), not only aria-label
@@ -195,6 +202,49 @@ describe('EntityFilters', () => {
     const cells = Array.from(grid.children) as HTMLElement[];
     expect(cells).toHaveLength(2);
     for (const cell of cells) expect(cell.style.gridColumn).toBe('span 1');
+  });
+
+  it('ends the filters with a sort select by default, hideSort removes it', () => {
+    const entity = defineEntity({
+      name: 'Sorted',
+      collection: 'filter_sorted',
+      listCardFields: { title: ['name'] },
+      fields: {
+        name: { name: 'name', label: 'Name', type: 'text', visibility: 'guest', validation: {} },
+        stock: { name: 'stock', label: 'Stock', type: 'number', visibility: 'guest', validation: {} },
+      },
+    });
+    const data = [{ id: '1', name: 'a', stock: 3 }];
+    const { container, unmount } = render(<EntityFilters entity={entity} data={data} />);
+    const grid = container.querySelector('[data-cols]')!;
+    expect(grid.textContent).toContain('filters.sort.label');
+    // Nothing chosen: the default, newest first
+    expect(grid.textContent).toContain('filters.sort.newest');
+    unmount();
+    const hidden = render(<EntityFilters entity={entity} data={data} hideSort />);
+    expect(hidden.container.textContent).not.toContain('filters.sort.label');
+  });
+
+  // Owner 2026-12-01: the app's own sorts (a price from another table) join the select.
+  it('offers the app\'s extraSorts after the entity\'s, and shows one when chosen', () => {
+    const entity = defineEntity({
+      name: 'SortedExtra',
+      collection: 'filter_sorted_extra',
+      listCardFields: { title: ['name'] },
+      fields: { name: { name: 'name', label: 'Name', type: 'text', visibility: 'guest', validation: {} } },
+    });
+    useCrudStore.getState().setSort('filter_sorted_extra', { field: 'offerPrice', direction: 'asc' });
+    const { container } = render(
+      <EntityFilters
+        entity={entity}
+        data={[{ id: '1', name: 'a' }]}
+        extraSorts={[
+          { field: 'offerPrice', direction: 'asc', label: 'Price, low to high' },
+          { field: 'offerPrice', direction: 'desc', label: 'Price, high to low' },
+        ]}
+      />
+    );
+    expect(container.querySelector('[data-cols]')!.textContent).toContain('Price, low to high');
   });
 
   it('uses 1 col for sidebar variant', () => {
@@ -605,5 +655,71 @@ describe('EntityFilters options and chips', () => {
       <EntityFilters entity={adminOnly} data={rows} fieldsToFilter={['secret']} />
     );
     expect(container.childElementCount).toBe(0);
+  });
+});
+
+// Chips were "{fieldLabel}: {value}" in every language: French needs a space before the colon.
+describe('EntityFilters chip format is localised (crud:filters.chip)', () => {
+  const dir = resolve(__dirname, '../../../../../core/i18n/locales/lazy');
+  const files = readdirSync(dir).filter((f) => /^crud_[a-z]+\.json$/.test(f));
+
+  it('every crud locale has filters.chip with both placeholders', () => {
+    expect(files.length).toBeGreaterThan(0);
+    for (const file of files) {
+      const chip = JSON.parse(readFileSync(resolve(dir, file), 'utf8')).filters?.chip;
+      expect(chip, file).toMatch(/\{\{label\}\}.*\{\{value\}\}/);
+    }
+  });
+
+  it('French puts a no-break space before the colon', () => {
+    const fr = JSON.parse(readFileSync(resolve(dir, 'crud_fr.json'), 'utf8'));
+    expect(fr.filters.chip).toBe('{{label}}\u00a0: {{value}}');
+  });
+});
+
+// Phone: the fields fold into one "Filters" button + Sheet (CSS picks the view).
+describe('EntityFilters collapseOnPhone', () => {
+  beforeEach(() => {
+    vi.mocked(useCrudFilters).mockReturnValue({
+      filters: { type: ['toner'] },
+      setFilters: vi.fn(),
+      showFavoritesOnly: false,
+      setShowFavoritesOnly: vi.fn(),
+    } as any);
+  });
+
+  it('renders a phone-only Filters button (active count) and hides the inline fields on phone', () => {
+    const { container } = render(
+      <EntityFilters
+        entity={filterProductEntity}
+        data={[]}
+        fieldsToFilter={['type', 'brandId']}
+        collapseOnPhone
+      />
+    );
+    const phone = container.querySelector('.dndev-phone-only')!;
+    const inline = container.querySelector('.dndev-hide-phone')!;
+    expect(phone.querySelector('button')!.textContent).toContain('filters.button');
+    expect(phone.querySelector('button')!.getAttribute('aria-label')).toBe('filters.buttonActive');
+    expect(inline.querySelector('[data-cols]')).toBeTruthy();
+    expect(phone.querySelector('[data-cols]')).toBeNull();
+    // Owner 2026-12-01: "Filters" and "Sort" side by side (the shop pattern); sort is a dropdown,
+    // not a field: no "Sort by" label on the phone row.
+    const buttons = Array.from(phone.querySelectorAll('button')).map((b) => b.textContent);
+    expect(buttons.some((text) => text?.includes('filters.button'))).toBe(true);
+    expect(buttons.some((text) => text?.includes('filters.sort.button'))).toBe(true);
+    expect(phone.querySelector('[aria-label="filters.sort.label"]')).not.toBeNull();
+  });
+
+  it('off by default, and nothing folds with a single filter field', () => {
+    const { container, unmount } = render(
+      <EntityFilters entity={filterProductEntity} data={[]} fieldsToFilter={['type', 'brandId']} />
+    );
+    expect(container.querySelector('.dndev-phone-only')).toBeNull();
+    unmount();
+    const single = render(
+      <EntityFilters entity={filterProductEntity} data={[]} fieldsToFilter={['type']} collapseOnPhone />
+    );
+    expect(single.container.querySelector('.dndev-phone-only')).toBeNull();
   });
 });

@@ -77,6 +77,11 @@ export interface FileFieldComponentProps {
   maxSize?: number;
   /** Folder path within the storage bucket. Omit to upload to bucket root. */
   storagePath?: string;
+  /**
+   * Upload to the storage adapter's private store (field `fieldSpecific.private`): the
+   * value keeps the storage path, no URL. Default: public.
+   */
+  private?: boolean;
   /** Whether the field is required */
   required?: boolean;
 }
@@ -158,6 +163,7 @@ const FileFieldComponent = forwardRef<
       maxFiles = 10,
       maxSize = 50 * 1024 * 1024, // 50MB
       storagePath,
+      private: isPrivate = false,
       required,
     },
     ref
@@ -173,6 +179,7 @@ const FileFieldComponent = forwardRef<
     ): Promise<UploadResult> {
       return uploadFile(file, {
         storagePath,
+        private: isPrivate,
         onProgress: (p) => onProgress(p.progress),
       });
     }
@@ -219,7 +226,7 @@ const FileFieldComponent = forwardRef<
       if (!item) return;
 
       try {
-        if (item.uploaded && 'url' in item.uploaded) {
+        if (item.uploaded && 'filename' in item.uploaded) {
           await deleteFile(item.uploaded);
         }
         removeFile(id);

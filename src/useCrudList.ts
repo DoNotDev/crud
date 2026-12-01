@@ -16,6 +16,8 @@ import type { AnyEntity, FeatureStatus, InferEntityRow } from '@donotdev/core';
 import type { QueryOptions } from '@donotdev/core';
 
 import { useCrudFilters } from './hooks/useCrudFilters';
+import { useCrudSort } from './hooks/useCrudSort';
+import { getListQuerySort, isAppSort } from './utils/entitySortOptions';
 import {
   useBaseCrudList,
   type UseBaseCrudListOptions,
@@ -51,8 +53,16 @@ export interface UseCrudListOptions<T> extends UseCrudOptions<T> {
   queryOptions?: QueryOptions;
   /** Client-side search query. Applied after filters. */
   searchQuery?: string;
-  /** Client-side sort: field config, comparator function, or null to disable. Defaults to entity.defaultSort. */
+  /** Client-side sort: field config, comparator function, or null to disable. Defaults to entity.defaultSort. The sort the visitor picks in `EntityFilters` wins over both; `null` turns every sort off. */
   clientSort?: ClientSort<T> | ClientSortConfig | null;
+  /**
+   * Apply the sort of the `EntityFilters` bar (the visitor's pick, else the default sort
+   * when nothing else orders the list) to the query. `false` keeps the list's own order:
+   * a list whose bar has `hideSort` or sorts itself.
+   * @default true
+   * @since 0.3.11
+   */
+  barSort?: boolean;
 }
 
 /** Return type of the {@link useCrudList} hook. */
@@ -137,9 +147,43 @@ export function useCrudList<
   };
 
   // Extract base options (without pagination-specific props)
+  // Sort of the filters bar (the visitor's pick, else the default sort): the database
+  // orders by it (createdAt is not in the row for roles that do not read technical fields)
+  const sortEntity =
+    typeof entityOrCollection === 'string' ? undefined : entityOrCollection;
+  const { chosen: chosenSort } = useCrudSort({
+    collection:
+      typeof entityOrCollection === 'string'
+        ? entityOrCollection
+        : entityOrCollection.collection,
+    entity: sortEntity,
+  });
+  // An app-computed sort (EntityFilters `extraSorts`) is the app's to apply, not this list's
+  const barSort =
+    options.barSort === false || (chosenSort && isAppSort(sortEntity, chosenSort))
+      ? null
+      : chosenSort;
+  const querySort = getListQuerySort({
+    entity: sortEntity,
+    chosen: chosenSort,
+    clientSort: options.clientSort,
+    hasQueryOrderBy: Boolean(options.queryOptions?.orderBy),
+    barSort: options.barSort,
+  });
+  const queryOptions = useMemo(
+    () =>
+      querySort
+        ? {
+            ...options.queryOptions,
+            orderBy: [{ field: querySort.field, direction: querySort.direction }],
+          }
+        : options.queryOptions,
+    [querySort?.field, querySort?.direction, options.queryOptions]
+  );
+
   const baseOptions: UseBaseCrudListOptions<T> = {
     enabled: options.enabled,
-    queryOptions: options.queryOptions,
+    queryOptions,
     schema: options.schema,
     entity: options.entity,
     staleTime: options.staleTime,
@@ -165,11 +209,11 @@ export function useCrudList<
   // Read filters from CrudStore
   const { filters } = useCrudFilters({ collection });
 
-  // Resolve sort: explicit > entity.defaultSort > none
+  // Resolve sort: clientSort null (off) > the bar's choice > clientSort > entity.defaultSort > none
   const resolvedSort =
     options.clientSort === null
       ? null
-      : (options.clientSort ?? entity?.defaultSort ?? null);
+      : (barSort ?? options.clientSort ?? entity?.defaultSort ?? null);
 
   // Client-side processing pipeline: filters → search → sort
   const { processed, filteredTotal } = useMemo(() => {

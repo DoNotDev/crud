@@ -5,8 +5,9 @@
  * @description Unsaved edits of a record's child rows (1:N, link tables N:M):
  * cell values, added rows, removed rows. Applying them to the saved rows,
  * validating them with the child entity's rules and schemas (also when read back
- * from browser storage), turning them into one `bulkAcross` batch, and settling
- * them against the saved rows after a write. Used by `useChildRows` and by
+ * from browser storage), writing them with the CRUD service's `bulk` (rows, then
+ * each extension linked to the rows' server ids), and settling them against the
+ * saved rows after a write. Used by `useChildRows` and by
  * `useEntityForm` (joined rows are saved by the form's Save).
  *
  * @version 0.1.0
@@ -19,16 +20,14 @@ import * as v from 'valibot';
 import {
   createSchemas,
   describeEntity,
-  generateUUID,
   getEntityByCollection,
   hasRoleAccess,
   isFieldVisible,
   prepareCreate,
   prepareUpdate,
 } from '@donotdev/core';
-import type { AnyEntity, BulkAcrossBatch } from '@donotdev/core';
+import type { AnyEntity, BulkFailure, BulkOperations, BulkResult, dndevSchema } from '@donotdev/core';
 
-import { extensionMintKey } from '../stores/FormStore';
 import type { ChildRowEdits } from '../stores/FormStore';
 import { injectScope } from '../utils/scopeUtils';
 import {
@@ -40,6 +39,7 @@ import {
 } from './extend';
 import type { ResolvedExtension } from './extend';
 import { buildSchemaDefaults } from './utils/buildInitialValues';
+import type { Refusal } from './utils/refusalMessage';
 import { writableFields } from './utils/writableFields';
 
 export { writableFields };
@@ -90,6 +90,19 @@ export function schemasOf(entity: AnyEntity): ReturnType<typeof createSchemas> {
     schemaCache.set(entity, schemas);
   }
   return schemas;
+}
+
+/** The schemas `CrudService.bulk` takes for rows of any shape (`createSchemas` types them per entity). */
+export function bulkSchemasOf(schemas: ReturnType<typeof createSchemas>): {
+  create: dndevSchema<Record<string, unknown>>;
+  draft: dndevSchema<Record<string, unknown>>;
+  update: dndevSchema<Record<string, unknown>>;
+} {
+  return {
+    create: schemas.create as dndevSchema<Record<string, unknown>>,
+    draft: schemas.draft as dndevSchema<Record<string, unknown>>,
+    update: schemas.update as dndevSchema<Record<string, unknown>>,
+  };
 }
 
 /**
@@ -371,11 +384,6 @@ export interface ChildRowsContext {
   extensionIds?: Record<string, Record<string, string>>;
   /** Stored rows by id (as loaded, extensions merged under their key): edits are checked merged with them */
   savedRows?: ReadonlyMap<string, ChildRow>;
-  /**
-   * Id of the extension row inserted for a record (`key` from `extensionMintKey`):
-   * the same on every call until written. Default: a new id per call.
-   */
-  mintId?: (key: string) => string;
 }
 
 /** Unprefixed field names of a prefixed set. */
@@ -602,135 +610,216 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** Writes rows of one collection: the CRUD service's `bulk` (partial success, server ids). */
+export type ChildBulkWrite = (
+  collection: string,
+  ops: BulkOperations<Record<string, unknown>>,
+  schemas: ReturnType<typeof createSchemas>
+) => Promise<BulkResult>;
+
+/** What a write of child-row edits did. */
+export interface ChildRowsWriteResult {
+  /** Added rows written: local id → the id the server assigned. */
+  insertedIds: Record<string, string>;
+  /**
+   * Refused rows: row id (the local id of an added row not written, else the
+   * record id) → refused cells (`offer.price` for an extension field) → the
+   * backend's i18n key or app rule code when it gave one (`refusalMessage`). An empty
+   * map: refused, no cell to mark.
+   */
+  refused: Record<string, Record<string, Refusal>>;
+  /** The submitted edits that were written: they leave the pending edits. */
+  written: ChildRowEdits;
+  /** Added rows written whose extension was refused: server id → the extension values still to write. */
+  promoted: Record<string, Record<string, unknown>>;
+}
+
 /**
- * The `bulkAcross` batches writing the edits: the child collection (inserts =
- * added rows with their changes and the parent id, pre-minted ids kept;
- * updates; deletes) and one per extension (updates of existing extension rows,
- * inserts of missing ones; an extension of an added row depends on its insert).
- * Each batch carries its entity's schemas.
+ * Write child-row edits with the CRUD service's `bulk`, saving as much as it
+ * can: the rows (inserts without id: the server assigns it; updates; deletes) in
+ * one call, then each extension in one call: updates of existing extension rows,
+ * inserts of missing ones linked to the row's server id. An extension of a row
+ * whose insert was refused is not written. Two calls per extension at most, never
+ * one per row. Never rejects for a refused row: see the result.
  *
  * @param context - The child entity, parent, extensions and extension ids
  * @param edits - The edits to write
  * @param viewerRole - The viewer's role (extension defaults)
+ * @param write - One collection's write (`bulk`)
  */
-export function childEditsBatches(
+export async function writeChildEdits(
   context: ChildRowsContext,
   edits: ChildRowEdits,
-  viewerRole = 'guest'
-): BulkAcrossBatch[] {
-  const {
-    entity,
-    parent,
-    extensions = [],
-    extensionIds = {},
-    mintId = () => generateUUID(),
-  } = context;
-  const schemas = schemasOf(entity);
+  viewerRole: string,
+  write: ChildBulkWrite
+): Promise<ChildRowsWriteResult> {
+  const { entity, parent, extensions = [], extensionIds = {} } = context;
   const addedIds = new Set(edits.added.map((row) => row.id));
   const removed = new Set(edits.removed);
-  const extInserts: Record<string, Array<Record<string, unknown> & { id: string }>> = {};
-  const extUpdates: Record<string, Array<{ id: string; patch: Record<string, unknown> }>> = {};
-  const dependent = new Set<string>();
-
-  const writeExtensions = (
-    id: string,
-    byKey: Record<string, Record<string, unknown>>,
-    isAdded: boolean
-  ) => {
-    for (const ext of extensions) {
-      const values = byKey[ext.key];
-      const existing = isAdded ? undefined : extensionIds[id]?.[ext.key];
-      if (existing) {
-        if (!values) continue;
-        if (!ext.update) throw new Error(`extend.${ext.key}: the viewer may not edit it.`);
-        (extUpdates[ext.key] ??= []).push({ id: existing, patch: values });
-      } else if ((isAdded && ext.create) || values) {
-        if (!ext.create) throw new Error(`extend.${ext.key}: the viewer may not create it.`);
-        (extInserts[ext.key] ??= []).push(
-          injectScope(
-            {
-              ...extensionDefaults(ext, viewerRole),
-              ...values,
-              id: mintId(extensionMintKey(ext.entity.collection, id)),
-              [ext.field]: id,
-            },
-            ext.entity.scope
-          )
-        );
-        if (isAdded) dependent.add(ext.key);
-      }
+  const refused: ChildRowsWriteResult['refused'] = {};
+  const ownRefused = new Set<string>();
+  const extRefused = new Map<string, Set<string>>();
+  const refuse = (rowId: string, cells: readonly string[], failure: BulkFailure) => {
+    const row = (refused[rowId] ??= {});
+    for (const cell of cells) {
+      row[cell] = {
+        ...(failure.i18nKey ? { i18nKey: failure.i18nKey } : {}),
+        ...(failure.reason ? { reason: failure.reason } : {}),
+      };
     }
   };
 
-  const inserts = edits.added.map((row) => {
+  // 1. The rows
+  const added = edits.added.map((row) => {
     const { own, byKey } = splitPatch({ ...row, ...edits.changes[row.id] }, extensions);
-    writeExtensions(row.id, byKey, true);
-    return injectScope(
-      { ...own, id: row.id, ...(parent && { [parent.field]: parent.value }) },
-      entity.scope
-    );
+    // The local id is a cache key only: the server assigns the record id.
+    const values = Object.fromEntries(Object.entries(own).filter(([name]) => name !== 'id'));
+    return { row, values, byKey };
   });
-  const updates = Object.entries(edits.changes)
+  const updated = Object.entries(edits.changes)
     .filter(([id]) => !addedIds.has(id) && !removed.has(id))
-    .flatMap(([id, patch]) => {
-      const { own, byKey } = splitPatch(patch, extensions);
-      writeExtensions(id, byKey, false);
-      return Object.keys(own).length > 0 ? [{ id, patch: own }] : [];
+    .map(([id, patch]) => ({ id, ...splitPatch(patch, extensions) }));
+  const updates = updated.flatMap(({ id, own }) =>
+    Object.keys(own).length > 0 ? [{ id, patch: own }] : []
+  );
+  const insertedIds: Record<string, string> = {};
+  if (added.length > 0 || updates.length > 0 || edits.removed.length > 0) {
+    const result = await write(
+      entity.collection,
+      {
+        inserts: added.map(({ values }) =>
+          injectScope({ ...values, ...(parent && { [parent.field]: parent.value }) }, entity.scope)
+        ),
+        updates,
+        deletes: [...edits.removed],
+      },
+      schemasOf(entity)
+    );
+    const failedInserts = new Map<number, BulkFailure>();
+    for (const failure of result.failed) {
+      if (failure.op === 'insert' && failure.index !== undefined) {
+        failedInserts.set(failure.index, failure);
+      } else if (failure.id !== undefined) {
+        ownRefused.add(failure.id);
+        const patch = updates.find((update) => update.id === failure.id)?.patch ?? {};
+        refuse(failure.id, failure.field ? [failure.field] : Object.keys(patch), failure);
+      }
+    }
+    // `insertedIds`: the inserts written, in input order.
+    let next = 0;
+    added.forEach(({ row, values }, index) => {
+      const failure = failedInserts.get(index);
+      if (!failure) {
+        insertedIds[row.id] = result.insertedIds[next++]!;
+        return;
+      }
+      ownRefused.add(row.id);
+      refuse(row.id, failure.field ? [failure.field] : Object.keys(values), failure);
     });
+  }
 
-  const batches: BulkAcrossBatch[] = [];
-  if (inserts.length > 0 || updates.length > 0 || edits.removed.length > 0) {
-    batches.push({
-      collection: entity.collection,
-      ...(inserts.length > 0 && { inserts }),
-      ...(updates.length > 0 && { updates }),
-      ...(edits.removed.length > 0 && { deletes: [...edits.removed] }),
-      schemas,
-    });
-  }
+  // 2. Each extension, linked to the rows' ids
+  const promoted: ChildRowsWriteResult['promoted'] = {};
+  const writtenAdded = new Set(Object.values(insertedIds));
   for (const ext of extensions) {
-    const extInsertRows = extInserts[ext.key] ?? [];
-    const extUpdateRows = extUpdates[ext.key] ?? [];
-    if (extInsertRows.length === 0 && extUpdateRows.length === 0) continue;
-    const extSchemas = schemasOf(ext.entity);
-    batches.push({
-      collection: ext.entity.collection,
-      ...(extInsertRows.length > 0 && { inserts: extInsertRows }),
-      ...(extUpdateRows.length > 0 && { updates: extUpdateRows }),
-      schemas: extSchemas,
-      ...(dependent.has(ext.key) && { dependsOn: [entity.collection] }),
-    });
+    const inserts: Array<Record<string, unknown>> = [];
+    const insertRows: Array<{ rowId: string; values: Record<string, unknown> }> = [];
+    const extUpdates: Array<{ id: string; patch: Record<string, unknown> }> = [];
+    const updateRows = new Map<string, string>();
+    const plan = (rowId: string, recordId: string, values: Record<string, unknown> | undefined, isAdded: boolean) => {
+      const existing = isAdded ? undefined : extensionIds[rowId]?.[ext.key];
+      if (existing) {
+        if (!values) return;
+        if (!ext.update) throw new Error(`extend.${ext.key}: the viewer may not edit it.`);
+        extUpdates.push({ id: existing, patch: values });
+        updateRows.set(existing, rowId);
+      } else if ((isAdded && ext.create) || values) {
+        if (!ext.create) throw new Error(`extend.${ext.key}: the viewer may not create it.`);
+        inserts.push(
+          injectScope(
+            { ...extensionDefaults(ext, viewerRole), ...values, ...ext.where, [ext.field]: recordId },
+            ext.entity.scope
+          )
+        );
+        insertRows.push({ rowId, values: values ?? {} });
+      }
+    };
+    for (const { row, byKey } of added) {
+      const recordId = insertedIds[row.id];
+      if (recordId) plan(recordId, recordId, byKey[ext.key], true);
+    }
+    for (const { id, byKey } of updated) plan(id, id, byKey[ext.key], false);
+    if (inserts.length === 0 && extUpdates.length === 0) continue;
+    const result = await write(
+      ext.entity.collection,
+      { inserts, updates: extUpdates },
+      schemasOf(ext.entity)
+    );
+    const cellsOf = (values: Record<string, unknown>, failure: BulkFailure) =>
+      (failure.field ? [failure.field] : Object.keys(values)).map((field) =>
+        extensionFieldName(ext.key, field)
+      );
+    for (const failure of result.failed) {
+      const target =
+        failure.op === 'insert' && failure.index !== undefined
+          ? insertRows[failure.index]
+          : failure.id !== undefined
+            ? (() => {
+                const rowId = updateRows.get(failure.id!);
+                const patch = extUpdates.find((update) => update.id === failure.id)?.patch;
+                return rowId && patch ? { rowId, values: patch } : undefined;
+              })()
+            : undefined;
+      if (!target) continue;
+      (extRefused.get(target.rowId) ?? extRefused.set(target.rowId, new Set()).get(target.rowId)!).add(ext.key);
+      refuse(target.rowId, cellsOf(target.values, failure), failure);
+      if (writtenAdded.has(target.rowId)) {
+        // An added row written (its server id) whose extension was refused: still to write.
+        promoted[target.rowId] = {
+          ...promoted[target.rowId],
+          ...Object.fromEntries(
+            Object.entries(target.values).map(([field, value]) => [extensionFieldName(ext.key, field), value])
+          ),
+        };
+      }
+    }
   }
-  return batches;
+
+  // What was written leaves the edits: refused rows and parts stay.
+  const keeps = (id: string, field: string) => {
+    const split = splitExtensionField(field);
+    return split ? extRefused.get(id)?.has(split[0]) : ownRefused.has(id);
+  };
+  const written: ChildRowEdits = {
+    added: edits.added.filter((row) => row.id in insertedIds),
+    removed: edits.removed.filter((id) => !ownRefused.has(id)),
+    changes: Object.fromEntries(
+      Object.entries(edits.changes).flatMap(([id, patch]) => {
+        if (addedIds.has(id)) return id in insertedIds ? [[id, patch]] : [];
+        const sent = Object.fromEntries(Object.entries(patch).filter(([field]) => !keeps(id, field)));
+        return Object.keys(sent).length > 0 ? [[id, sent]] : [];
+      })
+    ),
+  };
+  return { insertedIds, refused, written, promoted };
 }
 
 /**
- * Batches of the same collection merged into one (`bulkAcross` takes one batch
- * per collection), e.g. two child lists of one entity under different parents.
+ * The edits after a write: what it wrote leaves (edits made meanwhile stay), an
+ * added row written whose extension was refused becomes a saved row (its server
+ * id) with those extension values still pending.
  *
- * @param batches - Batches to merge
+ * @param current - Edits now
+ * @param result - What the write did ({@link writeChildEdits})
  */
-export function mergeBatches(batches: BulkAcrossBatch[]): BulkAcrossBatch[] {
-  const byCollection = new Map<string, BulkAcrossBatch>();
-  for (const batch of batches) {
-    const current = byCollection.get(batch.collection);
-    if (!current) {
-      byCollection.set(batch.collection, batch);
-      continue;
-    }
-    const inserts = [...(current.inserts ?? []), ...(batch.inserts ?? [])];
-    const updates = [...(current.updates ?? []), ...(batch.updates ?? [])];
-    const deletes = [...(current.deletes ?? []), ...(batch.deletes ?? [])];
-    const dependsOn = [
-      ...new Set([...(current.dependsOn ?? []), ...(batch.dependsOn ?? [])]),
-    ];
-    byCollection.set(batch.collection, {
-      ...current,
-      ...(inserts.length > 0 && { inserts }),
-      ...(updates.length > 0 && { updates }),
-      ...(deletes.length > 0 && { deletes }),
-      ...(dependsOn.length > 0 && { dependsOn }),
-    });
-  }
-  return [...byCollection.values()];
+export function settleChildEdits(
+  current: ChildRowEdits,
+  result: ChildRowsWriteResult
+): ChildRowEdits {
+  const next = rebaseChildEdits(current, result.written);
+  if (Object.keys(result.promoted).length === 0) return next;
+  return {
+    ...next,
+    changes: { ...next.changes, ...result.promoted },
+  };
 }

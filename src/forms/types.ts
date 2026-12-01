@@ -22,8 +22,6 @@ import type {
 import type { FormDraftStateRegistry } from './hooks/useFormDraftState';
 import type {
   AnyEntity,
-  BulkAcrossBatch,
-  BulkAcrossResult,
   CreateInput,
   EntityExtensions,
   EntityFormDefaultValues,
@@ -230,8 +228,8 @@ export interface UseEntityFormOptions<
    * fields join `form.fields` prefixed `key.` (`offer.priceExclVat`; values under
    * `values.offer`), with conditions, validation, draft and uploads. In edit mode
    * the extension row is read (the form waits for it); the default writer and
-   * `pendingWrites()` update it, or insert it when missing (after the record on
-   * create). A viewer without read access to an extension entity gets none of it.
+   * `writePending()` update it, or insert it when missing, linked to the
+   * record's id (the server's, after the record's insert on create). A viewer without read access to an extension entity gets none of it.
    * Keep the same keys while mounted.
    * @since 0.2.5
    */
@@ -249,14 +247,20 @@ export interface EntityFormSubmitOptions {
   successPath?: string | null;
 }
 
+/** What the default writer resolves: the record's id (the server's on create). */
+export interface EntityFormWriteResult {
+  id: string;
+}
+
 /**
  * React Hook Form's `handleSubmit` (resolves `onValid`'s result, `undefined` when
  * the submit did not reach it) plus per-submit {@link EntityFormSubmitOptions}.
  *
  * `onValid` is optional: without it the default writer saves the record (update,
- * or add on create) with the fields the entity allows, plus the child rows joined
- * to the form, in one `bulkAcross`, and resolves its {@link BulkAcrossResult}.
- * With it, the app writes; joined rows' writes come from `form.pendingWrites()`.
+ * or insert on create: the server assigns the id) with the fields the entity
+ * allows, then `form.writePending()` (extensions, joined child rows), and
+ * resolves {@link EntityFormWriteResult}. With it, the app writes the record,
+ * then calls `form.writePending({ recordId })`.
  *
  * @template T - What `onValid` receives (the resolver's output)
  * @template S - Form state `onInvalid`'s errors are keyed by, `T` by default
@@ -264,7 +268,7 @@ export interface EntityFormSubmitOptions {
 export type EntityFormHandleSubmit<
   T extends FieldValues,
   S extends FieldValues = T,
-> = <TResult = BulkAcrossResult>(
+> = <TResult = EntityFormWriteResult>(
   onValid?: SubmitHandler<T, TResult>,
   onInvalid?: SubmitErrorHandler<S>,
   options?: EntityFormSubmitOptions
@@ -345,31 +349,32 @@ export interface EntityFormReturn<
   draftState: FormDraftStateRegistry;
 
   /**
-   * Writes besides the record itself: the 1:1 extensions (`extend`: update, or
-   * insert when missing) and the child rows joined to this form (`useChildRows`
-   * / a nested `EntityList` on this record), one `bulkAcross` batch per
-   * collection (inserts with pre-minted ids, updates, deletes, schemas). During
-   * a submit, what that submit carries. Call it in your `handleSubmit(onValid)`
-   * and add the batches to your write; if there is something to write and it
-   * was not read during the submit, the submit fails with an explicit error (no
-   * silent loss). Empty when nothing joined, no extension and no edits.
+   * Write what the form joins to the record: its 1:1 extensions (update, or
+   * insert linked to `recordId`) and the child rows joined to it (`useChildRows`
+   * / a nested `EntityList` on this record): rows, then their extensions linked
+   * to the rows' server ids, each with `bulk`, saving as much as it can. What
+   * was written leaves the joined edits; refused rows keep theirs and their cells
+   * are marked; it then throws the form's message (the count). During a submit,
+   * what that submit carries. Call it in your `handleSubmit(onValid)` after
+   * writing the record. Joined child rows are not in `onValid`'s values: if they
+   * have edits and it was not called during the submit, the submit fails with an
+   * explicit error (no silent loss). The extensions' values are (`values.offer`):
+   * write them yourself (e.g. one database function for the record and its
+   * extension) or let `writePending()` write them.
    *
-   * On create, inserting an extension needs the record id: pre-mint it and pass
-   * `{ recordId }` (its batch depends on the record's collection, so include the
-   * record insert in the same call).
+   * `recordId`: the record's id, needed on create (the id `add` resolved: the
+   * server assigns it); in edit mode the edited record.
    *
    * @example
    * ```tsx
    * const save = form.handleSubmit(async (values) => {
-   *   await bulkAcross([
-   *     { collection: 'campaigns', updates: [{ id, patch: toPatch(values) }], schemas: createSchemas(campaign) },
-   *     ...form.pendingWrites(),
-   *   ]);
+   *   await update(campaign.id, toPatch(values));
+   *   await form.writePending();
    * });
    * ```
-   * @since 0.2.5
+   * @since 0.3.9
    */
-  pendingWrites: (options?: { recordId?: string }) => BulkAcrossBatch[];
+  writePending: (options?: { recordId?: string }) => Promise<void>;
   /**
    * Logical delete of the open record (CRUD rule 3): `{ status: 'deleted' }` only, the
    * form's values are not validated. Clears the local draft. Edit mode only.

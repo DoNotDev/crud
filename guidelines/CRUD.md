@@ -32,6 +32,8 @@ export const productEntity = defineEntity({
 
 **Reference fields** (`type: 'reference'`, `validation: { reference: 'brands' }`) show labels, not ids, in `EntityList` and the form combobox with no app code. `defineEntity()` registers every entity under its collection, and the reference reads the target entity with its own schema (access, visibility, field mapping). Label: `options.fieldSpecific.labelFields` or `displayField`, else the first of `name`, `title`, `label`, `displayName`. A collection with no defined entity keeps showing the raw id (dev warning).
 
+**Entity-carried SQL** (`sql`, Supabase/Postgres): a string of extra SQL (custom policies, `SECURITY DEFINER` functions, grants, views) that `dn generate sql` writes right after the entity's generated table and policies. It must be re-runnable (`CREATE OR REPLACE FUNCTION`, `DROP POLICY IF EXISTS` + `CREATE POLICY`, `CREATE INDEX IF NOT EXISTS`). Firestore rules and the CRUD runtime ignore it. A feature package ships an entity with its `sql`; the app adds it with one re-export file in `entities/` (`export { fooEntity } from '@donotdev/<pkg>/entities';`), then `dn generate sql --only <collection...>` (live app: one new migration, `*_entity_tables.sql` untouched) or `dn setup supabase` (new app), then `dn uat` / `dn deploy`.
+
 See `lookup_symbol("defineEntity")` for all options (scope, access, ownership, uniqueKeys, validation).
 
 ### Status Field (auto-added)
@@ -53,10 +55,10 @@ The `status` field is auto-added by `defineEntity()` with sensible defaults:
 - **create** (status other than `draft`): every required field filled in, every value in format.
 - **draft** (`status: 'draft'`, created or edited): required fields may be empty; values in format.
 - **update** (edit of a non-draft record): only the fields that change are validated (rule 2); a field left out or unchanged is not checked, so a record with a legacy empty required field saves until that field is edited. A required field the edit empties is rejected. Leaving `draft` or `deleted` for a strict status checks the whole record (rule 5).
-- **CRUD rules (SSOT: `@donotdev/core`, `core/schemas/src/common/crud/`).** Every write (forms, `useCrud`, `bulk`, `bulkAcross`, child rows, server functions, entity store) goes through `prepareCreate` / `prepareUpdate` / `prepareRemove`; reads through `hiddenStatusesFor` / `isReadableBy`. No site composes a rule itself.
+- **CRUD rules (SSOT: `@donotdev/core`, `core/schemas/src/common/crud/`).** Every write (forms, `useCrud`, `bulk`, child rows, server functions, entity store) goes through `prepareCreate` / `prepareUpdate` / `prepareRemove`; reads through `hiddenStatusesFor` / `isReadableBy`. No site composes a rule itself.
   **Status matrix (SSOT: `STATUS_MATRIX`, `@donotdev/types`).** One table says what each status can do: `draft` (read: admin, saveIncomplete, holdIncomplete), `available` (read: guest, isDefault), `deleted` (read: admin, holdIncomplete, isRemoved). App-added statuses behave like `available`. Code asks it (`statusCan(status, capability)`, `statusReadableBy(status, role)`, `statusesThat(capability)`), never names a status; the entity-derived types (rows, forms, inputs) read the same columns.
   1. Create validates everything. 2. Update validates what changes (a required field it sends cannot be emptied, except on a draft). 3. `delete(id)` is the hard delete; `remove(id)` the logical delete (the `isRemoved` status, nothing else validated). 4. A row is read only by roles that reach its status's `read` role. 5. A status that `saveIncomplete` saves without its required fields; leaving a status that may `holdIncomplete` for one that may not checks the whole record. 6. Apps add statuses; they are strict like `available`. 7. No status sent → the `isDefault` status; the caller overrides it (`defaultValues.status`, payload `status`). 8. Fields the entity does not have are not written and warn the user (client toast, server log). 9. Field behaviour comes from the entity (`editable`, `visibility`, `computed` / `generated`).
-  An update needs the stored row (its status, and the whole-record check): writers take the caller's (`bulkAcross` update `stored`, the form's `record`), else the cache, else read it once.
+  An update needs the stored row (its status, and the whole-record check): writers take the cache, else read it once (`bulk` resolves it per row).
 - **`tel`:** international (`+` country code, 8 to 15 digits, as E.164: `+33 6 12 34 56 78`, `+33612345678`) or French national (`06 12 34 56 78`, `0612345678`, `06.12.34.56.78`); spaces, dots or dashes between digits. `validation.pattern` replaces the rule. The phone field stores `<dial code> <number>` with separators stripped and the trunk `0` dropped (`06.12.34.56.78` → `+33 612345678`); a number typed with the selected dial code (`+33 6 12…`, `+33612…`, `0033612…`) keeps one dial code, one with another `+` code is stored as typed (`+447911123456`); nothing typed, or the dial code alone (`+33`), stores `null`.
 - **Error messages (entity forms):** translated, never the schemas' English or valibot's raw text (`Invalid type: Expected string but received null`). Empty value (`null`, `''`) → `crud:text.required`; a `validation.schema` message is a key of the entity namespace (`v.regex(SIRET, 'siretFormat')` → `t('siretFormat')`, a sentence or a missing key → `crud:text.invalid`); `minLength` / `maxLength` / `min` / `max` → `crud:text.minLength` / `maxLength`, `crud:number.min` / `max`; `tel` → `crud:text.phone`, `email` → `crud:text.email`, `url` → `crud:text.url`, date and time types → `crud:date.format`; anything else → `crud:text.invalid`. `createSchemas` (shared with the server) keeps its messages.
 
@@ -202,13 +204,14 @@ On a record's page, its child rows (1:N, including link tables N:M with data on 
 <EntityList entity={campaignProductEntity} parent={{ field: 'campaignId', value: campaign?.id ?? null }} />
 ```
 
-- **Join (automatic).** The parent collection is the child field's `validation.reference`. A mounted `useEntityForm` in edit mode (also inside `EntityFormRenderer`) registers its record in `FormStore`; child rows of that record join the **latest** form opened on it (when it closes, the previous one is the target again). Joined edits live in that form's draft: autosaved, restored with it ("Draft restored" toast), reset by its Discard / `resetForm`, kept when the save fails (also after an optimistic leave).
+- **Join (automatic).** The parent collection is the child field's `validation.reference`. A mounted `useEntityForm` in edit mode (also inside `EntityFormRenderer`) registers its record in `FormStore` (in create mode, the record it is creating: see Create mode); child rows of that record join the **latest** form opened on it (when it closes, the previous one is the target again). Joined edits live in that form's draft: autosaved, restored with it ("Draft restored" toast), reset by its Discard / `resetForm`, kept when the save fails (also after an optimistic leave).
 - **`EntityList` with `parent`, joined** (the list is `editable`, the default, and an edit form is open on the parent; `editable={false}` lists never join): no own Save, delete waits for the form's Save, pending count + Discard shown in the toolbar row (not the bottom bar: the form's own footer holds its Save), every line of the parent shown (no filters section, search, export or pagination). Add, never a navigation: link table (the child has exactly one reference field besides the parent's) → dialog with `EntityFilters` (for the viewer's role, with its own filter state: the lists of that collection keep theirs) + text search + selectable list of the other side's records, deleted (`status: 'deleted'`) and already-linked ones excluded, multi-select → unsaved rows (the other side's entity must be defined with `defineEntity`, throws otherwise); any other child → one blank row (schema defaults). Without an open form on the parent: exactly the standalone behaviour above (own Save, immediate delete, add opens the create page).
-- **Create mode:** `parent.value: null` (record not saved yet) → the list only shows "Create the draft before adding …" (`crud:childRows.createFirst`). Rows are added after the first save.
-- **Saving.** `form.handleSubmit()` **without** `onValid` (or `EntityFormRenderer` without `onSubmit`) is the default writer: the record (update, or add on create) with the fields the form writes for the viewer (inputs editable for them, `editable: 'computed'` fields, `<name>I18n` companions; on create also the caller's `defaultValues.status` when the viewer may not edit status), plus the joined rows (inserts with pre-minted ids, updates, deletes), in **one `bulkAcross`**. **With** `onValid` the app writes as before and takes the rows' writes from `form.pendingWrites()` (one batch per child collection); if joined rows have edits and `pendingWrites()` was not read during the submit, the submit fails with an explicit error (no silent loss). `EntityFormRenderer`'s `onSubmit` has no form handle: omit it when rows join, or build the page with `useEntityForm`.
-- **Validation (reactive, the record form's rules):** a grid is a shortcut onto the same records. Every add / update is checked with the CRUD rules (extension rows the same, merged with their stored extension; a missing extension: its defaults and edits): an added row with `prepareCreate`, an edited row with `prepareUpdate` on its stored row (only the changed fields, unless it is a draft or leaves draft for a visible status). Only fields the viewer can see are checked; only rows with edits. `rows.errors[rowId][fieldKey]` holds the translated message (`crud:childRows.required` / `invalidValue`); the list marks those cells (DataTable `cellErrors`: red inset border, the message in a Tooltip on the cell and visually hidden in it, never printed in the row; an invalid typed value keeps its editor open, Esc restores it; every invalid cell is listed behind the "N errors" button of the bottom bar, see `COMPONENTS.md` DataTable). An own Save (standalone) that partly fails puts the rejected cells in error the same way as `EntityList`'s, over `rows.errors`. A Save with invalid rows is blocked before the optimistic leave with **one** message, the count of rows to fix (`crud:childRows.invalidRows`): the form error (formId set), else a toast; `rows.save()` rejects with it.
-- **After success:** joined edits are cleared and the rows refetched, also when the save stays on the page (`successPath: null`). Edits made while the write was in flight stay.
-- **Partial failure (non-atomic adapters):** after a rejected save the rows refetch; rows that were written leave the edits, rows that were not stay unsaved (same rule as the standalone list). Atomicity is the adapter's (`{ execution: 'atomic' }`) or the app's choice (app writer).
+- **Create mode:** `parent.value: null` (record not saved yet) with a create form open on the parent collection (`useEntityForm` `operation: 'create'`, also inside `EntityFormRenderer`): the rows join it like an edit form (same list, kept in its draft, validated before the leave) and its Save writes the record first, then the rows linked to the id the server assigned (`form.writePending({ recordId })` for an app writer: `recordId` required). A create retried after rows were refused updates the record the first try wrote and writes the remaining rows. Without a create form open, the list only shows "Create the draft before adding …" (`crud:childRows.createFirst`).
+- **Saving.** `form.handleSubmit()` **without** `onValid` (or `EntityFormRenderer` without `onSubmit`) is the default writer: the record first (update, or insert on create: **the server assigns the id**, never the browser) with the fields the form writes for the viewer (inputs editable for them, `editable: 'computed'` fields, `<name>I18n` companions; on create also the caller's `defaultValues.status` when the viewer may not edit status), then `form.writePending()`: the form's 1:1 extensions and the joined rows (one `bulk` per collection: inserts without id, updates, deletes; then each extension linked to the rows' server ids). It resolves `{ id }` (the record's). **With** `onValid` the app writes the record (`add` / `update`), then `await form.writePending({ recordId })` (`recordId`: needed on create, the id `add` resolved); if joined rows have edits and `writePending()` was not called during the submit, the submit fails with an explicit error (no silent loss). The form's own extensions are in `onValid`'s values (`values.offer`): the app writes them itself (e.g. one database function for the record and its extension) or lets `writePending()` write them. `EntityFormRenderer`'s `onSubmit` has no form handle: omit it when rows join, or build the page with `useEntityForm`.
+- **Rows of rows (grandchild lists):** a child list of a row of a joined list (e.g. the contents of an offer listed on its product's page: `useChildRows(offerComponentEntity, { field: 'offerId', value: offerRow.id })`) joins the same form, also for a row added in this Save (its local id: nothing stored is read). The Save writes each list after its parent: the record, its lists, then their rows' lists linked to the server ids of the rows just inserted. Rows whose parent row was refused are not written and keep their edits (the Save fails with the count). Kept in the form's draft by row id.
+- **Validation (reactive, the record form's rules):** a grid is a shortcut onto the same records. Every add / update is checked with the CRUD rules (extension rows the same, merged with their stored extension; a missing extension: its defaults and edits): an added row with `prepareCreate`, an edited row with `prepareUpdate` on its stored row (only the changed fields, unless it is a draft or leaves draft for a visible status). Only fields the viewer can see are checked; only rows with edits. `rows.errors[rowId][fieldKey]` holds the translated message (`crud:childRows.required` / `invalidValue`); the list marks those cells (DataTable `cellErrors`: red inset border, the message in a Tooltip on the cell and visually hidden in it, never printed in the row; an invalid typed value keeps its editor open, Esc restores it; every invalid cell is listed behind the "N errors" button of the bottom bar, see `COMPONENTS.md` DataTable). A write that refuses rows puts their cells in `rows.errors` too, while the value is still the one sent (`t(i18nKey)` when the backend gave one; else, for an app rule the database raised (`RAISE EXCEPTION 'publish_blocked:%' USING ERRCODE = 'check_violation'`: `BulkFailure.reason` = `publish_blocked`), `t('<errorsNamespace>:<code>')` when the app sets `appConfig.crud = { errorsNamespace: 'adminErrors' }` and has that key; else `crud:form.saveFailed`; **never the backend's raw text**). The form's message for a refused extension follows the same rule. The form's Save with invalid rows is blocked before the optimistic leave with **one** message, the count of rows to fix (`crud:childRows.invalidRows`): the form error (formId set), else a toast. A standalone `rows.save()` skips invalid rows and saves the others.
+- **After a write:** what was written leaves the joined edits and the rows refetch, also when the save stays on the page (`successPath: null`). Edits made while the write was in flight stay.
+- **Saving as much as it can (row by row):** every write is `bulk` (partial success), never a transaction. Rows the backend refuses keep their edits and their cells are marked; the others are saved; the form's Save then fails with the count (`crud:messages.bulkPartialError`). A new row whose record was written but whose extension was refused becomes a saved row (its server id) with the extension values still pending: the next Save only inserts the extension. A create retried after its extension was refused updates the record the first try wrote, never inserts it twice. When something must be all-or-nothing, write it with one database function (the backend's transaction), not from the browser.
 - **Entity rules:** `entity.access` gates add / edit / remove for the viewer (the form's `viewerRole`, or `useChildRows`' `viewerRole` option); only fields the viewer may write are set; drafts read back from browser storage are validated (shape, writable fields, value types, record-id shape) and edits of rows that no longer exist are dropped.
 
 **Custom display — `useChildRows(entity, parent?, options?)`** (`@donotdev/crud`; no `parent` = every record of the entity, standalone, never joined; `options`: `viewerRole`, `extend` — see [1:1 extension](#11-extension-extend)): the same rows for any UI. Every `useChildRows` on the same form + child entity + parent sees the same rows (the page's button and the table agree).
@@ -222,26 +225,25 @@ rows.remove(ids); // logical delete on Save; rows.delete(ids): hard delete
 rows.discard();
 rows.hasEdits; rows.pendingCount; rows.loading; rows.error; rows.access; // { create, update, delete }
 rows.joined;    // true when an open form edits the parent record
-rows.save();    // standalone only (no form): writes this instance's edits (one bulk; with extend one bulkAcross); throws when joined or while rows.errors is not empty
+rows.save();    // standalone only (no form): row by row (one bulk, then one per extension); resolves { saved, refused, skipped }; throws when joined
 rows.errors;    // { [rowId]: { [fieldKey]: message } }, updated on every change
 rows.base; rows.edits; rows.extensionFields; // table data under edits.changes, the edits, visible extension fields
 ```
 
-`form.pendingWrites()` also carries the form's own 1:1 extensions (below).
+`form.writePending()` also writes the form's own 1:1 extensions (below).
 
 App writer with joined rows:
 
 ```tsx
 const form = useEntityForm(campaignEntity, { formId: 'campaign', operation: 'edit', defaultValues: campaign, viewerRole, successPath: null });
+const { update } = useCrud(campaignEntity);
 const save = form.handleSubmit(async (values) => {
-  await bulkAcross([
-    { collection: campaignEntity.collection, updates: [{ id: campaign.id, patch: toPatch(values) }], schemas: { update } },
-    ...form.pendingWrites(),
-  ]);
+  await update(campaign.id, toPatch(values)); // the record first
+  await form.writePending();                  // then what joins it
 });
 ```
 
-Standalone `useChildRows` (no form on the parent): edits stay in memory for that instance (not persisted); `save()` writes exactly the edits it snapshots in one `bulk` (partial success: rows that fail stay unsaved). On success what it sent leaves the edits at once (no wait for a refetch); edits made during the save stay pending; on failure everything stays. `useJoinedForm(entity, parent)` returns the open form the rows join, or `null`.
+Standalone `useChildRows` (no form on the parent): edits stay in memory for that instance (not persisted); `save()` writes the edits it snapshots row by row: one `bulk` for the rows (inserts without id), then one per extension (an added row's extension linked to its server id); rows with invalid cells are skipped. What was written leaves the edits at once (no wait for a refetch); refused rows keep theirs, cells marked; edits made during the save stay pending; one message per save (success, or the counts refused / to fix). A call that cannot run at all (offline) rejects and everything stays. `useJoinedForm(entity, parent)` returns the open form the rows join, or `null`.
 
 ---
 
@@ -258,13 +260,14 @@ useEntityForm(productEntity, { formId: 'product', operation: 'edit', defaultValu
 ```
 
 - **Spec:** `extend: { [key]: { entity, field } }` — `field` is the extension entity's `reference` to the extended collection (throws otherwise); `key` must not contain `.` nor be a field of the extended entity. Keep the same keys while mounted (throws when they change); use the same `extend` on every `useChildRows` of the same rows.
+- **One row among several (`where`):** `extend: { offer: { entity: productOfferEntity, field: 'productId', where: { isDefault: true } } }` when the extended record has several rows in the extension table: equality on other fields of the extension entity (throws otherwise), added to the read (`field in [ids]` and each `where` field `==` its value, any adapter), set on an inserted row, never shown nor written by the viewer.
 - **Read:** one batched query per loaded set (`field in [ids]`, chunked by 30 — Firestore's `in` limit), cached under the extension collection (refetched when it is invalidated, merged with its optimistic writes). Rows get the extension under the key (`row.offer.priceExclVat`, `row.offer === null` when missing) and as flat `offer.priceExclVat` values. The form reads the edited record's extension and waits for it before initializing.
 - **Fields:** extension fields are addressed with the key prefix — `offer.priceExclVat` — in `form.fields` (`FormFieldRenderer`, values under `values.offer`), list cells, edits (`rows.update(id, { 'offer.priceExclVat': 12 })`), validation, drafts and uploads. No name collisions (id, status, audit fields stay apart). The extension's id, link field, `status` and backend-generated fields are never shown nor written by the viewer. Extension fields' `conditions` read the extension's values (`RenderableField.scope`).
-- **Stable ids:** every id a write mints (a new record on create, a missing extension row) is the same on repeated `pendingWrites()` calls and retries until the write succeeds (kept in `FormStore.mintedIds`, released on success / once the row is loaded), so a retry never inserts twice.
-- **Write:** extension patches go in the same writes — the form's default writer and `form.pendingWrites()`, the joined rows, `rows.save()`: update of the existing extension row, or **insert of a missing one on Save** (link field = the record; schema defaults). On create the extension insert depends on the record insert (`dependsOn`): the default writer pre-mints the record id; an app writer passes it: `form.pendingWrites({ recordId })`. An added child row always gets its extension (when the viewer may create it).
+- **Ids:** the server assigns every record id. In the browser a new row has a local id, a cache key only, never written.
+- **Write:** after the record — the form's default writer and `form.writePending()`, the joined rows, `rows.save()`: update of the existing extension row, or **insert of a missing one on Save** linked to the record's id (the server's, once the record is inserted; schema defaults). An app writer passes the id `add` resolved: `form.writePending({ recordId })`. An added child row always gets its extension (when the viewer may create it); a row refused gets none.
 - **Validation:** like the record's own fields (edit = the update schema, draft = the draft schema, insert = the create schema; a missing extension is inserted, so its required fields apply).
 - **Entity rules:** a viewer without `access.read` on the extension entity gets no extension fields (same as a hidden field), never an error and never its data (nothing is read). Without `access.create` / `access.update` its fields are read-only (no insert / update).
-- **`EntityList` with `extend`:** the list is a display of `useChildRows` — joined to an open parent form as above, or standalone: filters, search, pagination, export and its own Save (rows and extensions in one `bulkAcross`; deletes wait for that Save). Extension columns = the extension entity's `listFields` (all its visible fields without), prefixed. Web only (Expo throws).
+- **`EntityList` with `extend`:** the list is a display of `useChildRows` — joined to an open parent form as above, or standalone: filters, search, pagination, export and its own Save (row by row: the rows, then the extensions; deletes wait for that Save). Extension columns = the extension entity's `listFields` (all its visible fields without), prefixed. Web only (Expo throws).
 
 ---
 
@@ -302,12 +305,12 @@ const form = useEntityForm(productEntity, {
 - **Pass `form.t` to field renderers.** `FormFieldRenderer` takes `name`, `config`, `control` and `t`; `DisplayFieldRenderer` takes `name`, `config`, `value` and `t`. Labels, hints, select options and field-array child fields need the same entity translator. Never copy entity strings/options into page locales to hide a missing `t`.
 - **Pass the real `viewerRole`.** Omission means `'guest'`, not the signed-in user's role: a guest form writes only guest-visible fields. Use the returned fields' `editable` / `written` flags and `useFieldConditions` for live visibility/required/disabled/readonly conditions in custom layouts.
 - **Form state = the fields the form writes** (`FormValues<E, Op>`, from the entity descriptor): inputs editable for the viewer and operation, `editable: 'computed'` fields, their `<name>I18n` companions, and `id` on edit. Generated, `editable: false` and role-denied fields never enter form state, the local draft or the payload; `form.getValues('<such field>')` is `undefined`. Technical fields (`visibility: 'technical'`) never enter it on create; on edit only a technical field with a role in `editable` (`editable: 'admin'`) does, for a viewer who sees technical fields (admin and above) and holds that role (an optional key in `FormValues<E, 'edit'>`); technical fields with `editable` unset / `true` / `'create-only'` never do. So the scope field (`entity.scope`: technical, `create-only`) is never in form state: the save injects it (`injectScope`). With `extend`, each 1:1 extension's values sit under its key (`values.offer`, typed `FormValues<E, Op, X>`: the extension's written fields without its link field and `status`, with `id` when its row exists; key optional). The resolver validates and outputs only these fields, so `handleSubmit(onValid)` passes `onValid` a `FormValues<E, Op, X>`; `EntityFormRenderer`'s `onSubmit` / `onSecondarySubmit` get the same projection. Form state (React Hook Form's `TFieldValues`: `control`, `watch`, `getValues`, `setValue`, `onInvalid`'s errors) is typed `EntityFormState<E, X>` = `FormValues<E, FieldOperation, X>` (both operations); `Op` keys only the submitted values (RHF's `TTransformedValues`: `onValid`'s argument). RHF's types are invariant in their field values and covariant in the submitted ones, so every form of `E`, `create` or `edit`, is an `EntityFormReturn<E>`: helpers take `<E extends AnyEntity>(form: EntityFormReturn<E>)`, components typed `control: Control<EntityFormState<E>>` take its `control`; a helper taking a form with `extend` declares `X` (`EntityFormReturn<E, FieldOperation, X>`). `useEntityField`, `useFieldConditions` and `FormFieldRenderer` take any form of `E`.
-- **`form.record`** is the stored row the edit started from (`defaultValues` on edit, 1:1 extension rows under their key; `undefined` on create). It is saved with the local draft and restored with it: read a concurrency token from `form.record` (`form.record?.revision`), not from form state, so a restored draft keeps its base version. A restored draft whose base row's `updatedAt` differs from the stored row's is a **conflict**: a persistent warning (`crud:draft.conflict`) with Discard; `form.record` stays the draft's base, so a revision-checked save refuses instead of overwriting. A draft saved for edits made after a successful save has no base row: on return, the stored row is the base. Display fields the form does not write from `form.record` (`EntityFormRenderer` does: technical, `editable: false` and role-denied fields read-only from the record; computed fields read-only from form state).
+- **`form.record`** is the stored row the edit started from (`defaultValues` on edit, 1:1 extension rows under their key; `undefined` on create). It is saved with the local draft and restored with it: read a concurrency token from `form.record` (`form.record?.revision`), not from form state, so a restored draft keeps its base version. A restored draft whose base row's `updatedAt` differs from the stored row's is a **conflict**: a persistent warning (`crud:draft.conflict`) with Discard; `form.record` stays the draft's base, so a revision-checked save refuses instead of overwriting. A draft saved for edits made after a successful save has no base row: on return, the stored row is the base. Display fields the form does not write from `form.record` (`EntityFormRenderer` does: `editable: false` and role-denied fields read-only from the record; computed fields read-only from form state; technical fields it does not write are not rendered).
 - **`defaultValues`:** on edit the stored row as read (`InferEntityRow<E>`, accepted as-is: no `?? ''` needed); on create `Partial<CreateInput<E>>` (caller defaults, e.g. `status: 'draft'`, a parent reference).
 - **`editable: 'computed'`** fields are shown read-only and written: the value a field component sets with `setValue` is saved by the default writer and passed to `onValid`.
 - **Give each form a stable, unique `formId`.** This scopes drafts, upload orchestration and form status; several forms on one page must not share it.
 - **Edit stored values.** Read with `useCrudDoc(entity, id, { translate: false })` before passing `defaultValues`; do not save translated record content back as the default-language value.
-- **Submit through `form.handleSubmit`.** It validates/orchestrates the form; your submit callback performs the CRUD write (or omit it: `form.handleSubmit()` is the default writer, record + joined child rows in one `bulkAcross` — see [Child rows](#child-rows-saved-with-their-record); with a callback, add `form.pendingWrites()` to your write when child rows join the form or `extend` is set; record + 1:1 extensions with `extend`, see [1:1 extension](#11-extension-extend)). Reject on a failed write so submission does not acknowledge it as saved. Success acknowledges the editor snapshot taken before async validation, with pending upload previews replaced by the submitted stored assets. Upload normalization alone stays clean; later edits (including changes to upload fields) stay visible, dirty and in the local draft. Right before your callback runs, the editor is written to the local draft (no 3s autosave wait), so a rejected write keeps every edit even if the page has unmounted; success clears it.
+- **Submit through `form.handleSubmit`.** It validates/orchestrates the form; your submit callback performs the CRUD write (or omit it: `form.handleSubmit()` is the default writer, the record then its joined child rows — see [Child rows](#child-rows-saved-with-their-record); with a callback, call `await form.writePending({ recordId })` after writing the record when child rows join the form or `extend` is set; record + 1:1 extensions with `extend`, see [1:1 extension](#11-extension-extend)). Reject on a failed write so submission does not acknowledge it as saved. Success acknowledges the editor snapshot taken before async validation, with pending upload previews replaced by the submitted stored assets. Upload normalization alone stays clean; later edits (including changes to upload fields) stay visible, dirty and in the local draft. Right before your callback runs, the editor is written to the local draft (no 3s autosave wait), so a rejected write keeps every edit even if the page has unmounted; success clears it.
 - **Saving leaves the page by default (optimistic).** Once validation and uploads pass, the form navigates to `successPath` before your callback runs: omitted = the previous breadcrumb (nearest existing parent route, else `/`), a path = that path. If the callback rejects, it navigates back to the page it left and the draft restores the edits. Same option on `EntityFormRenderer` (`successPath`). Router access comes from `@donotdev/ui` (`UIProviders` fills crud's `FormNavigationProvider`); without it the form stays. Pass `successPath: null` to stay: dialogs, wizards, settings pages, create flows that open the new record, pages with other unsaved state (e.g. pending table edits), and **every** form of a nested submit (leaving unmounts the inner form and cancels its save). Per submit: `form.handleSubmit(onValid, onInvalid, { successPath })` overrides the hook option for that submit (key present wins, `undefined` = previous breadcrumb) — e.g. Save on a draft passes `null`, Publish on the same form passes nothing.
 - **Validation timing: `mode` (default `'onTouched'`).** A field shows its first error when the user leaves it, then re-validates on every change: the fix clears the error while typing ("reward early, punish late"; React Hook Form `onTouched`). A submit validates every field and focuses the first invalid control (DOM order, hidden / disabled skipped) and scrolls it into view. Override per form: `useEntityForm(entity, { mode: 'onBlur' | 'onChange' | 'onSubmit' | 'all' })`.
 - **Field messages: one slot per field (`FieldMessage`, `@donotdev/components`).** Every built-in field renders its helper text and its error in the same slot under the control, the error in place of the helper text (icon + text); a field without helper text gets the line only when an error appears. The control gets `aria-invalid` and `aria-describedby` to the slot; the slot is a polite live region mounted from the first render, so the error is announced. A custom field type renders `<FieldMessage id error={fieldState.error?.message} />` and spreads `fieldMessageAria({ id, error })` on its control.
@@ -330,7 +333,7 @@ const form = useEntityForm(productEntity, {
 | `'user'` | Authenticated |
 | `'admin'` | Admins |
 | `'super'` | Super admins |
-| `'technical'` | Admins only, read-only in forms |
+| `'technical'` | Admins only; `EntityFormRenderer` never shows it (unless made editable for a role: an input on edit) |
 | `'owner'` | Stakeholders only (see `ownership`) |
 | `'hidden'` | Never |
 
@@ -339,6 +342,39 @@ const form = useEntityForm(productEntity, {
 ```typescript
 access: { create: 'admin', read: 'guest', update: 'admin', delete: 'admin' }
 ```
+
+### Rows per role and tier (`access.rowAudience`)
+
+Each row is meant for one role and / or one subscription tier; a visitor reads only the rows of their own. Name the entity's text fields holding them:
+
+```typescript
+export const tipEntity = defineEntity({
+  name: 'Tip',
+  collection: 'tips',
+  access: { read: 'guest', rowAudience: { role: 'audienceRole', tier: 'audienceTier' } },
+  fields: {
+    body: { name: 'body', label: 'body', type: 'text', visibility: 'guest' },
+    audienceRole: { name: 'audienceRole', label: 'audienceRole', type: 'text', visibility: 'admin' }, // 'guest', 'user', ...
+    audienceTier: { name: 'audienceTier', label: 'audienceTier', type: 'text', visibility: 'admin' }, // 'free', 'pro', ...
+  },
+});
+```
+
+- Exact match: role = `guest` without a session, else the session's `app_metadata.role` (default `user`); tier = the session's subscription tier (`app_metadata.subscription.tier`; no session or no claims: `free`; malformed claims: no row). Your app's renamed roles / tiers (`overrideUserRoles`, `overrideSubscriptionTiers`) apply when they run on import of your entity files.
+- Admins and above read every row (to manage them). Drafts / deleted rows stay hidden as usual.
+- At least one of `role` / `tier`, each a text field of the entity; `defineEntity` throws otherwise.
+- Reads need no change: the database filters. **Supabase only** (generated row-level security); Firestore does not enforce it.
+
+### Guest creates and create rate limit
+
+```typescript
+access: { create: 'guest', read: 'admin' },            // visitors without a session may add rows
+rateLimit: { create: { max: 5, windowSeconds: 600 } }, // at most 5 rows per caller per 10 min
+```
+
+- **Supabase:** `add()` and insert-only `bulk()` work without a session; the database decides (only `access.create: 'guest'` entities accept them, only the writable fields). The row is not read back: `add()` returns the minted id and the written values. Updates and deletes still need a session.
+- **Rate limit:** per signed-in user, else per client IP; over it the write fails with `code: 'rate-limit-exceeded'` (`ERROR_CODES.RATE_LIMIT_EXCEEDED`; bulk: each failed row's `code`). A refused guest write is `permission-denied`. Check the code, never the message. Needs the framework's rate-limit migrations (functions-supabase templates). `max` and `windowSeconds`: positive integers.
+- **Firestore:** not enforced (no generated rules).
 
 ### Ownership
 
@@ -485,65 +521,15 @@ try {
 
 See `lookup_symbol("BulkOperations")`, `lookup_symbol("BulkResult")`, `lookup_symbol("BulkCollisionError")`.
 
-### Cross-collection `bulkAcross`
+### Writing a record and its related records
 
-**Toasts:** one success toast `crud:messages.updateSuccess` named after the first batch's collection (the primary record, like `bulk`), or `options.successMessage` (translated by the caller); the error toast is named the same way.
-
-By default `bulkAcross(batches, options?)` is ordered partial-success bulk, **not a database
-transaction**. Each batch supplies its collection, schemas and optional
-`dependsOn`; independent batches run in parallel waves. Success returns
-`{ results: Record<string, BulkResult> }` unchanged.
-
-A rejection or non-empty `failed` stops subsequent waves. All bounded timeout
-outcomes in the started wave settle before all optimistic changes are reverted;
-only then are collections invalidated/refetched. Raw attempts are observed, not
-awaited indefinitely. Any raw attempt settling after rollback or successful
-confirmation queues an authoritative refetch, serialized behind initial/late
-refetches, with no stale optimistic patches. Late refetch errors are caught and
-reported, never substituted for the original write error. The call rejects through
-the existing `handleError` normalization (not guaranteed error identity), rather
-than returning partial results. Written rows remain written: a product insert
-survives a dependent offer failure. Optimistic rollback is not database rollback.
-Refetch failures cannot guarantee a fresh cache.
-
-Cross-collection bulk writes use the existing timeout without automatic retry:
-a timeout/network failure may have committed already. Late reconciliation prevents
-stale cache races, not duplicate writes; do not blindly resubmit the whole operation. A forever-pending
-raw attempt does not delay caller completion/loading cleanup after bounded outcomes
-and initial refetches; its commit status remains unknown until settlement. Refetch
-completion behavior is unchanged. Global retry policy/provider guarantees are
-separate preexisting work.
-
-For a single database commit, request `{ execution: 'atomic' }`. The configured
-adapter must advertise the atomic capability or the call rejects before optimistic
-changes, including for empty requests. The service preflights the complete request,
-then executes its snapshot-bound plan once without retry; legacy void preflight uses
-`execute(prepared)`. Malformed non-void plans reject before optimism.
-`AtomicBulkError.outcome` is `not-committed` only
-when definitive; `unknown` requires authoritative reconciliation, not replay.
-Pre-mint referenced IDs; no automatic reference remapping occurs. Provider-owned
-emulator and security-rule tests remain the gate for deployment guarantees. See
-`docs/architecture/BULK_ACROSS.md`.
-
-**F05 — request-aware acknowledgements.** `validateBulkOutcome` uses additive
-`BulkOutcomeSchema` to preserve per-row `failed` (insert index; update/delete ID)
-and checks exactly one outcome per submitted operation, counts, multiplicity and
-update/delete order before confirmations or downstream waves. Omitted `failed`
-is legacy complete-success only after those checks; malformed/incomplete replies
-mean unknown commit status, not proof of rollback. Cleanup removes this call's
-pending optimistic entries before authoritative refetch; original write errors
-must survive reconciliation errors. Functions/REST/GraphQL decoding preserves
-failures when present. The legacy GraphQL selection/SDL exposes only success ID
-arrays: partial replies without failure identities reject, rather than silently
-succeed. Server-generated insert ID correspondence/order remains unprovable
-without an input-index echo; explicit insert IDs are not a universal provider
-guarantee. F05 does not close these legacy provider protocol gaps.
-
----
+There is no cross-collection write call: write the record first (`add` / `update`: the server assigns a new record's id), then each related collection with `bulk`, the link field set to the id the server returned (`form.writePending()` does it for a form's extensions and joined rows). Each call saves as much as it can. When several writes must be all-or-nothing, make them one database function (the backend's transaction) and call it.
 
 ## 9. Filters (`EntityFilters`, `useCrudFilters`, `applyFilters`)
 
 `EntityFilters` (`@donotdev/crud`) builds one filter per filterable field of `fieldsToFilter` (default: `listFields`, else all fields) visible to `viewerRole`, and reads/writes the filter state of `useCrudFilters({ collection: filterKey ?? entity.collection })`. `useCrudList` / `useCrudCardList` (and `EntityList` / `EntityCardList`) apply the state of their collection with `applyFilters`: every field filter must match (AND across fields).
+
+**Sort (default on, `hideSort` opts out).** The bar ends with a sort select; its default is `entity.defaultSort`, else newest first (`createdAt`), and the same value orders `useCrudList` / `useCrudCardList` from the first render (query `orderBy`). Options: newest, name A to Z / Z to A, each `entity.sortFields` field ascending / descending; an `entity.defaultSort` that is none of these comes first as "Recommended" (`crud:filters.sort.recommended`). `extraSorts` (`CrudExtraSort[]`: `{ field, direction, label }` on a field the entity does not have, e.g. a price from another table) adds the app's own sorts after them: the list hooks never send those to the database nor apply them (`isAppSort`); the app reads the choice (`useCrudSort`) and orders its loaded list. A list with its own order (table column sort, picker) pairs `hideSort` on its bar with `barSort: false` on its list. Own fetch: `useCrudSort({ collection, entity })`. Details and examples: `guidelines/COMPONENTS.md` (EntityFilters).
 
 **Matching per filter type** (`getFilterType(field.type)`, `matchesFilter`):
 
@@ -556,7 +542,9 @@ guarantee. F05 does not close these legacy provider protocol gaps.
 | `range` | number, price (`amount`), date, year... | Min/max | Inclusive; min-only excludes empty values, max-only keeps them |
 | `rating` | `rating` | Stars, under the same floating label as the other filters | At least the value |
 
-Every filter takes one cell of the grid (a range shows min and max side by side; no filter spans two columns). With active filters, a small link-style "Clear all filters" (`crud:filter.clearAll`) shows above the grid, followed by their chips; there is no Clear button otherwise.
+Every filter takes one cell of the grid (a range shows min and max side by side; no filter spans two columns). With active filters, a small link-style "Clear all filters" (`crud:filter.clearAll`) shows above the grid, followed by their chips ("Field: option", `crud:filters.chip`: the separator is the locale's, `Usage : Lèvres` in French); there is no Clear button otherwise.
+
+`collapseOnPhone` (inline variant, default `false`): below tablet (768px) the fields fold into one "Filters" button (`crud:filters.button`, the number of active filters as its badge) that opens them in a Sheet, with a "Sort" dropdown beside it (`crud:filters.sort.button`, the choices checked as in a select), so the results start right under them; the count stays inline under the button. CSS picks the view (utilities `dndev-phone-only` / `dndev-hide-phone`): the server HTML is already final. With a single filter field nothing folds.
 
 Under the grid, `EntityFilters` always shows how many items match the active filters (`crud:filters.count`, pluralised, muted small text, start-aligned): `applyFilters` over the `data` prop (or the auto-fetched items) with the current state. Inline, by design (owner, 2026-11-26: not a layout bug), the count takes no height of its own: it sits in the gap between the filters and what follows them (the page's Section gap, `--gap-lg`), so the results start where they would without it; give the results that gap (consecutive Sections already do). In the sidebar variant it ends the panel, in the flow. `hideCount` turns it off (default `false`), e.g. when the page already shows a count of its own.
 
@@ -606,6 +594,7 @@ One URL-synced state per page: another collection's list on the same page reads 
 | `InquiryAdminTemplate` | Admin dashboard for inquiries |
 | `HomeTemplate` | Landing page |
 | `LoginTemplate` | Auth login page |
+| `ProfileTemplate` | Account page: header + status, sections edited in place (`ProfileSection`, `ProfileEntitySection`), danger zone (templates guideline PROFILE.md) |
 | `DashboardTemplate` | Admin dashboard |
 | `CheckoutTemplate` | Stripe checkout |
 | `BillingSuccessTemplate` | Post-checkout success |
@@ -681,7 +670,16 @@ One URL-synced state per page: another collection's list on the same page reads 
 
 **Field options placement** (as typed by `UIFieldOptions`):
 - Upload types (`file`, `files`, `document`, `documents`, `image`, `images`): `options.fieldSpecific.maxSize` (bytes), `options.fieldSpecific.storagePath`. Top-level `options.maxSize` / `options.storagePath` are ignored.
+- Accepted types (`file`, `files`, `document`, `documents`): `options.fieldSpecific.accept`, HTML `accept` syntax (comma-separated MIME types, `type/*` families, `.ext` extensions; a file matching any token is taken), used by the picker and the validation. Default: `file` / `files` any type; `document` / `documents` the document types (PDF, Word, Excel, PowerPoint, text, Markdown, HTML, CSV), replaced (not extended) by `accept`, e.g. `'image/*,application/pdf'` for a photo or PDF proof. Image fields take images only.
+- Private files (`file`, `files`, `document`, `documents` only): `options.fieldSpecific.private: true` stores the upload in the storage adapter's private store. The stored value is `{ private: true, path, filename, size, mimeType, uploadedAt }` (no URL); display, preview and download request a signed URL valid 60 s when the user opens the file. Who may read is the backend's rule (Supabase: SELECT policy on the private bucket). The adapter needs a private store (`SupabaseStorageAdapter` `privateBucket` option), else the upload fails; `FirebaseStorageAdapter` rejects private files. `visibility` only hides the field in the UI: without `private`, a file is public to anyone holding its URL. Images stay public (no private image support).
 - `range`: `options.showValue` (top level, not under `fieldSpecific`).
+
+**Form row** (`field.row`, top level like `group`): consecutive fields with the same `row.name` share one line in `EntityFormRenderer` (postal code + city), each `row.grow` shares wide (CSS `fr`, default 1), stacked on phones. `defineEntity` throws when the fields of a row are not declared one after the other or `grow` is not a positive number.
+
+```typescript
+billingPostalCode: { name: 'billingPostalCode', label: 'fields.postalCode', type: 'text', visibility: 'user', row: { name: 'billingCity', grow: 1 } },
+billingCity: { name: 'billingCity', label: 'fields.city', type: 'text', visibility: 'user', row: { name: 'billingCity', grow: 2 } },
+```
 
 ---
 
@@ -744,6 +742,7 @@ description: { name: 'description', label: 'fields.description', type: 'textarea
 - Storage: the field keeps the **default language** (`i18n.fallbackLanguage`). The other languages live in the companion `descriptionI18n` (`{ en: '…', de: '…' }`); Supabase column `description_i18n jsonb NOT NULL DEFAULT '{}'` (the SQL generator emits it; existing tables need the `ADD COLUMN`), Firestore nested map. Same visibility as the field.
 - Reads: `useCrudDoc`, `useCrudList`, `useCrudCardList` (and reference labels) return the field in the **current language**. Missing or empty translation → the stored default-language value. The cache keeps stored rows, so a language switch re-renders without a request. Client sort/filter/search see the current language.
 - **Edit forms: `translate: false`** (`useCrudDoc(entity, id, { translate: false })`), or the form would load a translation and save it as the default-language value.
+- **Editing shows every language.** `EntityFormRenderer`: one input per app language, default first, each labelled "Label (Language)" (`crud:form.translatedLabel`); the others are bound to `descriptionI18n.<lang>` and never required (empty = the page shows the default language). Read-only fields show every language the same way. An editable `EntityList` reads stored rows and shows one column per language (the field, then `descriptionI18n.<lang>` cells); Save merges the edited languages into the stored map. A read-only list (`editable={false}`) shows one column in the current language. The child-rows grid edits the default language only.
 - Writes: send `descriptionI18n` with the other fields (validated per language like the field, never required). The default language is never stored in the map.
 - Column not migrated yet (Supabase): the read gets Postgres 42703, the adapter leaves that `_i18n` column out for the table, retries, and warns once. The page serves the default language, no error. Other missing columns still throw. Firestore: a document without the map is valid. GraphQL adapter: not covered (selects every schema field).
 - Not translated: `useCrud().get/query` (stored rows), server sort/where (default language only), slugs.

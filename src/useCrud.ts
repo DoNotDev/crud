@@ -15,7 +15,6 @@ import { useEffect, useMemo, useCallback } from 'react';
 
 import {
   useFeatureConsent,
-  AtomicBulkError,
   FRAMEWORK_FEATURES,
   FEATURE_STATUS,
   handleError,
@@ -26,9 +25,6 @@ import {
 } from '@donotdev/core';
 import type {
   AnyEntity,
-  BulkAcrossBatch,
-  BulkAcrossOptions,
-  BulkAcrossResult,
   BulkOperations,
   BulkResult,
   CrudCreateInput,
@@ -143,27 +139,6 @@ export interface UseCrudReturn<
     options?: MutationOptions
   ) => Promise<BulkResult>;
 
-  /**
-   * Ordered cross-collection bulk write, NOT a database transaction. Does NOT
-   * require the hook's own entity to be one of the collections. Each batch
-   * carries its own schemas. One optimistic pass, writes in topological waves.
-   * Failure stops subsequent waves after all started writes settle, reverts
-   * optimistic state, then refetches. Committed rows survive; the call rejects.
-   *
-   * @example
-   * ```tsx
-   * const { bulkAcross } = useCrud(customerEntity);
-   * const customerId = generateUUID();
-   * await bulkAcross([
-   *   { collection: 'customers', inserts: [{ id: customerId, ...customerData }], schemas: { create: customerSchema } },
-   *   { collection: 'inquiries', inserts: [{ customerId, ...inquiryData }], schemas: { create: inquirySchema }, dependsOn: ['customers'] },
-   * ]);
-   * ```
-   */
-  bulkAcross: (
-    batches: BulkAcrossBatch[],
-    options?: BulkAcrossOptions
-  ) => Promise<BulkAcrossResult>;
 
   // --- Internal getters for child hooks (useCrudList, useCrudCardList) ---
   /** @internal Collection name */
@@ -477,22 +452,6 @@ export function useCrud<
     [collection, schemas ? 'hasSchema' : 'noSchema', scope?.provider]
   );
 
-  const bulkAcrossFn = useCallback(
-    async (
-      batches: BulkAcrossBatch[],
-      options?: BulkAcrossOptions
-    ): Promise<BulkAcrossResult> => {
-      const service = getCrudServiceInstance();
-      if (!service) {
-        if (options?.execution === 'atomic') {
-          throw new AtomicBulkError('CRUD service is unavailable', 'not-committed');
-        }
-        return { results: {} };
-      }
-      return service.bulkAcross(batches, options);
-    },
-    [] // batches carry their own schemas — no hook-level deps
-  );
 
   const bulkFn = useCallback(
     async (
@@ -617,7 +576,6 @@ export function useCrud<
       invalidate,
       // Bulk returns a zeroed result when degraded — no server call.
       bulk: bulkFn,
-      bulkAcross: bulkAcrossFn,
 
       // Internal getters for child hooks
       _collection: collection,
@@ -641,7 +599,6 @@ export function useCrud<
     delete: deleteDoc,
     add: addFn,
     bulk: bulkFn,
-    bulkAcross: bulkAcrossFn,
     query: queryFn,
     subscribe,
     subscribeToCollection,

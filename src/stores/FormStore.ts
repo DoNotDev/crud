@@ -15,8 +15,10 @@
  * @author AMBROISE PARK Consulting
  */
 
-import { createDoNotDevStore, generateUUID, onQueryCacheIdentityChange } from '@donotdev/core';
-import type { AnyEntity, BulkAcrossBatch } from '@donotdev/core';
+import { createDoNotDevStore, onQueryCacheIdentityChange } from '@donotdev/core';
+import type { AnyEntity } from '@donotdev/core';
+
+import type { ChildRowsWriteResult } from '../forms/childRows';
 
 /**
  * Form status states
@@ -58,15 +60,23 @@ export interface DraftData {
 }
 
 /**
- * An edit form open on a record, registered by `useEntityForm` while mounted
- * (transient). Child rows of that record (`useChildRows`) join the latest one.
+ * `OpenRecordForm.recordId` of a create form: the record it writes has no id
+ * until the server assigns one. Child rows with `parent.value: null` join it.
+ * A key only, never written.
+ */
+export const NEW_RECORD_ID = '\u0001new';
+
+/**
+ * A form open on a record, registered by `useEntityForm` while mounted
+ * (transient): an edit form on its record, a create form on {@link NEW_RECORD_ID}.
+ * Child rows of that record (`useChildRows`) join the latest one.
  */
 export interface OpenRecordForm {
   /** Unique per mounted form instance */
   formKey: string;
   /** Collection of the edited record */
   collection: string;
-  /** Id of the edited record */
+  /** Id of the edited record; {@link NEW_RECORD_ID} for a create form */
   recordId: string;
   /** The form's viewer role (joined rows follow the same entity rules) */
   viewerRole: string;
@@ -77,12 +87,34 @@ export interface OpenRecordForm {
 }
 
 /**
+ * A joined child list's rows, registered by `useChildRows` while mounted
+ * (transient): the child rows of one of its rows (a grandchild list, e.g. the
+ * contents of an offer listed on its product's page) join the same form.
+ */
+export interface JoinedChildList {
+  /** The form the list joined */
+  formKey: string;
+  /** The child collection */
+  collection: string;
+  /** Ids of its rows shown (saved, and added under local ids) */
+  rowIds: readonly string[];
+  /** Local ids of its added rows (not written yet) */
+  addedIds: readonly string[];
+}
+
+/**
+ * Cells a write refused, by row id and cell: the value sent and the message shown
+ * while the cell still holds that value.
+ */
+export type ChildRefusedCells = Record<string, Record<string, { sent: unknown; message: string }>>;
+
+/**
  * Unsaved edits of one child list (`useChildRows`): JSON, kept in the form's draft.
  */
 export interface ChildRowEdits {
   /** Field values by row id, over the saved row (or the added row) */
   changes: Record<string, Record<string, unknown>>;
-  /** New rows, with pre-minted ids (written with them) */
+  /** New rows, under local ids (cache keys only: the server assigns the record id) */
   added: Array<Record<string, unknown> & { id: string }>;
   /** Ids of saved rows to delete */
   removed: string[];
@@ -100,8 +132,13 @@ export interface ChildRowsWriter {
   describe: (field: string) => { entity: AnyEntity; field: string };
   /** Invalid fields of `edits` by row id (fields of extensions prefixed), translated messages */
   errors: (edits: ChildRowEdits) => Record<string, Record<string, string>>;
-  /** The `bulkAcross` batches writing `edits` */
-  batches: (edits: ChildRowEdits) => BulkAcrossBatch[];
+  /**
+   * Write `edits` (rows, then extensions linked to the rows' server ids), saving
+   * as much as it can; the list marks refused cells. Never rejects for a
+   * refused row: see the result (`settleChildEdits` applies it). `parentId`: the
+   * parent's server id, required when the rows joined a create form.
+   */
+  write: (edits: ChildRowEdits, parentId?: string) => Promise<ChildRowsWriteResult>;
 }
 
 /**
@@ -120,14 +157,12 @@ export interface FormStoreState {
   childEdits: Record<string, ChildRowEdits>;
   /** Writers of the joined child lists, keyed by `childRowsKey()` (transient) */
   childWriters: Record<string, ChildRowsWriter>;
+  /** Rows of the joined child lists, keyed by `childRowsKey()` (transient) */
+  childLists: Record<string, JoinedChildList>;
+  /** Cells the last write refused, per joined child list, keyed by `childRowsKey()` (transient: every instance on the rows shows them) */
+  childRefused: Record<string, ChildRefusedCells>;
   /** Joined edits read back from a draft, not parsed yet (`useChildRows` validates them), keyed by `childRowsKey()` */
   childDrafts: Record<string, unknown>;
-  /**
-   * Ids minted for records a write will insert (a new record, a missing 1:1
-   * extension), kept until the write succeeds so repeated writes / retries
-   * insert the same ids (transient).
-   */
-  mintedIds: Record<string, string>;
 }
 
 /**
@@ -202,12 +237,12 @@ export interface FormStoreActions {
   setChildEdits: (key: string, edits: ChildRowEdits | null) => void;
   /** Register (or clear with `null`) one joined child list's writer. */
   setChildWriter: (key: string, writer: ChildRowsWriter | null) => void;
+  /** Register (or clear with `null`) one joined child list's rows. */
+  setChildList: (key: string, list: JoinedChildList | null) => void;
+  /** Set (or clear with `null`) the cells the last write of one joined child list refused. */
+  setChildRefused: (key: string, cells: ChildRefusedCells | null) => void;
   /** Keep (or clear with `null`) one joined child list's raw draft edits. */
   setChildDraft: (key: string, raw: unknown) => void;
-  /** The id minted for `key` (minted on first call, the same until released). */
-  mintId: (key: string) => string;
-  /** Forget minted ids once their records are written. */
-  releaseMintedIds: (keys: readonly string[]) => void;
 
   // Getters
   /** Get form status */
@@ -275,8 +310,9 @@ export const useFormStore = createDoNotDevStore<
       openRecords: [],
       childEdits: {},
       childWriters: {},
+      childLists: {},
+      childRefused: {},
       childDrafts: {},
-      mintedIds: {},
 
       // ===================================================================
       // State Transitions
@@ -594,6 +630,8 @@ export const useFormStore = createDoNotDevStore<
             ),
             childEdits: keep(state.childEdits),
             childWriters: keep(state.childWriters),
+            childLists: keep(state.childLists),
+            childRefused: keep(state.childRefused),
             childDrafts: keep(state.childDrafts),
           };
         });
@@ -621,6 +659,28 @@ export const useFormStore = createDoNotDevStore<
         });
       },
 
+      setChildList: (key: string, list: JoinedChildList | null) => {
+        set((state) => {
+          if (list) {
+            return { childLists: { ...state.childLists, [key]: list } };
+          }
+          if (!(key in state.childLists)) return state;
+          const { [key]: _, ...childLists } = state.childLists;
+          return { childLists };
+        });
+      },
+
+      setChildRefused: (key: string, cells: ChildRefusedCells | null) => {
+        set((state) => {
+          if (cells) {
+            return { childRefused: { ...state.childRefused, [key]: cells } };
+          }
+          if (!(key in state.childRefused)) return state;
+          const { [key]: _, ...childRefused } = state.childRefused;
+          return { childRefused };
+        });
+      },
+
       setChildDraft: (key: string, raw: unknown) => {
         set((state) => {
           if (raw !== null) {
@@ -629,23 +689,6 @@ export const useFormStore = createDoNotDevStore<
           if (!(key in state.childDrafts)) return state;
           const { [key]: _, ...childDrafts } = state.childDrafts;
           return { childDrafts };
-        });
-      },
-
-      mintId: (key: string) => {
-        const existing = get().mintedIds[key];
-        if (existing) return existing;
-        const id = generateUUID();
-        set((state) => ({ mintedIds: { ...state.mintedIds, [key]: id } }));
-        return id;
-      },
-
-      releaseMintedIds: (keys: readonly string[]) => {
-        set((state) => {
-          if (!keys.some((key) => key in state.mintedIds)) return state;
-          const mintedIds = { ...state.mintedIds };
-          for (const key of keys) delete mintedIds[key];
-          return { mintedIds };
         });
       },
 
@@ -767,17 +810,6 @@ export const childRowsKey = (
   collection: string,
   field: string
 ): string => [formKey, recordId, collection, field].join('\u0000');
-
-/**
- * Minted-id key of the 1:1 extension row a write inserts for a record.
- *
- * @param extensionCollection - The extension collection
- * @param recordId - The extended record id
- */
-export const extensionMintKey = (
-  extensionCollection: string,
-  recordId: string
-): string => `extension\u0000${extensionCollection}\u0000${recordId}`;
 
 /**
  * Hook to get draft data for a key

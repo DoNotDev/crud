@@ -52,6 +52,8 @@ import {
   getFileIcon,
   formatFileSize,
   getDocumentAcceptString,
+  isFileAccepted,
+  resolveFileUrl,
 } from '../../../utils/fileStorage';
 import type { FileAsset } from '../../../utils/fileStorage';
 
@@ -74,8 +76,19 @@ export interface DocumentFieldComponentProps {
   maxFiles?: number;
   /** Maximum file size in bytes (default: 25MB for documents) */
   maxSize?: number;
+  /**
+   * Accepted types, HTML `accept` syntax (e.g. 'image/*,application/pdf'; field
+   * `fieldSpecific.accept`). Replaces the default document types (PDF, Word, Excel,
+   * PowerPoint, text, Markdown, HTML, CSV) for the picker and the validation.
+   */
+  accept?: string;
   /** Folder path within the storage bucket. Omit to upload to bucket root. */
   storagePath?: string;
+  /**
+   * Upload to the storage adapter's private store (field `fieldSpecific.private`): the
+   * value keeps the storage path, previews open a short-lived signed URL. Default: public.
+   */
+  private?: boolean;
   /** Whether the field is required */
   required?: boolean;
   /** Enable PDF preview */
@@ -88,36 +101,6 @@ export interface DocumentFieldComponentRef {
   /** Get current documents */
   getDocuments: () => FileEntry[];
 }
-
-/** Valid document extensions */
-const VALID_DOCUMENT_EXTENSIONS = [
-  '.pdf',
-  '.doc',
-  '.docx',
-  '.xls',
-  '.xlsx',
-  '.ppt',
-  '.pptx',
-  '.txt',
-  '.md',
-  '.html',
-  '.csv',
-];
-
-/** Document MIME type accept string for file input */
-const DOCUMENT_ACCEPT_TYPES = [
-  'application/pdf',
-  'application/msword',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  'application/vnd.ms-excel',
-  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  'application/vnd.ms-powerpoint',
-  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-  'text/plain',
-  'text/markdown',
-  'text/html',
-  'text/csv',
-];
 
 /**
  * Get icon component based on document type
@@ -160,15 +143,9 @@ function DocumentTypeIcon({
   }
 }
 
-/** Validate document type by extension */
-function isValidDocumentType(file: File): boolean {
-  const ext = '.' + file.name.split('.').pop()?.toLowerCase();
-  return VALID_DOCUMENT_EXTENSIONS.includes(ext);
-}
-
 /**
  * DocumentFieldComponent - Document-specific upload with storage
- * Features: Restricted to document types, PDF preview, deferred upload
+ * Features: Restricted to document types (or `accept`), PDF preview, deferred upload
  */
 const DocumentFieldComponent = forwardRef<
   DocumentFieldComponentRef,
@@ -185,7 +162,9 @@ const DocumentFieldComponent = forwardRef<
       multiple = false,
       maxFiles = 10,
       maxSize = 25 * 1024 * 1024, // 25MB for documents
+      accept,
       storagePath,
+      private: isPrivate = false,
       required,
       enablePreview = true,
     },
@@ -195,7 +174,7 @@ const DocumentFieldComponent = forwardRef<
     const [dragActive, setDragActive] = useState(false);
     const [previewUrl, setPreviewUrl] = useState<string | null>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
-    const acceptString = getDocumentAcceptString();
+    const acceptString = accept ?? getDocumentAcceptString();
 
     // Upload function: File -> FileAsset
     function documentUploadFn(
@@ -204,6 +183,7 @@ const DocumentFieldComponent = forwardRef<
     ): Promise<UploadResult> {
       return uploadFile(file, {
         storagePath,
+        private: isPrivate,
         onProgress: (p) => onProgress(p.progress),
       });
     }
@@ -215,7 +195,7 @@ const DocumentFieldComponent = forwardRef<
       multiple,
       maxFiles,
       maxSize,
-      accept: DOCUMENT_ACCEPT_TYPES,
+      accept: [acceptString],
       storagePath,
       uploadFn: documentUploadFn,
     });
@@ -236,7 +216,7 @@ const DocumentFieldComponent = forwardRef<
       if (inputFiles.length > 0) {
         // Additional document type validation before passing to hook
         const validFiles = inputFiles.filter((file) => {
-          if (!isValidDocumentType(file)) {
+          if (!isFileAccepted(file, acceptString)) {
             handleError(new Error('Invalid document type'), {
               userMessage: t('document.errors.invalidType', {
                 fileName: file.name,
@@ -260,7 +240,7 @@ const DocumentFieldComponent = forwardRef<
       const droppedFiles = Array.from(e.dataTransfer.files);
       // Filter for valid document types
       const validFiles = droppedFiles.filter((file) => {
-        if (!isValidDocumentType(file)) {
+        if (!isFileAccepted(file, acceptString)) {
           handleError(new Error('Invalid document type'), {
             userMessage: t('document.errors.invalidType', {
               fileName: file.name,
@@ -281,7 +261,7 @@ const DocumentFieldComponent = forwardRef<
       if (!item) return;
 
       try {
-        if (item.uploaded && 'url' in item.uploaded) {
+        if (item.uploaded && 'filename' in item.uploaded) {
           await deleteFile(item.uploaded);
         }
         removeFile(id);
@@ -294,13 +274,19 @@ const DocumentFieldComponent = forwardRef<
       }
     }
 
-    // Handle preview (PDF only)
-    function handlePreview(doc: FileEntry) {
-      if (doc.uploaded && 'url' in doc.uploaded) {
-        const asset = doc.uploaded;
-        if (asset.mimeType === 'application/pdf') {
-          setPreviewUrl(asset.url);
-        }
+    // Handle preview (PDF only). A private file opens through a signed URL issued now.
+    async function handlePreview(doc: FileEntry) {
+      if (!doc.uploaded || !('filename' in doc.uploaded)) return;
+      const asset = doc.uploaded;
+      if (asset.mimeType !== 'application/pdf') return;
+      try {
+        setPreviewUrl(await resolveFileUrl(asset));
+      } catch (err) {
+        handleError(err, {
+          userMessage: t('file.open.failed'),
+          severity: 'error',
+          showNotification: true,
+        });
       }
     }
 
@@ -376,9 +362,16 @@ const DocumentFieldComponent = forwardRef<
                 <Text as="p" variant="muted" level="small" textAlign="center">
                   {t('document.upload.hint')}
                 </Text>
-                <Text as="p" variant="muted" level="caption" textAlign="center">
-                  PDF, Word, Excel, PowerPoint, TXT, Markdown, HTML
-                </Text>
+                {accept === undefined && (
+                  <Text
+                    as="p"
+                    variant="muted"
+                    level="caption"
+                    textAlign="center"
+                  >
+                    PDF, Word, Excel, PowerPoint, TXT, Markdown, HTML
+                  </Text>
+                )}
               </Stack>
             </div>
           )}
@@ -456,7 +449,7 @@ const DocumentFieldComponent = forwardRef<
                         docData.status === 'complete' && (
                           <Button
                             variant={BUTTON_VARIANT.GHOST}
-                            onClick={() => handlePreview(docData)}
+                            onClick={() => void handlePreview(docData)}
                             aria-label={t('document.preview.ariaLabel')}
                           >
                             <Eye className="dndev-size-sm" />

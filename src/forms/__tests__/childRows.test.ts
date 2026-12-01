@@ -15,10 +15,8 @@ import {
 import {
   EMPTY_CHILD_EDITS,
   applyChildEdits,
-  childEditsBatches,
   childEditsErrors,
   countChildEdits,
-  mergeBatches,
   parentCollectionOf,
   parseChildEdits,
   rebaseChildEdits,
@@ -26,15 +24,39 @@ import {
   removeChildRows,
   setChildValues,
   schemasOf,
+  settleChildEdits,
   writableFields,
+  writeChildEdits,
 } from '../childRows';
-import { resolveExtensions } from '../extend';
+import type { ChildBulkWrite } from '../childRows';
+import { extensionFields, resolveExtensions } from '../extend';
 
 const saved = [
   { id: 'l1', orderId: 'o1', productId: 'p1', quantity: 1 },
   { id: 'l2', orderId: 'o1', productId: 'p2', quantity: 2 },
 ];
 const parent = { field: 'orderId', value: 'o1' };
+
+type Call = Parameters<ChildBulkWrite>;
+/** A server for writeChildEdits: records each call; inserts get `<collection>-srv-<n>`; `refuse` lists failures per collection. */
+function server(refuse: Record<string, Array<{ op: 'insert' | 'update' | 'delete'; id?: string; index?: number; i18nKey?: string; reason?: string }>> = {}) {
+  const calls: Call[] = [];
+  const write: ChildBulkWrite = async (collection, ops, schemas) => {
+    calls.push([collection, ops, schemas]);
+    const failed = (refuse[collection] ?? []).map((failure) => ({ ...failure, error: 'raw backend text' }));
+    const failedInserts = new Set(failed.filter((f) => f.op === 'insert').map((f) => f.index));
+    const failedIds = new Set(failed.flatMap((f) => (f.id ? [f.id] : [])));
+    return {
+      insertedIds: (ops.inserts ?? []).flatMap((_row, index) =>
+        failedInserts.has(index) ? [] : [`${collection}-srv-${index + 1}`]
+      ),
+      updatedIds: (ops.updates ?? []).map((u) => u.id).filter((id) => !failedIds.has(id)),
+      deletedIds: (ops.deletes ?? []).filter((id) => !failedIds.has(id)),
+      failed,
+    };
+  };
+  return { calls, write };
+}
 
 describe('child rows edits', () => {
   it('applies changes, added and removed rows', () => {
@@ -202,24 +224,52 @@ describe('child rows validation and writes', () => {
     }, 'admin')).toEqual({});
   });
 
-  it('builds one bulkAcross batch (inserts keep their ids, removed rows are not updated)', () => {
-    const [batch, ...others] = childEditsBatches({ entity: lineEntity, parent }, {
+  it('writes the rows with one bulk: inserts without id (server ids), removed rows not updated', async () => {
+    const { calls, write } = server();
+    const result = await writeChildEdits({ entity: lineEntity, parent }, {
       changes: { l1: { quantity: 4 }, n1: { quantity: 9 }, l2: { quantity: 1 } },
       added: [{ id: 'n1', productId: 'p3', quantity: 2 }],
       removed: ['l2'],
-    });
-    expect(others).toEqual([]);
-    expect(batch).toMatchObject({
-      collection: 'order_lines',
-      inserts: [{ id: 'n1', productId: 'p3', quantity: 9, orderId: 'o1' }],
+    }, 'admin', write);
+    expect(calls).toHaveLength(1);
+    const [collection, ops, schemas] = calls[0]!;
+    expect(collection).toBe('order_lines');
+    expect(ops).toEqual({
+      inserts: [expect.objectContaining({ productId: 'p3', quantity: 9, orderId: 'o1' })],
       updates: [{ id: 'l1', patch: { quantity: 4 } }],
       deletes: ['l2'],
     });
-    // Each batch carries its entity's schemas (childEditsBatches JSDoc).
-    expect(batch!.schemas).toBe(schemasOf(lineEntity));
-    const merged = mergeBatches([batch!, { collection: 'order_lines', deletes: ['l1'], schemas: {} }]);
-    expect(merged).toHaveLength(1);
-    expect(merged[0]!.deletes).toEqual(['l2', 'l1']);
+    expect(ops.inserts![0]).not.toHaveProperty('id');
+    expect(schemas).toBe(schemasOf(lineEntity));
+    expect(result.insertedIds).toEqual({ n1: 'order_lines-srv-1' });
+    expect(result.refused).toEqual({});
+  });
+
+  it('reports the app rule code of a refused row (never its raw text)', async () => {
+    const { write } = server({ order_lines: [{ op: 'update', id: 'l1', reason: 'publish_blocked' }] });
+    const edits = { changes: { l1: { quantity: 4 } }, added: [], removed: [] };
+    const result = await writeChildEdits({ entity: lineEntity, parent }, edits, 'admin', write);
+    expect(result.refused['l1']).toEqual({ quantity: { reason: 'publish_blocked' } });
+    expect(JSON.stringify(result.refused)).not.toContain('raw backend text');
+  });
+
+  it('saves as much as it can: refused rows stay, their sent cells reported (i18n key, never raw text)', async () => {
+    const { write } = server({ order_lines: [{ op: 'update', id: 'l1', i18nKey: 'crud:checks.min' }, { op: 'insert', index: 0 }] });
+    const edits = {
+      changes: { l1: { quantity: 4 }, l2: { quantity: 5 } },
+      added: [{ id: 'n1', orderId: 'o1', productId: 'p3', quantity: 2 }],
+      removed: [],
+    };
+    const result = await writeChildEdits({ entity: lineEntity, parent }, edits, 'admin', write);
+    expect(result.refused['l1']).toEqual({ quantity: { i18nKey: 'crud:checks.min' } });
+    expect(Object.keys(result.refused['n1']!)).toEqual(expect.arrayContaining(['productId', 'quantity']));
+    expect(JSON.stringify(result)).not.toContain('raw backend text');
+    expect(result.written).toEqual({ changes: { l2: { quantity: 5 } }, added: [], removed: [] });
+    expect(settleChildEdits(edits, result)).toEqual({
+      changes: { l1: { quantity: 4 } },
+      added: [{ id: 'n1', orderId: 'o1', productId: 'p3', quantity: 2 }],
+      removed: [],
+    });
   });
 });
 
@@ -237,27 +287,71 @@ describe('child rows with a 1:1 extension', () => {
     expect(() => resolveExtensions(productEntity, { offer: { entity: offerEntity, field: 'price' } }, 'admin')).toThrow(/not a reference/);
   });
 
-  it('writes extension patches as updates, missing extensions as inserts (after their record)', () => {
-    const batches = childEditsBatches(context, {
+  it('writes the rows, then each extension linked to the rows\' server ids', async () => {
+    const { calls, write } = server();
+    await writeChildEdits(context, {
       changes: { p1: { 'offer.price': 12, name: 'Renamed' }, p2: { 'offer.price': 8 } },
       added: [{ id: 'n1', name: 'New', 'offer.price': 5 }],
       removed: [],
-    }, 'admin');
-    expect(batches.map((batch) => batch.collection)).toEqual(['products', 'product_offers']);
-    expect(batches[0]).toMatchObject({
-      inserts: [{ id: 'n1', name: 'New' }],
+    }, 'admin', write);
+    expect(calls.map(([collection]) => collection)).toEqual(['products', 'product_offers']);
+    expect(calls[0]![1]).toMatchObject({
+      inserts: [{ name: 'New' }],
       updates: [{ id: 'p1', patch: { name: 'Renamed' } }],
     });
-    expect(batches[0]!.inserts![0]).not.toHaveProperty('offer.price');
-    expect(batches[1]).toMatchObject({
+    expect(calls[0]![1].inserts![0]).not.toHaveProperty('id');
+    expect(calls[0]![1].inserts![0]).not.toHaveProperty('offer.price');
+    expect(calls[1]![1]).toMatchObject({
       updates: [{ id: 'o1', patch: { price: 12 } }],
       inserts: [
-        { productId: 'n1', price: 5 },
+        { productId: 'products-srv-1', price: 5 },
         { productId: 'p2', price: 8 },
       ],
-      dependsOn: ['products'],
     });
-    expect(() => childEditsBatches(context, { changes: { p1: { 'nope.x': 1 } }, added: [], removed: [] })).toThrow(/no extension/);
+    expect(calls[1]![1].inserts!.every((row) => !('id' in row))).toBe(true);
+    await expect(writeChildEdits(context, { changes: { p1: { 'nope.x': 1 } }, added: [], removed: [] }, 'admin', write)).rejects.toThrow(/no extension/);
+  });
+
+  it('extend.where: one row among several, checked, inserted with its values, never a field', async () => {
+    const defaultOffer = {
+      ...offerEntity,
+      fields: { ...offerEntity.fields, isDefault: { name: 'isDefault', label: 'isDefault', type: 'switch', visibility: 'admin' } },
+    } as typeof offerEntity;
+    const [offer] = resolveExtensions(productEntity, { offer: { entity: defaultOffer, field: 'productId', where: { isDefault: true } } }, 'admin');
+    expect(offer!.where).toEqual({ isDefault: true });
+    expect(extensionFields(offer!, 'admin', 'create').map((field) => field.name)).not.toContain('offer.isDefault');
+    expect(() => resolveExtensions(productEntity, { offer: { entity: defaultOffer, field: 'productId', where: { nope: true } } }, 'admin')).toThrow(/where/);
+    expect(() => resolveExtensions(productEntity, { offer: { entity: defaultOffer, field: 'productId', where: { productId: 'p1' } } }, 'admin')).toThrow(/where/);
+    const { calls, write } = server();
+    await writeChildEdits({ entity: productEntity, extensions: [offer!], extensionIds: {} }, {
+      changes: { p2: { 'offer.price': 8 } }, added: [], removed: [],
+    }, 'admin', write);
+    expect(calls.find(([collection]) => collection === 'product_offers')![1]).toMatchObject({ inserts: [{ productId: 'p2', price: 8, isDefault: true }] });
+  });
+
+  it('a new row written whose extension was refused becomes a saved row with the extension still pending', async () => {
+    const { write } = server({ product_offers: [{ op: 'insert', index: 0 }] });
+    const edits = { changes: {}, added: [{ id: 'n1', name: 'New', 'offer.price': 5 }], removed: [] };
+    const result = await writeChildEdits(context, edits, 'admin', write);
+    expect(result.insertedIds).toEqual({ n1: 'products-srv-1' });
+    expect(result.refused).toEqual({ 'products-srv-1': { 'offer.price': {} } });
+    expect(settleChildEdits(edits, result)).toEqual({
+      changes: { 'products-srv-1': { 'offer.price': 5 } },
+      added: [],
+      removed: [],
+    });
+  });
+
+  it('a refused row is not followed by its extension insert', async () => {
+    const { calls, write } = server({ products: [{ op: 'insert', index: 0 }] });
+    const result = await writeChildEdits(context, {
+      changes: {},
+      added: [{ id: 'n1', name: 'New', 'offer.price': 5 }],
+      removed: [],
+    }, 'admin', write);
+    expect(calls.map(([collection]) => collection)).toEqual(['products']);
+    expect(result.insertedIds).toEqual({});
+    expect(result.refused['n1']).toBeDefined();
   });
 
   it('validates extensions merged with their stored row (a missing one: inserted, full create schema)', () => {

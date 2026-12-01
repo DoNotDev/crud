@@ -35,13 +35,14 @@
 
  */
 
-import { Search } from 'lucide-react';
+import { ArrowUpDown, ListFilter, Search } from 'lucide-react';
 import { useMemo, useState, useRef, useEffect } from 'react';
 
 import {
   Button,
   Calendar,
   Combobox,
+  DropdownMenu,
   FloatingLabel,
   Grid,
   Input,
@@ -49,6 +50,8 @@ import {
   Rating,
   RangeInput,
   ScrollArea,
+  Select,
+  Sheet,
   Slider,
   Stack,
   Tag,
@@ -68,10 +71,15 @@ import { YearFilter } from './YearFilter';
 import { getFilterType, isFilterable } from '../fieldTypeRegistry';
 import { translateFieldLabel, translateLabel } from '../forms/utils';
 import { useCrudFilters } from '../hooks/useCrudFilters';
+import { useCrudSort } from '../hooks/useCrudSort';
 import { useReferenceResolver } from '../hooks/useReferenceResolver';
-import type { FilterState } from '../types';
+import type { CrudExtraSort, CrudSortChoice, FilterState } from '../types';
 import { useCrudCardList } from '../useCrudCardList';
 import { applyFilters } from '../utils/clientListProcessing';
+import {
+  getSortOptions,
+  sortOptionId,
+} from '../utils/entitySortOptions';
 import { matchesFilter } from '../utils/matchesFilter';
 
 // Re-export for backward compatibility
@@ -109,6 +117,13 @@ const FILTER_CELL_STYLE = { gridColumn: 'span 1', gridRow: 'span 1' } as const;
  * own and its line sits in the gap the page puts between the filters and the results
  * (`--gap-lg` between Sections: 32px at 390px, a small text line ~18px). Offset half a
  * `--gap-sm` below the filters, out of the flow. Module-level: no style object per render.
+ *
+ * KNOWN LIMITATION (owner 2026-11-28): needs a clean solution, deferred. This only fits
+ * when the parent is block flow with a gap of at least ~23px after the filters (a
+ * top-level Section, as in the shop catalogue). In a flex Stack, the zero-height row is
+ * its own flex item and gets a gap on both sides, so the line overflows into the next
+ * item and is cut off (seen in shopkb admin: ProductGrid, ProductPicker,
+ * AddProductsDialog).
  */
 const COUNT_IN_GAP_STYLE = {
   blockSize: 0,
@@ -204,6 +219,38 @@ export interface EntityFiltersProps<
    * @default false
    */
   hideCount?: boolean;
+  /**
+   * Hide the sort select. By default the bar ends with one: "Newest" (the framework
+   * creation timestamp, newest first), the name field A to Z / Z to A, ascending /
+   * descending for each of the entity's `sortFields`, and the entity's `defaultSort`.
+   * It starts on the default sort: `entity.defaultSort`, else newest first, the order
+   * the lists apply from the first render.
+   * The choice lives in CrudStore beside the filters (same `filterKey`): `useCrudCardList`
+   * and `useCrudList` apply it (database `orderBy`, so `createdAt` works for roles that
+   * do not read it); for a list you fetch yourself read `useCrudSort`. Set it with
+   * `barSort: false` on the list of a bar over a list that sorts itself (column sort of
+   * a table) or applies no sort (picker, dialog).
+   * @default false
+   * @since 0.3.11
+   */
+  hideSort?: boolean;
+  /**
+   * Sorts the app computes itself, after the entity's (e.g. a price that lives in another
+   * table: "Price, low to high"). Each is a `{ field, direction }` the store keeps like the
+   * others, on a `field` that is not an entity field, with its translated `label`. The list
+   * hooks never send such a sort to the database: the app reads it (`useCrudSort`) and orders
+   * its loaded list. Owner 2026-12-01 (catalogue price sorts).
+   */
+  extraSorts?: readonly CrudExtraSort[];
+  /**
+   * Inline variant only. Below tablet (768px), the filter fields fold into one
+   * "Filters" button (active filter count as its badge) that opens them in a Sheet, with
+   * a "Sort" dropdown beside it, so the results start right under them. CSS-driven (no JS breakpoint): the server HTML
+   * already has the final layout. With a single filter field, nothing folds.
+   * @default false
+   * @since 0.3.10
+   */
+  collapseOnPhone?: boolean;
 }
 
 /**
@@ -226,9 +273,11 @@ export interface EntityFiltersProps<
 
  * - Rating fields: stars under the same floating label as every other filter
 
- * - Clear individual filters (chips with option labels), or all of them with
- *   the "Clear all filters" link before the chips
+ * - Clear individual filters (chips "Field: option", the separator localised by
+ *   `crud:filters.chip`), or all of them with the "Clear all filters" link before the chips
+ * - `collapseOnPhone`: below tablet, one "Filters" button opening the fields in a Sheet
  * - The number of items matching the active filters under the filters (`hideCount` turns it off)
+ * - A sort select ending the filters (`hideSort` turns it off; `useCrudSort`, `entity.sortFields`)
  * - URL sync of the entity collection's state (`urlSync`, CRUD.md "Filters")
 
  */
@@ -248,6 +297,9 @@ export function EntityFilters<
   filterKey,
   urlSync,
   hideCount = false,
+  hideSort = false,
+  extraSorts = [],
+  collapseOnPhone = false,
 }: EntityFiltersProps<T>) {
   const isSidebar = variant === 'sidebar';
 
@@ -273,6 +325,12 @@ export function EntityFilters<
   const { filters, setFilters } = useCrudFilters({
     collection: filterKey ?? entity.collection,
     urlSync,
+    entity,
+  });
+
+  // Sort the visitor picks (same key as the filters), beside the filters
+  const { sort: sortChoice, setSort } = useCrudSort({
+    collection: filterKey ?? entity.collection,
     entity,
   });
 
@@ -1014,7 +1072,8 @@ export function EntityFilters<
     language,
   ]);
 
-  const hasActiveFilters = Object.keys(filters).length > 0;
+  const activeFilterCount = Object.keys(filters).length;
+  const hasActiveFilters = activeFilterCount > 0;
 
   // Build active filter pills
   const filterPills = useMemo(() => {
@@ -1038,7 +1097,7 @@ export function EntityFilters<
             removeLabel={tCrud('form.remove')}
             onRemove={() => handleFilterChange(fieldName, undefined)}
           >
-            {fieldLabel}: {displayValue}
+            {tCrud('filters.chip', { label: fieldLabel, value: displayValue })}
           </Tag>
         );
       } else if (Array.isArray(value)) {
@@ -1058,7 +1117,7 @@ export function EntityFilters<
                 );
               }}
             >
-              {fieldLabel}: {optionLabel(fieldConfig, v)}
+              {tCrud('filters.chip', { label: fieldLabel, value: optionLabel(fieldConfig, v) })}
             </Tag>
           );
         });
@@ -1078,7 +1137,7 @@ export function EntityFilters<
               removeLabel={tCrud('form.remove')}
               onRemove={() => handleFilterChange(fieldName, undefined)}
             >
-              {fieldLabel}: {displayRange}
+              {tCrud('filters.chip', { label: fieldLabel, value: displayRange })}
             </Tag>
           );
         }
@@ -1094,12 +1153,67 @@ export function EntityFilters<
     [data, filters, entity]
   );
 
-  // After every hook (rules of hooks): nothing to filter → nothing rendered
-  if (!filterElements || filterElements.length === 0) return null;
+  // After every hook (rules of hooks): nothing to filter or sort → nothing rendered
+  const validFilterElements = (filterElements ?? []).filter(Boolean);
+  if (validFilterElements.length === 0) return null;
 
-  // Filter out null elements
+  // The entity's sorts, then the app's own (`extraSorts`), each with its label
+  const sortChoices: { id: string; sort: CrudSortChoice; label: string }[] = hideSort
+    ? []
+    : [
+        ...getSortOptions(entity).map((option) => ({
+          id: option.id,
+          sort: option.sort,
+          label:
+            option.kind === 'fieldAsc' || option.kind === 'fieldDesc'
+              ? tCrud(`filters.sort.${option.kind}`, {
+                  field: translateFieldLabel(
+                    option.sort.field,
+                    entity.fields[option.sort.field],
+                    t
+                  ),
+                })
+              : tCrud(`filters.sort.${option.kind}`),
+        })),
+        ...extraSorts.map(({ label, field, direction }) => {
+          const sort = { field, direction };
+          return { id: sortOptionId(sort), sort, label };
+        }),
+      ];
 
-  const validFilterElements = filterElements.filter(Boolean);
+  const sortSelect = hideSort ? null : (
+    <Select
+      label={tCrud('filters.sort.label')}
+      value={sortOptionId(sortChoice)}
+      onValueChange={(id) => {
+        const picked = sortChoices.find((choice) => choice.id === id);
+        if (picked) setSort(picked.sort);
+      }}
+      options={sortChoices.map((choice) => ({ value: choice.id, label: choice.label }))}
+    />
+  );
+
+  // Phone: sort is its own dropdown beside the "Filters" button (the shop pattern), the choices
+  // checked like a select's; picking one applies it.
+  const sortMenu = hideSort ? null : (
+    <DropdownMenu
+      contentAlign="end"
+      trigger={
+        <Button
+          variant="outline"
+          icon={ArrowUpDown}
+          aria-label={tCrud('filters.sort.label')}
+        >
+          {tCrud('filters.sort.button')}
+        </Button>
+      }
+      items={sortChoices.map((choice) => ({
+        label: choice.label,
+        checked: choice.id === sortOptionId(sortChoice),
+        onClick: () => setSort(choice.sort),
+      }))}
+    />
+  );
 
   const countText = hideCount ? null : (
     <Text level="small" variant="muted">
@@ -1107,7 +1221,7 @@ export function EntityFilters<
     </Text>
   );
 
-  const content = (
+  const renderContent = (gridCols: GridCols, withSort: boolean) => (
     <Stack direction="column" gap="tight">
       {/* "Clear all filters" as a small link, then the active filter tags */}
       {filterPills && (
@@ -1119,8 +1233,11 @@ export function EntityFilters<
         </Stack>
       )}
 
-      <Grid cols={cols ?? (isSidebar ? 1 : INLINE_FILTER_COLS)}>
+      <Grid cols={gridCols}>
         {validFilterElements}
+        {withSort && sortSelect && (
+          <div style={FILTER_CELL_STYLE}>{sortSelect}</div>
+        )}
       </Grid>
 
       {isSidebar && countText}
@@ -1128,8 +1245,52 @@ export function EntityFilters<
   );
 
   if (isSidebar) {
-    return <ScrollArea style={{ maxHeight: '100%' }}>{content}</ScrollArea>;
+    return (
+      <ScrollArea style={{ maxHeight: '100%' }}>
+        {renderContent(cols ?? 1, true)}
+      </ScrollArea>
+    );
   }
+
+  const inlineContent = renderContent(cols ?? INLINE_FILTER_COLS, true);
+
+  // Phone: a "Filters" button opening the fields in a Sheet, and the sort dropdown beside it
+  // (owner 2026-12-01: the pattern every shop app uses). CSS picks the view (utilities
+  // `dndev-phone-only` / `dndev-hide-phone`), so the server HTML is final.
+  const content =
+    collapseOnPhone && validFilterElements.length > 1 ? (
+      <div>
+        <div className="dndev-phone-only">
+          <Stack direction="row" gap="tight" align="center">
+            <Sheet
+              size="narrow"
+              title={tCrud('filters.title')}
+              closeLabel={tCrud('actions.close')}
+              trigger={
+                <Button
+                  variant="outline"
+                  icon={ListFilter}
+                  badge={activeFilterCount}
+                  aria-label={
+                    activeFilterCount > 0
+                      ? tCrud('filters.buttonActive', { count: activeFilterCount })
+                      : tCrud('filters.button')
+                  }
+                >
+                  {tCrud('filters.button')}
+                </Button>
+              }
+            >
+              {renderContent(1, false)}
+            </Sheet>
+            {sortMenu}
+          </Stack>
+        </div>
+        <div className="dndev-hide-phone">{inlineContent}</div>
+      </div>
+    ) : (
+      inlineContent
+    );
 
   // Inline: the count adds no height, it sits in the gap below the filters. On purpose
   // (owner order, see COUNT_IN_GAP_STYLE): not a layout bug, do not move it into the flow.

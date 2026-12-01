@@ -31,7 +31,6 @@ const { bulkSpy, fakeService, setHasService, getCrudServiceInstanceMock } =
     }));
     const fakeService = {
       bulk: bulkSpy,
-      bulkAcross: vi.fn(async () => ({ results: {} })),
       initialize: vi.fn(async () => {}),
       attachProvider: vi.fn(() => true),
       setStore: vi.fn(),
@@ -158,17 +157,6 @@ describe('useCrud().bulk — hook integration', () => {
     bulkSpy.mockClear();
     getCrudServiceInstanceMock.mockClear();
     setHasService(true);
-  });
-
-  it('rejects atomic bulkAcross without a service while retaining legacy empty success', async () => {
-    const { result } = renderHook(() => useCrud(eventEntity));
-    const api = result.current as ReturnType<typeof useCrud>;
-    if (typeof api === 'string') throw new Error('unexpected status');
-    fakeService.attachProvider.mockReturnValue(false);
-    try {
-      await expect(api.bulkAcross([], { execution: 'atomic' })).rejects.toMatchObject({ name: 'AtomicBulkError', outcome: 'not-committed' });
-      await expect(api.bulkAcross([])).resolves.toEqual({ results: {} });
-    } finally { fakeService.attachProvider.mockReturnValue(true); }
   });
 
   it('renders without error and exposes bulk as a function', () => {

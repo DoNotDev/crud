@@ -20,6 +20,7 @@ import {
   getI18nInstance,
   handleError,
   isEmptyFieldValue,
+  useTranslation,
 } from '@donotdev/core';
 import type {
   EntityField,
@@ -199,7 +200,10 @@ export function formatValue(
  * - editable: 'admin' and viewer is not admin
  * - `EDITABLE.CREATE_ONLY` and viewing existing record
  *
- * @version 0.1.0
+ * The label ends with the locale's colon (`crud:form.labelColon`: "SIRET :" in
+ * French, "SIRET:" in English, a full-width colon in Chinese and Japanese).
+ *
+ * @version 0.2.0
  * @since 0.0.1
  * @author AMBROISE PARK Consulting
  */
@@ -209,6 +213,7 @@ export function DisplayFieldRenderer<T extends FieldType = FieldType>({
   value,
   t,
 }: DisplayFieldRendererProps<T>): ReactElement {
+  const { t: tCrud } = useTranslation('crud');
   const formattedValue = formatValue(value, config, t, { compact: false });
   const label = translateFieldLabel(name, config, t);
 
@@ -232,7 +237,7 @@ export function DisplayFieldRenderer<T extends FieldType = FieldType>({
           flexShrink: 0,
         }}
       >
-        {label}:
+        {tCrud('form.labelColon', { label })}
       </Text>
       <div
         style={{

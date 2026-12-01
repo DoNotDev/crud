@@ -36,6 +36,7 @@ import type {
   CrudServiceInterface,
   FilterState,
   CollectionUIState,
+  CrudSortChoice,
 } from './types';
 import {
   encodeFilterParams,
@@ -215,6 +216,23 @@ export const useCrudStore = createDoNotDevStore<CrudState & CrudActions>({
           if (location.pathname !== pathname) return;
           writeFiltersToUrl(filters, entity);
         }, URL_WRITE_DELAY_MS),
+      });
+    },
+
+    setSort: (collection: string, sort: CrudSortChoice) => {
+      set((state) => {
+        const collectionState =
+          state.collections[collection] || createDefaultCollectionState();
+
+        return {
+          collections: {
+            ...state.collections,
+            [collection]: {
+              ...collectionState,
+              ui: { ...collectionState.ui, sort },
+            },
+          },
+        };
       });
     },
 

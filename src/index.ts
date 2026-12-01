@@ -46,6 +46,8 @@ export type {
   MutationOptions,
   FilterState,
   CollectionUIState,
+  CrudSortChoice,
+  CrudExtraSort,
 } from './types';
 export { OPTIMISTIC_STATUSES, CRUD_OPERATION } from './types';
 
@@ -120,6 +122,7 @@ export type {
   FormDraftStateRegistry,
   UseFormDraftStateOptions,
   EntityFormHandleSubmit,
+  EntityFormWriteResult,
   EntityFormState,
   EntityFormSubmitOptions,
   UseControllerProps,
@@ -136,6 +139,7 @@ export {
   useEntityFavorites,
   useRelatedItems,
   useCrudFilters,
+  useCrudSort,
   useCrudPageSize,
   useFieldConditions,
   useReferenceResolver,
@@ -152,10 +156,13 @@ export type {
   UseRelatedItemsReturn,
   UseCrudFiltersOptions,
   UseCrudFiltersReturn,
+  UseCrudSortOptions,
+  UseCrudSortReturn,
   UseCrudPageSizeOptions,
   UseCrudPageSizeReturn,
   ReferenceData,
   ChildRowsParent,
+  ChildRowsSaveResult,
   UseChildRowsOptions,
   UseChildRowsReturn,
 } from './hooks';
@@ -194,6 +201,14 @@ export { buildReferenceLabel } from './components/controlled/select/ControlledRe
 
 // Filter matching utility - standalone for non-React contexts
 export { matchesFilter } from './utils/matchesFilter';
+
+// Sort options of the filters bar
+export {
+  DEFAULT_CRUD_SORT,
+  getDefaultSort,
+  getSortOptions,
+} from './utils/entitySortOptions';
+export type { EntitySortOption } from './utils/entitySortOptions';
 
 // Client-side list processing utilities
 export {

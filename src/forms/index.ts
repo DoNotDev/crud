@@ -83,6 +83,7 @@ export type {
   UseEntityFormOptions,
   EntityFormReturn,
   EntityFormHandleSubmit,
+  EntityFormWriteResult,
   EntityFormState,
   EntityFormSubmitOptions,
   EntityFieldReturn,

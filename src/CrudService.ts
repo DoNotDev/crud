@@ -55,9 +55,6 @@
  */
 
 import type {
-  BulkAcrossBatch,
-  BulkAcrossOptions,
-  BulkAcrossResult,
   BulkOperations,
   BulkResult,
   CrudCreateInput,
@@ -75,7 +72,6 @@ import { createSingleton, getQueryClient, REMOVED_STATUS } from '@donotdev/core'
 
 import { bulkImpl } from './CrudService.bulk';
 import type { BulkSchemas } from './CrudService.bulk';
-import { bulkAcrossImpl } from './CrudService.bulkAcross';
 import {
   invalidateCollectionImpl,
   isCachedRow,
@@ -415,51 +411,6 @@ export class CrudService implements CrudServiceInternal {
     options?: MutationOptions
   ): Promise<BulkResult> {
     return bulkImpl<T>(this, collection, ops, schemas, options);
-  }
-
-  /**
-   * Ordered cross-collection partial-success bulk write, not a transaction.
-   *
-   * One optimistic pass across all collections, adapter writes in topological
-   * order (parallel within each wave), one toast. Failure stops later waves and
-   * reverts optimistic state before refetch; committed rows remain written.
-   * Bounded resilient outcomes are awaited, not uncancelled raw attempts; late
-   * settlement triggers authoritative refetch without reapplying optimistic data.
-   * Timeouts leave commit status uncertain, not cancelled or rolled back.
-   * Batches with `dependsOn` run after their dependencies complete.
-   *
-   * @throws {BulkCollisionError} Same id in two mutually-exclusive buckets
-   *   within one batch — thrown before any side effect.
-   * @throws {BulkAcrossCycleError} `dependsOn` contains a cycle — thrown
-   *   before any side effect.
-   *
-   * @example
-   * ```typescript
-   * const customerId = generateUUID();
-   * await crud.bulkAcross([
-   *   {
-   *     collection: 'customers',
-   *     inserts: [{ id: customerId, ...customerData }],
-   *     schemas: { create: customerCreateSchema },
-   *   },
-   *   {
-   *     collection: 'inquiries',
-   *     inserts: [{ customerId, ...inquiryData }],
-   *     schemas: { create: inquiryCreateSchema },
-   *     dependsOn: ['customers'],
-   *   },
-   * ]);
-   * ```
-   */
-  bulkAcross(
-    batches: BulkAcrossBatch[],
-    options?: BulkAcrossOptions
-  ): Promise<BulkAcrossResult> {
-    return bulkAcrossImpl(
-      this,
-      batches,
-      options
-    );
   }
 
   // ===================================================================

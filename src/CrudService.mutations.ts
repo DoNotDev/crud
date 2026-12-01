@@ -529,17 +529,22 @@ export async function addImpl<T extends Record<string, unknown>>(
       self.store.getState().rejectOptimistic(collection, tempId);
     }
 
+    // `showErrorToast: false`: the caller reports the failure (once, in its own words).
+    const notify = options?.showErrorToast !== false;
     const wrappedError = handleError(error, {
       userMessage: `Failed to create ${collection}`,
-      showNotification: true,
+      showNotification: notify,
+      log: notify,
     });
 
-    const i18n = getI18nInstance();
-    const entityName = getEntityName(collection);
-    toast(
-      'error',
-      i18n.t('messages.createError', { ns: 'crud', entity: entityName })
-    );
+    if (notify) {
+      const i18n = getI18nInstance();
+      const entityName = getEntityName(collection);
+      toast(
+        'error',
+        i18n.t('messages.createError', { ns: 'crud', entity: entityName })
+      );
+    }
 
     if (self.store) {
       self.store.getState().setError(collection, wrappedError);

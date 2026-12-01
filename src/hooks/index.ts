@@ -17,6 +17,9 @@ export type {
   UseCrudFiltersReturn,
 } from './useCrudFilters';
 
+export { useCrudSort } from './useCrudSort';
+export type { UseCrudSortOptions, UseCrudSortReturn } from './useCrudSort';
+
 export { useCrudPageSize } from './useCrudPageSize';
 export type {
   UseCrudPageSizeOptions,
@@ -37,6 +40,7 @@ export type { ReferenceData } from './useReferenceResolver';
 export { useChildRows, useJoinedForm } from './useChildRows';
 export type {
   ChildRowsParent,
+  ChildRowsSaveResult,
   UseChildRowsOptions,
   UseChildRowsReturn,
 } from './useChildRows';

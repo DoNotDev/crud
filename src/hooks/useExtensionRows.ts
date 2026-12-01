@@ -65,7 +65,7 @@ function useOneExtension(
   const active = enabled && ext.readable && idsKey.length > 0;
 
   const query = useQuery({
-    queryKey: ['crud', collection, 'extend', ext.field, idsKey],
+    queryKey: ['crud', collection, 'extend', ext.field, ext.where, idsKey],
     queryFn: async (): Promise<Row[]> => {
       const service = getCrudServiceInstance();
       if (!service) throw new Error('CRUD service is not ready');
@@ -78,7 +78,13 @@ function useOneExtension(
           service.query<Row>(
             collection,
             injectScopeFilter(
-              { where: [{ field: ext.field, operator: 'in', value: chunk }] },
+              {
+                where: [
+                  { field: ext.field, operator: 'in', value: chunk },
+                  // The record's row among several (`extend.where`).
+                  ...Object.entries(ext.where).map(([field, value]) => ({ field, operator: '==' as const, value })),
+                ],
+              },
               ext.entity.scope
             ),
             // why: createSchemas erases the row type; extension rows are records with an id
@@ -98,7 +104,9 @@ function useOneExtension(
     active ? optimistic : NO_OPTIMISTIC
   )) {
     const recordId = row[ext.field];
-    if (typeof recordId === 'string' && wanted.has(recordId)) {
+    // Optimistic rows are not filtered by the query: keep the record's row only.
+    const matches = Object.entries(ext.where).every(([field, value]) => row[field] === value);
+    if (typeof recordId === 'string' && wanted.has(recordId) && matches) {
       byRecord.set(recordId, row);
     }
   }

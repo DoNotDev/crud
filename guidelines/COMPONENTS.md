@@ -50,6 +50,13 @@ const { filters } = useCrudFilters({ collection: 'products#picker' });
 
 Matching per field type, `filter.wildcard`, URL format and opt-in/out: CRUD.md "Filters".
 
+**Sort (default on, `hideSort` opts out).** The bar ends with a sort select: "Newest" (`createdAt` descending), the name field (first text field of `listCardFields.title`) A to Z / Z to A, ascending / descending for each field of the entity's `sortFields`, and the entity's `defaultSort` when it is none of those. It starts on the default sort: `entity.defaultSort`, else newest first. The same value orders the lists: `useCrudCardList` and `useCrudList` send the visitor's pick, else the default sort, as the query `orderBy` from the first render (database order: `createdAt` is a technical field, not in the row for most roles) and sort `processed` by the pick. A list that has its own order (`clientSort`, `queryOptions.orderBy`) keeps it until the visitor picks; `clientSort: null` or `barSort: false` keeps the list's own order whatever the bar says. Pair `hideSort` on a bar with `barSort: false` on its list (a table's column sort, picker, dialog, raw-row template). For a list you fetch yourself: `const { sort } = useCrudSort({ collection, entity })`, then `queryOptions: { orderBy: [{ field: sort.field, direction: sort.direction }] }`.
+
+```tsx
+// entity: sortFields: ['price'] adds "Price (ascending)" / "Price (descending)"
+<EntityFilters entity={productEntity} hideSort />   // no sort select
+```
+
 ---
 
 ## Form Components
@@ -65,7 +72,29 @@ Auto-render full entity form from definition. Import from `@donotdev/ui`; it sup
 />
 ```
 
-`onSubmit` is optional: without it the default writer saves the record (update, or add on create) plus the child rows joined to the form (nested `EntityList` on this record) in one `bulkAcross`. See CRUD.md "Child rows". `onSubmit` / `onSecondarySubmit` receive the fields the form writes (typed `FormValues<E, Op>`: `E` from `entity`, `Op` from `operation`, both operations when omitted), not the whole row; `defaultValues` is typed `EntityFormDefaultValues<E, Op>` (the stored row on edit, `Partial<CreateInput<E>>` on create). Fields the viewer cannot edit render read-only: computed ones from form state, the others (technical, `editable: false`, role-denied) from the stored record.
+`onSubmit` is optional: without it the default writer saves the record (update, or insert on create: the server assigns the id), then the child rows joined to the form (nested `EntityList` on this record), saving as much as it can. See CRUD.md "Child rows". `onSubmit` / `onSecondarySubmit` receive the fields the form writes (typed `FormValues<E, Op>`: `E` from `entity`, `Op` from `operation`, both operations when omitted), not the whole row; `defaultValues` is typed `EntityFormDefaultValues<E, Op>` (the stored row on edit, `Partial<CreateInput<E>>` on create). Fields the viewer cannot edit render read-only ("Label : value", the colon from `crud:form.labelColon`): computed ones from form state, the others (`editable: false`, role-denied) from the stored record. Technical fields (`id`, timestamps, owner ids such as `userId`) never render, except a technical field made editable for the viewer's role (an input on edit).
+
+**Layout.** The form is `display: contents`: its items flow into the parent (a `Section gridCols={[1, 1, 2, 2]}` keeps two columns). Each item (field, row, error summary, buttons) is at most the readable width `--content-width-narrow` (the `narrow` page width), start-aligned. Two or more consecutive fields share one line with `field.row` (entity config, e.g. postal code + city: `row: { name: 'city', grow: 1 }` / `row: { name: 'city', grow: 2 }`; shares in CSS `fr`, stacked on phones; a field hidden by its condition leaves the line to the others).
+
+**One section of a record, edited in place** (account pages, `ProfileEntitySection` in `@donotdev/templates`):
+
+```tsx
+<EntityFormRenderer
+  entity={accountEntity}
+  operation="edit"
+  defaultValues={account}
+  formId="account-billing"            // one per form of the entity on the page
+  fields={['billingLine1', 'billingPostalCode', 'billingCity']}
+  onSaved={() => setEditing(false)}   // after onSubmit or the default writer succeeded
+  stickyActions={false}               // buttons in place, no sticky bar in a card
+  cancelText={t('cancel')}
+  onCancel={() => setEditing(false)}
+  successPath={null}
+  hideVisibilityInfo
+/>
+```
+
+`fields` renders only those fields, in that order; the form still holds the entity's other written fields (field conditions read them; a plain edit validates only the changed fields). A listed field the form never renders (technical, generated) is skipped; a name the entity does not declare throws.
 
 ### FormFieldRenderer
 Render single field. Used inside custom forms.
