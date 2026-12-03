@@ -70,9 +70,6 @@ vi.mock('@donotdev/core', async () => {
   const translations = await import(
     '../../../../core/utils/src/common/entityTranslations'
   );
-  const languagePath = await import(
-    '../../../../core/utils/src/common/languagePath'
-  );
   const routeMatch = await import('../../../../core/utils/src/common/routeMatch');
   return {
     // Route manifest: the record page of cars, a static route beside it, brand pages
@@ -85,8 +82,6 @@ vi.mock('@donotdev/core', async () => {
         ],
       },
     }),
-    getLanguageRouting: () => ({ languages: ['fr', 'en'], defaultLanguage: 'fr' }),
-    splitLanguagePath: languagePath.splitLanguagePath,
     matchRoute: routeMatch.matchRoute,
     useTranslation: () => ({ language: env.language }),
     getTranslatedFieldNames: translations.getTranslatedFieldNames,
@@ -302,13 +297,6 @@ describe('useCrudDoc', () => {
     await waitFor(() => expect(robots()).toEqual(['noindex']));
     unmount();
     expect(robots()).toEqual([]);
-  });
-
-  it('Vite: same on a language-prefixed URL', async () => {
-    visit('/en/voitures/nope');
-    const { result } = renderDoc('nope');
-    await waitFor(() => expect(result.current.notFound).toBe(true));
-    expect(robots()).toEqual(['noindex']);
   });
 
   it('Vite: REGRESSION: a secondary read on a valid page never marks it noindex', async () => {

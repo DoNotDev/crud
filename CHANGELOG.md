@@ -48,6 +48,7 @@
 
 ### Patch Changes
 
+- `useCrudDoc` (Vite noindex on a missing record): matches the URL as it is. Vite URLs carry no language prefix any more (one URL per page, core CHANGELOG).
 - Guideline `CRUD.md` §5: rows per role and tier (`access.rowAudience`), guest creates and the create rate limit (`rateLimit.create`, `rate-limit-exceeded`), Supabase-only (core, tooling, supabase changes).
 - `AvatarFieldDisplay` / `ImageFieldDisplay` `size` sizes the avatar (owner decision 2026-11-27 T2, `docs/decisions/2026-11-27-accordion-a11y-perf-dead-classes.html`): `sm` / `md` 48px (`--touch-target`), `lg` 64px, as inline width / height. It mapped to `size-touch` and `h-16 w-16`, classes no CSS defines, so every size rendered the Avatar's 32px default. Avatars shown through these displays get bigger.
 - `FormLabel` (ui) turns `--destructive` on a field in error: it sets `data-state="error"` (Label.css). It added Tailwind `text-destructive`, which no CSS defines: the label never changed colour.
