@@ -32,7 +32,7 @@ export const productEntity = defineEntity({
 
 **Reference fields** (`type: 'reference'`, `validation: { reference: 'brands' }`) show labels, not ids, in `EntityList` and the form combobox with no app code. `defineEntity()` registers every entity under its collection, and the reference reads the target entity with its own schema (access, visibility, field mapping). Label: `options.fieldSpecific.labelFields` or `displayField`, else the first of `name`, `title`, `label`, `displayName`. A collection with no defined entity keeps showing the raw id (dev warning).
 
-**Entity-carried SQL** (`sql`, Supabase/Postgres): a string of extra SQL (custom policies, `SECURITY DEFINER` functions, grants, views) that `dn generate sql` writes right after the entity's generated table and policies. It must be re-runnable (`CREATE OR REPLACE FUNCTION`, `DROP POLICY IF EXISTS` + `CREATE POLICY`, `CREATE INDEX IF NOT EXISTS`). Firestore rules and the CRUD runtime ignore it. A feature package ships an entity with its `sql`; the app adds it with one re-export file in `entities/` (`export { fooEntity } from '@donotdev/<pkg>/entities';`), then `dn generate sql --only <collection...>` (live app: one new migration, `*_entity_tables.sql` untouched) or `dn setup supabase` (new app), then `dn uat` / `dn deploy`.
+**Entity-carried SQL** (`sql`, Supabase/Postgres): a string of extra SQL (custom policies, `SECURITY DEFINER` functions, grants, views) that the deploy writes right after the entity's generated table and policies. It must be re-runnable (`CREATE OR REPLACE FUNCTION`, `DROP POLICY IF EXISTS` + `CREATE POLICY`, `CREATE INDEX IF NOT EXISTS`). Firestore rules and the CRUD runtime ignore it. A feature package ships an entity with its `sql`; the app adds it with one re-export file in `entities/` (`export { fooEntity } from '@donotdev/<pkg>/entities';`), then `dndev uat` / `dndev deploy`.
 
 See `lookup_symbol("defineEntity")` for all options (scope, access, ownership, uniqueKeys, validation).
 
@@ -55,7 +55,7 @@ The `status` field is auto-added by `defineEntity()` with sensible defaults:
 - **create** (status other than `draft`): every required field filled in, every value in format.
 - **draft** (`status: 'draft'`, created or edited): required fields may be empty; values in format.
 - **update** (edit of a non-draft record): only the fields that change are validated (rule 2); a field left out or unchanged is not checked, so a record with a legacy empty required field saves until that field is edited. A required field the edit empties is rejected. Leaving `draft` or `deleted` for a strict status checks the whole record (rule 5).
-- **CRUD rules (SSOT: `@donotdev/core`, `core/schemas/src/common/crud/`).** Every write (forms, `useCrud`, `bulk`, child rows, server functions, entity store) goes through `prepareCreate` / `prepareUpdate` / `prepareRemove`; reads through `hiddenStatusesFor` / `isReadableBy`. No site composes a rule itself.
+- **CRUD rules (SSOT: `@donotdev/core`, `core/schemas/src/common/crud/`).** Every write (forms, `useCrud`, `bulk`, child rows, server functions, entity store) goes through `prepareCreate` / `prepareUpdate` / `prepareRemove`; reads through `readFilterOf` / `assertCanRead` (hidden statuses, `access.readWhen`; the Firebase functions keep `hiddenStatusesFor` / `isReadableBy`, read conditions being refused there). No site composes a rule itself.
   **Status matrix (SSOT: `STATUS_MATRIX`, `@donotdev/types`).** One table says what each status can do: `draft` (read: admin, saveIncomplete, holdIncomplete), `available` (read: guest, isDefault), `deleted` (read: admin, holdIncomplete, isRemoved). App-added statuses behave like `available`. Code asks it (`statusCan(status, capability)`, `statusReadableBy(status, role)`, `statusesThat(capability)`), never names a status; the entity-derived types (rows, forms, inputs) read the same columns.
   1. Create validates everything. 2. Update validates what changes (a required field it sends cannot be emptied, except on a draft). 3. `delete(id)` is the hard delete; `remove(id)` the logical delete (the `isRemoved` status, nothing else validated). 4. A row is read only by roles that reach its status's `read` role. 5. A status that `saveIncomplete` saves without its required fields; leaving a status that may `holdIncomplete` for one that may not checks the whole record. 6. Apps add statuses; they are strict like `available`. 7. No status sent → the `isDefault` status; the caller overrides it (`defaultValues.status`, payload `status`). 8. Fields the entity does not have are not written and warn the user (client toast, server log). 9. Field behaviour comes from the entity (`editable`, `visibility`, `computed` / `generated`).
   An update needs the stored row (its status, and the whole-record check): writers take the cache, else read it once (`bulk` resolves it per row).
@@ -305,7 +305,7 @@ const form = useEntityForm(productEntity, {
 - **Pass `form.t` to field renderers.** `FormFieldRenderer` takes `name`, `config`, `control` and `t`; `DisplayFieldRenderer` takes `name`, `config`, `value` and `t`. Labels, hints, select options and field-array child fields need the same entity translator. Never copy entity strings/options into page locales to hide a missing `t`.
 - **Pass the real `viewerRole`.** Omission means `'guest'`, not the signed-in user's role: a guest form writes only guest-visible fields. Use the returned fields' `editable` / `written` flags and `useFieldConditions` for live visibility/required/disabled/readonly conditions in custom layouts.
 - **Form state = the fields the form writes** (`FormValues<E, Op>`, from the entity descriptor): inputs editable for the viewer and operation, `editable: 'computed'` fields, their `<name>I18n` companions, and `id` on edit. Generated, `editable: false` and role-denied fields never enter form state, the local draft or the payload; `form.getValues('<such field>')` is `undefined`. Technical fields (`visibility: 'technical'`) never enter it on create; on edit only a technical field with a role in `editable` (`editable: 'admin'`) does, for a viewer who sees technical fields (admin and above) and holds that role (an optional key in `FormValues<E, 'edit'>`); technical fields with `editable` unset / `true` / `'create-only'` never do. So the scope field (`entity.scope`: technical, `create-only`) is never in form state: the save injects it (`injectScope`). With `extend`, each 1:1 extension's values sit under its key (`values.offer`, typed `FormValues<E, Op, X>`: the extension's written fields without its link field and `status`, with `id` when its row exists; key optional). The resolver validates and outputs only these fields, so `handleSubmit(onValid)` passes `onValid` a `FormValues<E, Op, X>`; `EntityFormRenderer`'s `onSubmit` / `onSecondarySubmit` get the same projection. Form state (React Hook Form's `TFieldValues`: `control`, `watch`, `getValues`, `setValue`, `onInvalid`'s errors) is typed `EntityFormState<E, X>` = `FormValues<E, FieldOperation, X>` (both operations); `Op` keys only the submitted values (RHF's `TTransformedValues`: `onValid`'s argument). RHF's types are invariant in their field values and covariant in the submitted ones, so every form of `E`, `create` or `edit`, is an `EntityFormReturn<E>`: helpers take `<E extends AnyEntity>(form: EntityFormReturn<E>)`, components typed `control: Control<EntityFormState<E>>` take its `control`; a helper taking a form with `extend` declares `X` (`EntityFormReturn<E, FieldOperation, X>`). `useEntityField`, `useFieldConditions` and `FormFieldRenderer` take any form of `E`.
-- **`form.record`** is the stored row the edit started from (`defaultValues` on edit, 1:1 extension rows under their key; `undefined` on create). It is saved with the local draft and restored with it: read a concurrency token from `form.record` (`form.record?.revision`), not from form state, so a restored draft keeps its base version. A restored draft whose base row's `updatedAt` differs from the stored row's is a **conflict**: a persistent warning (`crud:draft.conflict`) with Discard; `form.record` stays the draft's base, so a revision-checked save refuses instead of overwriting. A draft saved for edits made after a successful save has no base row: on return, the stored row is the base. Display fields the form does not write from `form.record` (`EntityFormRenderer` does: `editable: false` and role-denied fields read-only from the record; computed fields read-only from form state; technical fields it does not write are not rendered).
+- **`form.record`** is the current stored row (`defaultValues` on edit, optimistic overlay included, 1:1 extension rows under their key; `undefined` on create). The edit form follows it: a new row of the same record (refetch, patched cache, a save's overlay applied or rolled back) is merged into the form with React Hook Form's `keepDirtyValues`: untouched fields take the stored values, the user's edits (a restored draft included) stay; another record (new id) resets the form and loads its own draft. The row a draft was edited from (its base) is saved with the draft and used only for the conflict check: a restored draft whose base row's `updatedAt` differs from the stored row's is a **conflict**: a persistent warning (`crud:draft.conflict`) with Discard. A draft saved for edits made after a successful save has no base row: on return, the stored row is the base. Display fields the form does not write from `form.record` (`EntityFormRenderer` does: `editable: false` and role-denied fields read-only from the record; computed fields read-only from form state; technical fields it does not write are not rendered).
 - **`defaultValues`:** on edit the stored row as read (`InferEntityRow<E>`, accepted as-is: no `?? ''` needed); on create `Partial<CreateInput<E>>` (caller defaults, e.g. `status: 'draft'`, a parent reference).
 - **`editable: 'computed'`** fields are shown read-only and written: the value a field component sets with `setValue` is saved by the default writer and passed to `onValid`.
 - **Give each form a stable, unique `formId`.** This scopes drafts, upload orchestration and form status; several forms on one page must not share it.
@@ -343,27 +343,83 @@ const form = useEntityForm(productEntity, {
 access: { create: 'admin', read: 'guest', update: 'admin', delete: 'admin' }
 ```
 
-### Rows per role and tier (`access.rowAudience`)
+### Rows with their own access rule (`access.rowAuth`)
 
-Each row is meant for one role and / or one subscription tier; a visitor reads only the rows of their own. Name the entity's text fields holding them:
+Each row carries a page-access rule (the object form of `PageAuth`: `required`, `role`, `tier`); a visitor reads only the rows whose rule they pass, as `can.navigate` decides for pages. Name the entity's fields holding it:
 
 ```typescript
 export const tipEntity = defineEntity({
   name: 'Tip',
   collection: 'tips',
-  access: { read: 'guest', rowAudience: { role: 'audienceRole', tier: 'audienceTier' } },
+  access: { read: 'guest', rowAuth: { required: 'ruleRequired', role: 'ruleRole', tier: 'ruleTier' } },
   fields: {
     body: { name: 'body', label: 'body', type: 'text', visibility: 'guest' },
-    audienceRole: { name: 'audienceRole', label: 'audienceRole', type: 'text', visibility: 'admin' }, // 'guest', 'user', ...
-    audienceTier: { name: 'audienceTier', label: 'audienceTier', type: 'text', visibility: 'admin' }, // 'free', 'pro', ...
+    ruleRequired: { name: 'ruleRequired', label: 'ruleRequired', type: 'boolean', visibility: 'admin', validation: { required: true } }, // signed in?
+    ruleRole: { name: 'ruleRole', label: 'ruleRole', type: 'text', visibility: 'admin' }, // 'user', 'admin', ... (empty: any role)
+    ruleTier: { name: 'ruleTier', label: 'ruleTier', type: 'text', visibility: 'admin' }, // 'free', 'pro', ... (empty: any tier)
   },
 });
 ```
 
-- Exact match: role = `guest` without a session, else the session's `app_metadata.role` (default `user`); tier = the session's subscription tier (`app_metadata.subscription.tier`; no session or no claims: `free`; malformed claims: no row). Your app's renamed roles / tiers (`overrideUserRoles`, `overrideSubscriptionTiers`) apply when they run on import of your entity files.
+- A visitor reads a row when `row[required]` is false or they are signed in, `row[role]` is empty or their role is that role or above (`hasRoleAccess`; no session passes no role), and `row[tier]` is empty or their tier is that tier or above (`hasTierAccess`). Role: the session's `app_metadata.role` (default `user`); tier: the session's subscription tier (`app_metadata.subscription.tier`; no session or no claims: `free`; malformed claims: no tier rule passes). A row whose `required` is empty (no rule written) is read by nobody below admin. Your app's renamed roles / tiers (`overrideUserRoles`, `overrideSubscriptionTiers`) apply when they run on import of your entity files.
 - Admins and above read every row (to manage them). Drafts / deleted rows stay hidden as usual.
-- At least one of `role` / `tier`, each a text field of the entity; `defineEntity` throws otherwise.
+- `required` is mandatory (a boolean field), `role` / `tier` optional (text fields); `defineEntity` throws on a missing `required`, another key, or a name that is not a field of the right kind. An unknown key in `access` throws too (`rowAudience`, the earlier name, is reported as renamed to `rowAuth`).
 - Reads need no change: the database filters. **Supabase only** (generated row-level security); Firestore does not enforce it.
+- From `rowAudience` (@donotdev/core 0.3.11 to 0.3.15: exact role / tier match): rename it `rowAuth`, add the boolean `required` field (`false` for rows anyone may read), and store in `role` / `tier` the lowest role / tier that reads the row (the rule now admits that level and above).
+
+### Rows readable under conditions (`access.readWhen`) and mirror fields
+
+A row is read below admin only while every condition holds (AND). A condition compares one of the row's own fields with a literal or with the time:
+
+```typescript
+export const noticeEntity = defineEntity({
+  name: 'Notice',
+  collection: 'notices',
+  access: {
+    read: 'guest',
+    readWhen: [
+      { field: 'startsOn', operator: '<=', value: { now: 'date', timeZone: 'Europe/Paris' } }, // today in Paris
+      { field: 'endsOn', operator: '>=', value: { now: 'date', timeZone: 'Europe/Paris' } },
+      { field: 'publishedAt', operator: '<=', value: { now: 'instant' } },
+    ],
+  },
+  fields: { /* startsOn, endsOn: type 'date'; publishedAt: 'timestamp'; all visibility 'guest' */ },
+});
+```
+
+- Operators: `==`, `<`, `<=`, `>`, `>=`. Operands: a literal of the field's kind, `{ now: 'instant' }` (timestamp fields), `{ now: 'date', timeZone }` (date fields; an IANA zone, compared with that zone's calendar day). No `!=`, `in`, `OR`: an open-ended window is a far-future date.
+- An empty condition field hides the row. Owners (`ownership.ownerFields`) read their own rows outside the conditions; admins read every row. Drafts / deleted rows stay hidden as usual.
+- The condition field is visible to every role that reads the entity (guest read: `visibility: 'guest'`); `defineEntity` throws otherwise, on an unknown field, operator or key, on an operand of the wrong kind or zone, and on an entity only admins read (no effect).
+- **A condition on another entity goes through a mirror field**: a column the database copies from the referenced row and keeps in step.
+
+```typescript
+export const productEntity = defineEntity({
+  name: 'Product',
+  collection: 'products',
+  access: { read: 'guest', readWhen: [{ field: 'brandStatus', operator: '==', value: 'available' }] },
+  fields: {
+    brandId: { name: 'brandId', label: 'brandId', type: 'reference', visibility: 'guest', validation: { reference: 'brands' } },
+    brandStatus: { name: 'brandStatus', label: 'brandStatus', type: 'text', visibility: 'guest', mirror: { of: 'brandId', field: 'status' } },
+  },
+});
+```
+
+  - `mirror: { of, field }`: `of` a reference field of the entity, `field` a field (or `status`) of the referenced entity. Nobody writes a mirror (write class `never`: refused below admin with `DN403`, overwritten for an admin); it has no `editable`. A deleted parent empties it, which hides the row.
+  - Several mirrors on one entity, mirrors on entities with `rowAuth` (both rules apply), and a mirror as an owner field (`ownership: { ownerFields: ['orderUserId'] }` with `orderUserId: { …, mirror: { of: 'orderId', field: 'userId' } }`: the customer of an order reads its lines) all work.
+  - Checked when the SQL is built (`dndev deploy`): the referenced entity and field exist, same value kind, the source is not itself a mirror, and the mirror is not shown to more callers than read the source (exception: a mirror pinned by a `readWhen` `==` literal on an entity without owners, e.g. the status of an admin-only campaign).
+- **Supabase only.** The conditions go into the one generated select policy, with an index per condition column; mirrors are kept by two `SECURITY DEFINER` triggers and a reconcile run on every apply (`packages/providers/supabase/guidelines/SUPABASE.md`, "Read conditions and mirror fields"). The server CRUD functions and the public readers (sitemap, llms.txt, entity pages) apply the same rule (`readFilterOf`, `assertCanRead`). **Firebase refuses them** (`dndev deploy` fails naming audit item S4, a direct Firestore adapter throws at first access) until Firestore rules are generated from entities.
+- Pages: a Next entity page, sitemap or llms.txt listing a time-conditioned entity re-renders at the next change (the next midnight of the zone, a row's instant), never later than `appConfig.revalidate`. A Vite build that would prerender record pages of such an entity fails: set `appConfig.prerenderRecords: false` or mark the page `seo: { noindex: true }`.
+- Migrating a hand-written select policy (e.g. `products_select` joining `brands`): add the mirror and `readWhen` to the entity, one migration `DROP POLICY "products_select" ON "products";`, deploy (the column is added, the reconcile fills it, triggers and policy are created in the same transaction).
+
+### Owner read (`ownership.ownerFields`)
+
+```typescript
+access: { create: 'guest', read: 'admin' },
+ownership: { ownerFields: ['createdById'] },   // a signed-in caller also reads the rows they created
+```
+
+- **Supabase:** generated into the select policy (`owner_column = auth.uid()`, any of the fields), on top of `access.read`. With `access.update` / `access.delete` below admin, the owner fields also decide which rows a non-admin changes (see "Ownership"). A field the owner must read is `visibility: 'user'` (column privileges follow visibility; the policy limits the rows). Example: the chatbot's turns, read back as a signed-in visitor's history.
+- Firestore: hand-written rules (`generateFirestoreRuleCondition`, CRUD_AND_ENTITIES.md).
 
 ### Guest creates and create rate limit
 
@@ -380,8 +436,55 @@ rateLimit: { create: { max: 5, windowSeconds: 600 } }, // at most 5 rows per cal
 
 For marketplace patterns. See `lookup_symbol("defineEntity")` -> `ownership`.
 
-**Firebase:** Enforced by generated secure Firebase Functions (server-side).
-**Supabase:** Enforced via RLS policies - generated by `dndev setup`.
+```typescript
+access: { create: 'user', read: 'user', update: 'user', delete: 'user' },
+ownership: { ownerFields: ['createdById'] },   // a user updates / deletes only the rows they own
+```
+
+- `access.update` / `access.delete` below admin need `ownership.ownerFields`: `defineEntity` throws otherwise. A non-admin changes a row only when one owner field holds their id; admins change every row.
+- A non-admin creates rows for themself only: each owner field they send is empty or their own id (`createdById` is stamped with the caller anyway). Creating a row owned by another user (assigning it) is for admins or server code.
+- **Supabase:** generated update / delete policies (`((role) AND owner) OR admin`, `USING` and `WITH CHECK`); the Edge CRUD functions check it too (`assertCanWrite`).
+- **Firebase:** the CRUD functions check it (`assertCanWrite`, server-side); `FirestoreAdapter` checks it on update when the CRUD service passes the stored row.
+
+### Write access: what is enforced where
+
+One rule (`assertCanWrite`: role per operation, `editable`, owners) runs at each layer below:
+
+| Backend | Database | Client adapter (before sending) | CRUD functions |
+|---|---|---|---|
+| **Supabase** | yes: generated row-level security policies, editable guard trigger, CHECK constraints | yes (`SupabaseCrudAdapter`) | yes (Edge CRUD functions) |
+| **Firebase** | **no**: Firestore security rules are not generated yet; `firestore.rules` stays hand-written, and a direct SDK write passes whatever they allow | yes (`FirestoreAdapter`) | yes (Firebase CRUD functions) |
+
+The client check is a fast refusal, not a boundary: a caller can skip it. On Firebase, keep writes that must be enforced behind the CRUD functions (`FunctionsAdapter`) or in hand-written rules.
+
+### Field editability (`editable`) is enforced
+
+Every write runs one rule, read from the entity (`describeEntity(entity).fields[f].editRule`): a role field (`editable: 'user' | 'admin' | 'super'`) is written by that role and above; `editable: 'create-only'` on create only; `editable: 'computed'` (derived: the app computes it and the form writes it) by whoever writes the row (the entity's create / update role, its owner rule applying); `editable: false` (program), `'generated'`, `visibility: 'technical'` / `'hidden'` only by admins and server code. Base fields (`id`, timestamps, author ids, `status`) follow the CRUD rules. `status` follows its `editable` too when the entity declares one on its own `fields.status` (e.g. `status: { editable: 'admin' }`: only admins set a status; Supabase also gets a CHECK of the allowed statuses, the framework's and the entity's options); the default status of a create and a removal are not writes of that rule. Whatever the entity declares, setting `status: 'deleted'` (what `remove(id)` writes) on a row not deleted yet is a delete: it needs `access.delete` (with `access.delete` above `access.update`, the database guard checks it too).
+
+- The Supabase and Firestore adapters check before sending; the CRUD functions (Supabase Edge, Firebase) check with the stored row; on Supabase the database checks every direct write (generated trigger `<table>_editable_guard`).
+- A refusal is `permission-denied` (`ERROR_CODES.PERMISSION_DENIED`) with `details.field` and `details.rule`; bulk: the row's `code` and `field`. Check the code, never the message.
+
+### Migrating to enforced write access (@donotdev/core 0.3.16)
+
+Five changes. For each: what changes, how the app finds out, the fix.
+
+**1. `dndev deploy` applies the entity SQL on every backend deploy.** Every backend deploy of a Supabase app (`--scope functions`, `both` or `all`, on the app that holds `supabase/migrations`; the menu's "Backend only (Supabase)") pushes the pending migrations, then applies the SQL built from the entities (policies, grants, CHECKs, triggers, guards, indexes) in one transaction. It never drops a table, a column or a row. It locks every entity table (`ACCESS EXCLUSIVE`, and `storage.objects` with upload fields) until it commits, and waits at most 5 s for those locks (`lock_timeout`), so production queries never queue behind a deploy. *Finding out:* the deploy log shows `Entity SQL applied`; a refusal stops the deploy: `The database refused the entity SQL (rolled back, deploy stopped): …`; an entity file that does not load stops it: `Entity SQL generation failed: Failed to import entity file …`. A table busy with a long query or transaction stops it too: `… canceling statement due to lock timeout A table was busy: …` (nothing applied; deploy again). *Fix:* a backend deploy needs `SUPABASE_ACCESS_TOKEN` in `.dndev.secrets` (migrations and entity SQL go through the Management API; no database password); a frontend deploy never touches the database. Rehearse with `dndev deploy --dry-run` (builds the SQL, logs the POST).
+
+**2. Framework policies carry the `dndev:policy` marker; a hand-written policy with a generated name stops the apply.** Generated policy names are `<table>_select`, `_insert`, `_update`, `_delete`. A same-name policy without the marker that is not one the framework generated (now, before the marker, or while the operation had another role) fails the apply (nothing applied). *Finding out:* the deploy (or the migration) fails with `dndev: table public.<table> has a policy <table>_<op> that the framework did not write (no dndev: marker); the generated SQL would replace it. Keep it as a restriction on top of the generated policy, under its own name (a permissive policy beside the generated one would widen it; ALTER POLICY cannot make it restrictive), in a migration, then apply again: DROP POLICY <table>_<op> ON public.<table>; CREATE POLICY <table>_<op>_custom ON public.<table> AS RESTRICTIVE FOR <command> TO <roles> USING (…) WITH CHECK (…);` (the statement is written from the live policy: its command, roles and expressions). *Fix:* a new migration with that statement. Permissive policies are OR-ed: a hand-written policy kept permissive (or only renamed: `ALTER POLICY … RENAME` keeps it permissive, and `ALTER POLICY` cannot change that) next to the generated one lets through everything either allows. A restrictive policy is AND-ed: it only narrows the entity's access, e.g.:
+
+```sql
+-- was: CREATE POLICY "publicNotices_select" ON "publicNotices" FOR SELECT USING (<window rule>);
+DROP POLICY IF EXISTS "publicNotices_select" ON "publicNotices";
+CREATE POLICY "publicNotices_select_window" ON "publicNotices" AS RESTRICTIVE FOR SELECT USING (<window rule>);
+```
+
+A rule wider than the entity's access belongs in the entity (`access`, `ownership`), not in a policy. Policies equal to what the framework generated earlier (before the marker, or for another role of the operation) are adopted silently (marked on the next apply).
+
+**3. Update and delete below admin check row ownership.** *Finding out:* build / start fails at `defineEntity`: `Entity '<Name>': access.update is 'user' but nothing says which rows a non-admin may update. Declare ownership: { ownerFields: ['createdById'] } (each user changes the rows they own), or set access.update to 'admin'.` At run time a non-owner's write is `permission-denied` (client and functions: `<Name>: only the row's owners (createdById) or an admin may update it.`; direct PostgREST: no row changed). *Fix:* add `ownership: { ownerFields: [...] }`, or raise `access.update` / `access.delete` to `'admin'`. A removal by update (`remove(id)`, or any update setting `status: 'deleted'`) needs `access.delete`: with `access.delete: 'admin'` and `access.update: 'user'`, a user's `remove()` is now `permission-denied` (`<Name>: setting status 'deleted' deletes the row: it needs role 'admin' (access.delete) …`; direct PostgREST: `DN403` `<table>_status_not_editable: … it deletes the row (rule: admin)`). *Fix:* lower `access.delete` to the role that removes rows (owners still apply), or remove them from server code. Creates check owners too: below admin each owner field of a new row is empty or the caller's id (`<Name>: a row is created for its creator only: below admin, <field> must be empty or the caller's id.`; direct PostgREST: `new row violates row-level security policy`). *Fix:* let the creator be the owner, or create rows for others from server code. Handing a row to another owner (an update that sets its owner fields so that none names the caller) is refused the same way everywhere: client (when the CRUD service holds the row), functions and database (`WITH CHECK`); admins and server code do it.
+
+**4. The database enforces `editable`.** *Finding out:* a client write of a field the role may not write fails before sending: `permission-denied`, message `<Name>.<field> needs editable admin; role 'user' may not write it on update. …` or `<Name>.<field> is locked (create-only): only admins and server code write it; …`, `details: { field, rule }`. A direct database write fails with SQLSTATE `DN403`: `<table>_<column>_not_editable: role user may not write <column> on update (rule: create-only)` (the adapter maps it to `permission-denied` with `details.field` / `details.rule`). An update that sends a locked field with its stored value is not a write of it: the database and the CRUD functions compare with the stored row, and the client check does too when the update goes through the CRUD service (`useCrud`, forms: it passes the row it holds, `CrudOperationOptions.stored`); a direct `adapter.update()` without `stored` counts every sent locked field. *Fix:* declare the field for the role that writes it (`editable: 'user'`, `'create-only'` for values set once at creation), or move the write to server code (Edge function, RPC, trigger: service role and `SECURITY DEFINER` code are not checked). Typical cases: a guest-create entity whose fields are `editable: 'admin'` (a contact form: set them `'create-only'` or leave `editable` out); a create-only field the owner fills once later (e.g. a company number): an Edge function or RPC writes it. Not affected: `editable: 'computed'` fields, written by whoever writes the row (forms keep saving them). Not refused either: a value the caller did not send. On insert a restricted column may hold its own default (a `DEFAULT` your migration set, a sequence or identity value); on update a generated column (`GENERATED ALWAYS … STORED`) is skipped. A restricted column whose default changes at each evaluation (`random()`, `gen_random_uuid()`, `clock_timestamp()`) cannot be told from a sent value: an insert below its role is refused, so set it from server code.
+
+**5. CRUD function factories need the entity.** The create, update, delete and bulk function factories (`createSupabaseCreateEntity`, `createSupabaseUpdateEntity`, `createSupabaseDeleteEntity`, `createSupabaseBulkEntity`; Firebase `createEntity`, `updateEntity`, `deleteEntity`, `bulkEntity` and their `*LogicFactory`) check every write against the entity's access and `editable` rules, so they resolve the entity when they are created: the one passed as their last argument, else the one `defineEntity` registered for the collection (the function's code imports the entity file). Neither: the factory throws at creation, so the function does not start (Edge function boot error; Firebase: the deploy's code analysis fails). *Finding out:* `No entity registered for collection '<collection>': pass the entity to the CRUD function factory (createSchemas(entity) needs defineEntity) so its access and editable rules are checked` (`DoNotDevError`, code `internal`). *Fix:* pass the entity as the factory's last argument, e.g. `createSupabaseCreateEntity('contacts', createSchema, draftSchema, 'guest', contactEntity)`, or import the entity file (`defineEntity(...)`) in the function's module before the factory runs. `createSupabaseCrudFunctions(entities)` (the framework's `crud` Edge function template) already passes each entity it is given.
 
 ---
 
@@ -428,6 +531,17 @@ You never need to configure pagination mode. It just works.
 <EntityList entity={productEntity} pagination="server" pageSize={50} />
 ```
 
+### Rows per Page
+
+`pageSize` is the page size the table starts with (default 25). `pageSize={0}` shows every
+row on one page, the same as "all" in the rows-per-page selector. The visitor's pick in the
+selector wins until reload. Server pagination needs a size above 0.
+
+```tsx
+// Every row on one page (client mode: the whole list is already fetched)
+<EntityList entity={productEntity} pageSize={0} />
+```
+
 ### What Changes When Auto-Switches to Server
 
 | Feature | Client mode (< 1000) | Server mode (> 1000) |
@@ -451,6 +565,7 @@ the first HTML carries the content (SEO, AI search). Effects never run on the se
 | One record (detail / edit page) | `useCrudDoc(entity, id)` - pass `null` to wait (e.g. `id === 'new'`) |
 | A list (admin, filters, search) | `useCrudList(entity, options)` |
 | A public list (cards) | `useCrudCardList(entity, options)` |
+| A database view (report) | `useReport(view, { schema, queryOptions })`, `schema` = `viewSchema(view, { column: { type, validation } })` (`@donotdev/core`: typed, strict rows) |
 
 ```tsx
 // Correct: server-rendered, reactive to every edit
@@ -563,7 +678,7 @@ skinTypes: { name: 'skinTypes', type: 'multiselect', filter: { wildcard: 'all' }
 | | |
 |---|---|
 | Write | `setFilters` → `history.replaceState` after 500ms (router state and hash kept), dropped if the page changed meanwhile. Only the entity's own `f_*` params are rewritten. |
-| Read | Page mount (`useCrudFilters` effect: render never writes the store; the first client render already shows the URL's filters), and every URL change: back/forward, router navigations, links (Navigation API `currententrychange`; without it, `popstate` + mount). A URL without params clears the state. Server render and hydration: no filters (no hydration mismatch), the URL's apply right after. |
+| Read | Page mount (`useCrudFilters` effect: render never writes the store; the first client render already shows the URL's filters), and every URL change: back/forward, router navigations, links (Navigation API `currententrychange`; without it, `popstate` + mount). A URL without the entity's `f_*` params keeps the stored state: filters stay until the user clears them (a list reached by a link, a form's leave, the breadcrumb). Server render and hydration: no filters (no hydration mismatch), the URL's apply right after. |
 | Format | `f_<field>=<value>` percent-encoded (commas safe). Option fields (`select`, `multiselect`, `reference`): one param per value, always read back as an array (`?f_type=serum&f_type=essence`). Ranges: `f_<field>_min` / `f_<field>_max`. Text: one param, a string. Field types decide, not the value. |
 | Opt-out / in | `useCrudFilters({ collection: 'products', urlSync: false })` (or `<EntityFilters urlSync={false} />`); a custom key: `<EntityFilters filterKey="products#dialog" urlSync />` (`useCrudFilters` needs `entity` then). Store level: `useCrudStore.getState().setFilterUrlSync(key, entity \| null)`. |
 
@@ -623,6 +738,7 @@ One URL-synced state per page: another collection's list on the same page reads 
 | `useCrudDoc` | One document, reactive to every edit/delete (detail pages) |
 | `useCrudList` | Real-time list with search, filters, sort applied |
 | `useCrudCardList` | Same as `useCrudList`, optimized for public card views |
+| `useReport` | A database view as a read-only report: loads on every mount, reloads after a confirmed save, never cached across visits (`useReport(view, { schema, queryOptions })` → `{ rows, loading, error, refresh }`). Report read: exactly the schema's visible columns (no `id` / `status` added), the database's order unless `orderBy`, rows without an `id` (key items by a view column), a cursor needs an `orderBy` |
 | `useCrudFilters` | Filter state per collection (URL-synced for entity collections, see [Filters](#9-filters-entityfilters-usecrudfilters-applyfilters)), auto-consumed by list hooks |
 | `useEntityForm` | Form state for custom form layouts |
 | `useChildRows` | A record's child rows, joined to the form open on it and saved by its Save |
@@ -669,9 +785,11 @@ One URL-synced state per page: another collection's list on the same page reads 
 | **Special** | `avatar`, `badge`, `hidden`, `submit`, `reset` |
 
 **Field options placement** (as typed by `UIFieldOptions`):
-- Upload types (`file`, `files`, `document`, `documents`, `image`, `images`): `options.fieldSpecific.maxSize` (bytes), `options.fieldSpecific.storagePath`. Top-level `options.maxSize` / `options.storagePath` are ignored.
+- Upload types (`file`, `files`, `document`, `documents`, `image`, `images`): `options.fieldSpecific.maxSize` (bytes; files and documents: default 50 MiB / 25 MiB, `UPLOAD_MAX_SIZE_DEFAULTS`; images: the picked original, 10 MB), `options.fieldSpecific.storagePath`, `options.fieldSpecific.bucket` (public files; default `'uploads'`, `DEFAULT_UPLOAD_BUCKET`). Images also take `options.fieldSpecific.storedMaxSize` (largest stored WebP; default 1.2 bytes per pixel of the `image.maxWidth` x `maxHeight` box). Top-level `options.maxSize` / `options.storagePath` are ignored.
+- Storage rules (Supabase): the bucket, its size limit and types, and who may write it come from these fields: the deploy writes them (`uploadStorageOf`, `@donotdev/core`; Supabase guideline, "Storage Rules (generated)"). The uploads go to the field's `bucket`, so the app configures no bucket. An upload field guests may write fails the generation. Firebase Storage has one bucket per project: `bucket` there throws, and its storage.rules stay hand-written.
 - Accepted types (`file`, `files`, `document`, `documents`): `options.fieldSpecific.accept`, HTML `accept` syntax (comma-separated MIME types, `type/*` families, `.ext` extensions; a file matching any token is taken), used by the picker and the validation. Default: `file` / `files` any type; `document` / `documents` the document types (PDF, Word, Excel, PowerPoint, text, Markdown, HTML, CSV), replaced (not extended) by `accept`, e.g. `'image/*,application/pdf'` for a photo or PDF proof. Image fields take images only.
-- Private files (`file`, `files`, `document`, `documents` only): `options.fieldSpecific.private: true` stores the upload in the storage adapter's private store. The stored value is `{ private: true, path, filename, size, mimeType, uploadedAt }` (no URL); display, preview and download request a signed URL valid 60 s when the user opens the file. Who may read is the backend's rule (Supabase: SELECT policy on the private bucket). The adapter needs a private store (`SupabaseStorageAdapter` `privateBucket` option), else the upload fails; `FirebaseStorageAdapter` rejects private files. `visibility` only hides the field in the UI: without `private`, a file is public to anyone holding its URL. Images stay public (no private image support).
+- Private files (`file`, `files`, `document`, `documents` only): `options.fieldSpecific.private: true` stores the upload in a private bucket (`fieldSpecific.bucket`, default `'private'`). The stored value is `{ private: true, path, filename, size, mimeType, uploadedAt }` (no URL, no bucket: `path` is the object path within the field's bucket); display, preview and download request a signed URL valid 60 s, in the field's bucket, when the user opens the file. Supabase: `dndev deploy` creates the bucket (`public = false`) with SELECT for the field's `visibility` role (the reader signs) and writes for its `editable` role; a bucket shared by public and private fields fails generation. `FirebaseStorageAdapter` rejects private files. `visibility` only hides the field in the UI, so an upload field not visible to guests must be private: `dndev deploy` fails otherwise. Images stay public (no private image support).
+- Image processing (`image`, `images`): the browser resizes on a canvas and encodes WebP with the WASM encoder `@jsquash/webp` on every browser (Safari's canvas cannot encode WebP and returns PNG), then uploads `<name>_full.webp` + `<name>_thumb.webp`; an encoder output without the `RIFF....WEBP` signature throws, nothing is uploaded. Settings: `options.fieldSpecific.image` (`maxWidth` / `maxHeight` default 1920 / 1440, `thumbWidth` / `thumbHeight` 300 / 225, `aspectRatio` `'original'` or a number, `quality` 0.85, `thumbQuality` 0.65, `background` `'#FFFFFF'` or `'transparent'`; invalid values throw). The encoder (about 350 KB of wasm) loads on the first upload only, never for visitors. Vite: the framework config keeps `@jsquash/webp` out of the dev optimizer (`BUNDLING.wasmPackages`); Next.js (Turbopack or webpack) emits the wasm as a static asset; nothing to configure. The framework CSP adds `'wasm-unsafe-eval'` to `script-src` only for apps that upload images: they depend on `@donotdev/crud` and `@donotdev/auth` and their entities have an `image` / `images` field (without it browsers refuse to compile the encoder); a visitor site sharing the entities without sign-in does not get it. A Vite or static-export app regenerates its committed vercel.json by running dev or build once (APP_CONFIG guideline, headers). The defaults above are `IMAGE_PROCESSING_DEFAULTS` (`@donotdev/core`); the storage rules size the bucket limit from the same box.
 - `range`: `options.showValue` (top level, not under `fieldSpecific`).
 
 **Form row** (`field.row`, top level like `group`): consecutive fields with the same `row.name` share one line in `EntityFormRenderer` (postal code + city), each `row.grow` shares wide (CSS `fr`, default 1), stacked on phones. `defineEntity` throws when the fields of a row are not declared one after the other or `grow` is not a positive number.

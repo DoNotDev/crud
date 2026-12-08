@@ -605,8 +605,8 @@ function ownValues(
   return { ...values, ...own };
 }
 
-/** Plain object (a stored extension row under its key). */
-function isRecord(value: unknown): value is Record<string, unknown> {
+/** Plain object (a stored row, a value read back from storage). */
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
@@ -653,7 +653,14 @@ export async function writeChildEdits(
   viewerRole: string,
   write: ChildBulkWrite
 ): Promise<ChildRowsWriteResult> {
-  const { entity, parent, extensions = [], extensionIds = {} } = context;
+  const { entity, parent, extensions = [], extensionIds = {}, savedRows } = context;
+  // Optimistic locking: each update carries the version of the stored row it was edited
+  // from (`updatedAt` as loaded; an extension's under its key). None: written unchecked.
+  const versionOf = (row: unknown): { expectedUpdatedAt?: string } => {
+    const version =
+      typeof row === 'object' && row !== null && 'updatedAt' in row ? row.updatedAt : undefined;
+    return typeof version === 'string' ? { expectedUpdatedAt: version } : {};
+  };
   const addedIds = new Set(edits.added.map((row) => row.id));
   const removed = new Set(edits.removed);
   const refused: ChildRowsWriteResult['refused'] = {};
@@ -680,7 +687,7 @@ export async function writeChildEdits(
     .filter(([id]) => !addedIds.has(id) && !removed.has(id))
     .map(([id, patch]) => ({ id, ...splitPatch(patch, extensions) }));
   const updates = updated.flatMap(({ id, own }) =>
-    Object.keys(own).length > 0 ? [{ id, patch: own }] : []
+    Object.keys(own).length > 0 ? [{ id, patch: own, ...versionOf(savedRows?.get(id)) }] : []
   );
   const insertedIds: Record<string, string> = {};
   if (added.length > 0 || updates.length > 0 || edits.removed.length > 0) {
@@ -724,14 +731,14 @@ export async function writeChildEdits(
   for (const ext of extensions) {
     const inserts: Array<Record<string, unknown>> = [];
     const insertRows: Array<{ rowId: string; values: Record<string, unknown> }> = [];
-    const extUpdates: Array<{ id: string; patch: Record<string, unknown> }> = [];
+    const extUpdates: Array<{ id: string; patch: Record<string, unknown>; expectedUpdatedAt?: string }> = [];
     const updateRows = new Map<string, string>();
     const plan = (rowId: string, recordId: string, values: Record<string, unknown> | undefined, isAdded: boolean) => {
       const existing = isAdded ? undefined : extensionIds[rowId]?.[ext.key];
       if (existing) {
         if (!values) return;
         if (!ext.update) throw new Error(`extend.${ext.key}: the viewer may not edit it.`);
-        extUpdates.push({ id: existing, patch: values });
+        extUpdates.push({ id: existing, patch: values, ...versionOf(savedRows?.get(rowId)?.[ext.key]) });
         updateRows.set(existing, rowId);
       } else if ((isAdded && ext.create) || values) {
         if (!ext.create) throw new Error(`extend.${ext.key}: the viewer may not create it.`);

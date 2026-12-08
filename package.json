@@ -1,6 +1,6 @@
 {
   "name": "@donotdev/crud",
-  "version": "0.3.11",
+  "version": "0.4.0",
   "private": false,
   "type": "module",
   "license": "MIT",
@@ -58,6 +58,7 @@
     "@dnd-kit/utilities": "^3.2.2",
     "@donotdev/components": "workspace:*",
     "@donotdev/core": "workspace:*",
+    "@jsquash/webp": "^1.5.0",
     "react-easy-crop": "^5.5.7"
   },
   "peerDependencies": {

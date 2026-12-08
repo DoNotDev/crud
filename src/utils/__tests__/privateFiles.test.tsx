@@ -93,9 +93,9 @@ describe('uploadFile', () => {
 });
 
 describe('deleteFile / resolveFileUrl', () => {
-  it('deletes a private file by path from the private store', async () => {
-    await deleteFile(PRIVATE);
-    expect(storage.deletePrivate).toHaveBeenCalledWith('stock/1_p.pdf');
+  it('deletes a private file by path from the field bucket', async () => {
+    await deleteFile(PRIVATE, 'docs-private');
+    expect(storage.deletePrivate).toHaveBeenCalledWith('stock/1_p.pdf', { bucket: 'docs-private' });
     expect(storage.delete).not.toHaveBeenCalled();
   });
 
@@ -105,8 +105,8 @@ describe('deleteFile / resolveFileUrl', () => {
   });
 
   it('signs a private file for a short lifetime; returns a public URL as is', async () => {
-    await expect(resolveFileUrl(PRIVATE)).resolves.toBe(SIGNED);
-    expect(storage.getSignedUrl).toHaveBeenCalledWith('stock/1_p.pdf', PRIVATE_FILE_URL_TTL_SECONDS);
+    await expect(resolveFileUrl(PRIVATE, 'docs-private')).resolves.toBe(SIGNED);
+    expect(storage.getSignedUrl).toHaveBeenCalledWith('stock/1_p.pdf', PRIVATE_FILE_URL_TTL_SECONDS, { bucket: 'docs-private' });
     expect(PRIVATE_FILE_URL_TTL_SECONDS).toBeLessThanOrEqual(300);
 
     await expect(resolveFileUrl({ url: 'https://cdn/a.pdf', filename: 'a.pdf', size: 1 })).resolves.toBe('https://cdn/a.pdf');
@@ -124,7 +124,8 @@ describe('deleteFile / resolveFileUrl', () => {
 
 describe('display of a private file', () => {
   const t = (key: string) => key;
-  const field = (type: string) => ({ name: 'f', label: 'f', type, visibility: 'admin' }) as EntityField;
+  const field = (type: string) =>
+    ({ name: 'f', label: 'f', type, visibility: 'admin', options: { fieldSpecific: { private: true, bucket: 'docs-private' } } }) as EntityField;
   const show = (result: string | ReactElement) => render(<div data-testid="cell">{result}</div>).getByTestId('cell');
 
   for (const type of ['document', 'file'] as const) {
@@ -145,7 +146,7 @@ describe('display of a private file', () => {
       expect(open).toHaveBeenCalledWith('', '_blank');
       await waitFor(() => expect(tab.location.href).toBe(SIGNED));
       expect(tab.opener).toBeNull();
-      expect(storage.getSignedUrl).toHaveBeenCalledWith('stock/1_p.pdf', PRIVATE_FILE_URL_TTL_SECONDS);
+      expect(storage.getSignedUrl).toHaveBeenCalledWith('stock/1_p.pdf', PRIVATE_FILE_URL_TTL_SECONDS, { bucket: 'docs-private' });
     });
   }
 

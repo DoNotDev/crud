@@ -12,7 +12,7 @@
  * @author AMBROISE PARK Consulting
  */
 
-import { handleError, getProvider } from '@donotdev/core';
+import { acceptTokens, handleError, getProvider } from '@donotdev/core';
 import type { FileAsset, PrivateFileAsset } from '@donotdev/core';
 
 /** Progress callback for upload operations (local definition to avoid static Firebase import) */
@@ -39,6 +39,8 @@ export interface UploadProgress {
 export interface UploadFileOptions {
   /** Folder path within the storage bucket (optional, uploads to bucket root if omitted) */
   storagePath?: string;
+  /** Bucket of the upload (field `fieldSpecific.bucket`); omit for the adapter's default (public or private) */
+  bucket?: string;
   /** Custom filename (default: timestamp_originalname) */
   filename?: string;
   /** Progress callback */
@@ -46,8 +48,8 @@ export interface UploadFileOptions {
   /** AbortSignal to cancel the upload */
   signal?: AbortSignal;
   /**
-   * Upload to the storage adapter's private store (field `fieldSpecific.private`):
-   * the asset keeps the storage path, no URL. Default: public.
+   * Upload to a private bucket (field `fieldSpecific.private`): the asset keeps the
+   * storage path within `bucket`, no URL. Default: public.
    */
   private?: boolean;
 }
@@ -64,18 +66,18 @@ function sanitizeFilename(filename: string): string {
 
 /**
  * Upload a file to the configured storage provider with progress tracking.
- * Public by default (asset with `url`); `options.private` uploads to the adapter's
- * private store (asset with `private: true` and `path`, no URL).
+ * Public by default (asset with `url`); `options.private` uploads to a private bucket
+ * (asset with `private: true` and `path`, no URL and no bucket: the field names it).
  *
  * @param file - File to upload
- * @param options - Folder, filename, progress, abort signal, private store
+ * @param options - Folder, bucket, filename, progress, abort signal, private
  * @returns The stored file value
  */
 export async function uploadFile(
   file: File,
   options: UploadFileOptions = {}
 ): Promise<FileAsset> {
-  const { storagePath, filename, onProgress, signal } = options;
+  const { storagePath, bucket, filename, onProgress, signal } = options;
 
   const timestamp = Date.now();
   const sanitizedName = sanitizeFilename(file.name);
@@ -85,6 +87,7 @@ export async function uploadFile(
     const storage = getProvider('storage');
     const uploadOptions = {
       storagePath,
+      bucket,
       filename: finalFilename,
       onProgress: onProgress
         ? (pct: number) =>
@@ -155,14 +158,19 @@ export async function uploadFiles(
 }
 
 /**
- * Delete a file from storage (public: by URL; private: by path in the private store).
+ * Delete a file from storage (public: by URL, which names its bucket; private: by path
+ * in the field's private bucket).
  *
  * @param asset - Stored file value
+ * @param bucket - Bucket of the field (`fieldSpecific.bucket`); omit for the adapter's default
  */
-export async function deleteFile(asset: FileAsset): Promise<void> {
+export async function deleteFile(
+  asset: FileAsset,
+  bucket?: string
+): Promise<void> {
   try {
     if (asset.private) {
-      await getProvider('storage').deletePrivate(asset.path);
+      await getProvider('storage').deletePrivate(asset.path, { bucket });
     } else {
       await getProvider('storage').delete(asset.url);
     }
@@ -185,13 +193,18 @@ export async function deleteFile(asset: FileAsset): Promise<void> {
  * caller allowed to read it (call it when the user opens the file, not ahead of time).
  *
  * @param asset - Stored file value
+ * @param bucket - Bucket of the field (`fieldSpecific.bucket`); omit for the adapter's default
  * @returns A URL to open or download the file
  */
-export async function resolveFileUrl(asset: FileAsset): Promise<string> {
+export async function resolveFileUrl(
+  asset: FileAsset,
+  bucket?: string
+): Promise<string> {
   if (!asset.private) return asset.url;
   return getProvider('storage').getSignedUrl(
     asset.path,
-    PRIVATE_FILE_URL_TTL_SECONDS
+    PRIVATE_FILE_URL_TTL_SECONDS,
+    { bucket }
   );
 }
 
@@ -325,20 +338,8 @@ export function getDocumentAcceptString(): string {
   return [...DOCUMENT_MIME_TYPES, ...DOCUMENT_EXTENSIONS].join(',');
 }
 
-/**
- * Tokens of an HTML `accept` value (`'image/*,application/pdf'`, `['.pdf', 'text/csv']`):
- * split on commas, trimmed, lowercased, empty ones dropped.
- *
- * @param accept - One accept string, or a list of them (each may hold several tokens)
- * @returns The tokens; empty = every file type is accepted
- */
-export function acceptTokens(accept?: string | readonly string[]): string[] {
-  const values = accept === undefined ? [] : [accept].flat();
-  return values
-    .flatMap((value) => value.split(','))
-    .map((token) => token.trim().toLowerCase())
-    .filter(Boolean);
-}
+/** Tokens of an HTML `accept` value: `acceptTokens` of @donotdev/core (the storage rules read the same). */
+export { acceptTokens };
 
 /**
  * Whether a file matches an HTML `accept` value, with the browser's semantics: any token

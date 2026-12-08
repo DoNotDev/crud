@@ -3,7 +3,7 @@
 /**
  * @fileoverview CrudCard component
  * @description Presentational card built from entity + item + field slots.
- * Platform-agnostic: no routing. Parent (EntityCardList in ui/expo) handles
+ * Platform-agnostic: no routing. Parent (EntityCardList in ui) handles
  * Link wrapping for navigation.
  *
  * @version 0.1.0

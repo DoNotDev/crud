@@ -28,6 +28,8 @@ vi.mock('@donotdev/core', () => ({
     schema?.restricted === true,
   withTimeout: <T>(p: Promise<T>) => p,
   DEFAULT_CRUD_TIMEOUT: 30_000,
+  // No registered entity: no read conditions to refuse on a direct adapter
+  getEntityByCollection: () => undefined,
 }));
 
 import {

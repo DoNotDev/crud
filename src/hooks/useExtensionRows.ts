@@ -5,8 +5,9 @@
  * @fileoverview useExtensionRows hook (internal)
  * @description Reads the 1:1 extension rows of a loaded set of records: one
  * batched query (`field in [ids]`, chunked by {@link EXTENSION_IN_CHUNK}),
- * cached under the extension collection (refetched when it is invalidated) and
- * merged with its optimistic writes. Nothing is read for a viewer without
+ * cached under the extension collection (`extensionQueryKey`: writes of the
+ * collection patch their rows into it in place, by its filter) and merged with
+ * its optimistic writes. Nothing is read for a viewer without
  * access to the extension entity.
  *
  * @version 0.1.0
@@ -19,6 +20,7 @@ import { useMemo, useRef } from 'react';
 import { createSchemas, useQuery } from '@donotdev/core';
 import type { dndevSchema } from '@donotdev/core';
 
+import { extensionQueryKey, extensionWhere } from '../CrudService.cache';
 import { useCrudStore } from '../CrudStore';
 import type { OptimisticMeta } from '../types';
 import { EMPTY_OPTIMISTIC, getCrudServiceInstance } from '../useCrud';
@@ -65,7 +67,7 @@ function useOneExtension(
   const active = enabled && ext.readable && idsKey.length > 0;
 
   const query = useQuery({
-    queryKey: ['crud', collection, 'extend', ext.field, ext.where, idsKey],
+    queryKey: extensionQueryKey(collection, ext.field, ext.where, idsKey),
     queryFn: async (): Promise<Row[]> => {
       const service = getCrudServiceInstance();
       if (!service) throw new Error('CRUD service is not ready');
@@ -78,13 +80,8 @@ function useOneExtension(
           service.query<Row>(
             collection,
             injectScopeFilter(
-              {
-                where: [
-                  { field: ext.field, operator: 'in', value: chunk },
-                  // The record's row among several (`extend.where`).
-                  ...Object.entries(ext.where).map(([field, value]) => ({ field, operator: '==' as const, value })),
-                ],
-              },
+              // The record's row among several (`extend.where`).
+              { where: extensionWhere(ext.field, ext.where, chunk) },
               ext.entity.scope
             ),
             // why: createSchemas erases the row type; extension rows are records with an id

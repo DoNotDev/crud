@@ -63,6 +63,7 @@ export function ControlledMultiImageField(
             maxFiles={options.maxFiles ?? 10}
             maxSize={fieldSpecific?.maxSize}
             storagePath={fieldSpecific?.storagePath}
+            bucket={fieldSpecific?.bucket}
             processing={processing}
           />
         );

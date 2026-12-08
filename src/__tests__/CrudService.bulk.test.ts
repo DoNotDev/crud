@@ -132,6 +132,11 @@ vi.mock('../CrudService.cache.js', () => ({
   getItemFromListCache: vi.fn(),
   checkUniquenessFromCache: vi.fn(() => null),
   updateGetCache: vi.fn(),
+  // The cached row: the document cache of the test's query client.
+  findCachedRow: vi.fn(
+    (queryClient: { getQueryData: (key: unknown[]) => unknown }, collection: string, id: string) =>
+      queryClient.getQueryData(['crud', collection, 'get', id]) ?? null
+  ),
   invalidateCollectionImpl: vi.fn(() => Promise.resolve()),
 }));
 
@@ -145,7 +150,7 @@ import { createSchemas } from '../../../../core/schemas/src/common/createSchema'
 import type { CrudService } from '../CrudService';
 import { bulkImpl } from '../CrudService.bulk';
 import { entitySchemasOf } from '../CrudService.writeRules';
-import { updateGetCache } from '../CrudService.cache';
+import { updateGetCache, updateListCaches } from '../CrudService.cache';
 import { withTimeout as realWithTimeout } from '../../../../core/utils/src/common/withTimeout';
 
 // -----------------------------------------------------------------------------
@@ -258,6 +263,7 @@ describe('CrudService.bulk()', () => {
     handleErrorMock.mockClear();
     detectBulkCollisionsMock.mockClear();
     vi.mocked(updateGetCache).mockClear();
+    vi.mocked(updateListCaches).mockClear();
   });
 
   it('happy path: single adapter call, one toast, one audit, store reflects all buckets', async () => {
@@ -453,6 +459,9 @@ describe('CrudService.bulk()', () => {
     expect(state.rejectDelete).toHaveBeenCalledWith('events', 'e2');
     // Loading cleared in finally.
     expect(state.setLoading).toHaveBeenCalledWith('events', false);
+    // Nothing patched into the queries; the collection is refetched.
+    expect(updateListCaches).not.toHaveBeenCalled();
+    expect(service.invalidateCollection).toHaveBeenCalledTimes(1);
     // Error toast.
     expect(toastMock).toHaveBeenCalledWith('error', expect.any(String));
   });
@@ -700,29 +709,69 @@ describe('CrudService.bulk()', () => {
     }, {})).rejects.toThrow();
   });
 
-  it('valid cold-cache partial failure removes pending entries before refetch', async () => {
+  it('a refused row (known outcome) is reverted without a refetch: it was never patched in', async () => {
     const result = { insertedIds: [], updatedIds: [], deletedIds: [],
       failed: [{ op: 'update', id: 'u', error: 'denied' }] };
     const { service, state } = makeService({ adapterBulk: vi.fn().mockResolvedValue(result) });
-    vi.mocked(service.invalidateCollection).mockImplementation(async () => {
-      expect(state.rejectUpdate).toHaveBeenCalledWith('events', 'u');
-    });
     expect(await bulkImpl(service, 'events', { updates: [{ id: 'u', patch: {} }] }, schemas)).toEqual(result);
-    expect(service.invalidateCollection).toHaveBeenCalledTimes(1);
+    expect(state.rejectUpdate).toHaveBeenCalledWith('events', 'u');
+    expect(updateListCaches).not.toHaveBeenCalled();
+    expect(service.invalidateCollection).not.toHaveBeenCalled();
   });
 
-  it('never patches bulk list membership and reconciles every acknowledged operation', async () => {
-    const { service, queryClient, adapterBulk } = makeService();
+  it('passes the entity read schema to the adapter', async () => {
+    const { service, adapterBulk } = makeService();
+    await bulkImpl<Event>(service, 'events', { inserts: [{ title: 'A' }] }, schemas);
+    expect(adapterBulk.mock.calls[0]![3]).toEqual({ readSchema: entitySchemasOf('events').get });
+  });
+
+  it('caches the stored rows the backend returns, PII decrypted, else the values written', async () => {
+    const decryptPii = vi.fn((row: Record<string, unknown>) => ({ ...row, decrypted: true }));
+    const adapterBulk = vi.fn(async () => ({
+      insertedIds: ['real-1', 'real-2'], updatedIds: ['p'], deletedIds: [], failed: [],
+      insertedRows: [
+        { id: 'real-1', title: 'A', status: 'available', createdAt: 'server' },
+        { id: 'real-2', title: 'B', status: 'available', createdAt: 'server' },
+      ],
+      updatedRows: [{ id: 'p', title: 'after', status: 'available', updatedAt: 'server' }],
+    }));
+    const { service } = makeService({
+      adapterBulk,
+      security: { checkRateLimit: vi.fn(), encryptPii: vi.fn((row: Record<string, unknown>) => row) },
+    });
+    Object.assign(service.security!, { decryptPii });
+    await bulkImpl<Event>(service, piiEventEntity.collection, {
+      inserts: [{ status: 'available', title: 'A', createSecret: 'x' }, { status: 'available', title: 'B' }],
+      updates: [{ id: 'p', patch: { title: 'after' } }],
+    }, piiSchemas());
+    const calls = vi.mocked(updateListCaches).mock.calls.map(([, , id, data, op]) => [id, data, op]);
+    expect(calls).toContainEqual(['real-1', { id: 'real-1', title: 'A', status: 'available', createdAt: 'server', decrypted: true }, 'add']);
+    expect(calls).toContainEqual(['p', { id: 'p', title: 'after', status: 'available', updatedAt: 'server', decrypted: true }, 'set']);
+  });
+
+  it('patches every confirmed row into the caches before removing its overlay, without a refetch', async () => {
+    const { service, state, queryClient, adapterBulk } = makeService();
     const previous = { id: 'p', title: 'before' };
     queryClient.getQueryData.mockReturnValue(previous);
     const result = await bulkImpl<Event>(service, 'events', {
       inserts: [{ title: 'new' }],
       updates: [{ id: 'p', patch: { title: 'after' } }],
+      deletes: ['d'],
     }, schemas);
     expect(result.insertedIds).toEqual(['real-1']);
-    expect(queryClient.setQueriesData).not.toHaveBeenCalled();
     expect(updateGetCache).toHaveBeenCalledWith(service, 'events', 'p', { id: 'p', title: 'after' }, 'update');
-    expect(service.invalidateCollection).toHaveBeenCalledTimes(1);
+    // Temporary id → server id, written patch, delete: in every cached query.
+    expect(vi.mocked(updateListCaches).mock.calls.map(([, , id, data, op]) => [id, data, op])).toEqual([
+      [expect.stringMatching(/^temp_/), null, 'delete'],
+      ['real-1', { id: 'real-1', status: 'available', title: 'new' }, 'add'],
+      ['p', { title: 'after' }, 'update'],
+      ['d', null, 'delete'],
+    ]);
+    const patched = vi.mocked(updateListCaches).mock.invocationCallOrder;
+    expect(patched[1]!).toBeLessThan(state.confirmOptimistic.mock.invocationCallOrder[0]!);
+    expect(patched[2]!).toBeLessThan(state.confirmUpdate.mock.invocationCallOrder[0]!);
+    expect(patched[3]!).toBeLessThan(state.confirmDelete.mock.invocationCallOrder[0]!);
+    expect(service.invalidateCollection).not.toHaveBeenCalled();
     expect(adapterBulk).toHaveBeenCalledTimes(1);
   });
 

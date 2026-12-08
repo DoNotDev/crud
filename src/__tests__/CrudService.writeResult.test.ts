@@ -7,7 +7,8 @@
  * revisions, triggers) reach the cache without a refetch. The read schema given
  * as `readSchema` reaches the adapter. `cacheStored` caches a row written outside
  * the service (app RPC): a row a cache knows replaces it there; a row no cache
- * knows is inserted (document cache, appended to every cached list).
+ * knows is inserted (document cache, added to every cached list whose filter it
+ * matches; a query whose filter is unknown is refetched instead).
  *
  * @version 0.1.0
  * @since 0.3.0
@@ -83,14 +84,15 @@ beforeEach(() => {
 });
 
 describe('writes cache the stored row', () => {
-  it('update caches the values the backend set and passes the read schema', async () => {
+  it('update caches the values the backend set and passes the read schema and the stored row', async () => {
     const written = { id: 'c1', name: 'Edited', revision: 'r2', updatedAt: '2026-01-02T00:00:00.000Z' };
     const update = vi.fn(async () => written);
     const self = makeService({ update });
 
     const result = await updateImpl<Row>(self, 'cars', 'c1', { name: 'Edited' }, schemas, { readSchema });
 
-    expect(update).toHaveBeenCalledWith('cars', 'c1', { name: 'Edited' }, { readSchema });
+    // the cached row: the adapter's write check compares with it (unchanged locked values pass)
+    expect(update).toHaveBeenCalledWith('cars', 'c1', { name: 'Edited' }, { readSchema, stored });
     expect(result).toEqual(written);
     expect(queryClient.getQueryData(GET_KEY)).toEqual(written);
     expect(queryClient.getQueryData<{ items: Row[] }>(LIST_KEY)?.items[0]).toEqual(written);
@@ -142,7 +144,7 @@ describe('cacheStored', () => {
     expect(queryClient.getQueryData(ARRAY_KEY)).toEqual([written]);
   });
 
-  it('inserts a row no cache knows: document cache set, appended to every list, total bumped', () => {
+  it('inserts a row no cache knows: document cache set, added to every matching list, total bumped', () => {
     const OTHER_LIST_KEY = ['crud', 'cars', 'query', JSON.stringify({ limit: 5 })];
     queryClient.setQueryData(OTHER_LIST_KEY, { items: [stored], total: 7 });
     queryClient.setQueryData(ARRAY_KEY, [stored]);
@@ -153,7 +155,9 @@ describe('cacheStored', () => {
     expect(queryClient.getQueryData(['crud', 'cars', 'get', 'c2'])).toEqual(created);
     expect(queryClient.getQueryData(LIST_KEY)).toEqual({ items: [stored, created], total: 2 });
     expect(queryClient.getQueryData(OTHER_LIST_KEY)).toEqual({ items: [stored, created], total: 8 });
-    expect(queryClient.getQueryData(ARRAY_KEY)).toEqual([stored, created]);
+    // A key whose filter it cannot read (no `where` slot): refetched, not guessed.
+    expect(queryClient.getQueryData(ARRAY_KEY)).toEqual([stored]);
+    expect(queryClient.getQueryState(ARRAY_KEY)?.isInvalidated).toBe(true);
     // Other documents' caches are untouched.
     expect(queryClient.getQueryData(GET_KEY)).toEqual(stored);
   });
@@ -169,14 +173,17 @@ describe('cacheStored', () => {
     expect(queryClient.getQueryData(LIST_KEY)).toEqual({ items: [stored, created], total: 2 });
   });
 
-  it('a row known only to its document cache is updated there, not appended to lists', () => {
+  it('a row known only to its document cache is updated there and joins the lists it matches', () => {
     const DOC_KEY = ['crud', 'cars', 'get', 'c4'];
+    const FILTERED_KEY = ['crud', 'cars', 'query', JSON.stringify({ where: [{ field: 'name', operator: '==', value: 'Other' }] })];
     queryClient.setQueryData(DOC_KEY, fresh('c4', 'Before'));
+    queryClient.setQueryData(FILTERED_KEY, { items: [], total: 0 });
     const written = fresh('c4', 'After');
 
     cacheStored(written);
 
     expect(queryClient.getQueryData(DOC_KEY)).toEqual(written);
-    expect(queryClient.getQueryData(LIST_KEY)).toEqual({ items: [stored] });
+    expect(queryClient.getQueryData(LIST_KEY)).toEqual({ items: [stored, written], total: 2 });
+    expect(queryClient.getQueryData(FILTERED_KEY)).toEqual({ items: [], total: 0 });
   });
 });

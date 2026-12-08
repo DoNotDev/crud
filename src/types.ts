@@ -123,6 +123,12 @@ export interface CrudState {
   /** Global flag to hide success toasts (set from app config) */
   hideSuccessToasts: boolean;
 
+  /**
+   * Count of confirmed writes (create / update / delete), all collections. Only grows.
+   * `useReport` reloads its view when it changes.
+   */
+  confirmedWrites: number;
+
   // State per collection
   collections: Record<
     string,
@@ -286,6 +292,21 @@ export interface MutationOptions {
  * @since 0.0.1
  * @author AMBROISE PARK Consulting
  */
+/**
+ * TanStack query descriptor of a report read ({@link CrudServiceInterface.getReportQueryOptions}).
+ * Its key is `['report', view, <schema field names, sorted>, JSON.stringify(queryOptions)]`
+ * (`reportQueryKey`: the columns read are part of it), never `['crud', ...]`:
+ * CRUD cache patching and invalidation never touch a report.
+ *
+ * @template T - Row type of the view
+ * @version 0.1.0
+ * @since 0.3.12
+ */
+export interface CrudReportQuery<T> {
+  readonly queryKey: readonly ['report', string, string, string];
+  queryFn: (context: { client: QueryClient }) => Promise<PaginatedQueryResult<T>>;
+}
+
 export interface CrudServiceInterface {
   /** Initialize the CRUD adapter from the provider registry. Call configureProviders() first. */
   initialize(): Promise<void>;
@@ -304,6 +325,18 @@ export interface CrudServiceInterface {
     cacheOptions?: CacheOptions,
     schemaType?: ListSchemaType
   ): CrudListQuery<T>;
+  /**
+   * Query options of a report: a read-only view read with `report: true`
+   * (`QueryOperationOptions`): its rows as the view gives them (no `id` / `status`
+   * added, no default order), access-checked and PII-decrypted like a list. Key
+   * `['report', view, …]` ({@link CrudReportQuery}). Used by `useReport`.
+   * @since 0.3.12
+   */
+  getReportQueryOptions<T>(
+    view: string,
+    queryOptions: QueryOptions,
+    schema: dndevSchema<unknown>
+  ): CrudReportQuery<T>;
   /** Schema accepts unknown since OperationSchemas stores dndevSchema<unknown>. T is for return type. */
   getDocQueryOptions<T>(
     collection: string,
@@ -359,6 +392,9 @@ export interface CrudServiceInterface {
   /**
    * Bulk write — one adapter call, one audit, one toast. Partial success: rows
    * that fail are returned in `BulkResult.failed`; written rows stay written.
+   * An update with `expectedUpdatedAt` the backend refuses as changed since read
+   * (`code: 'conflict'`) is not written; it is reverted and refetched wherever it is
+   * cached, so screens show the current values.
    *
    * @param schemas - `create` validates inserts + resolves their PII fields;
    *   `update` resolves PII fields on update patches.
@@ -424,8 +460,8 @@ export interface CrudServiceInterface {
    * Cache a row stored by a write that did not go through this service (an app
    * RPC, a server function), without a refetch. A row already in a cache of the
    * collection (document cache non-null, or a cached list) replaces it there; a row
-   * no cache knows is an insert: document cache set, row appended to every cached
-   * list of the collection (`total` bumped), as `add` does.
+   * no cache knows is an insert: document cache set, row added to every cached query
+   * of the collection whose filter it matches (`total` bumped), as `add` does.
    * @param row - The full row as the backend returned it, read-filtered for the requester
    * @since 0.3.0
    */

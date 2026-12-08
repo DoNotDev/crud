@@ -240,7 +240,8 @@ export function useJoinedForm(
  * form's Save writes them (default writer, or `form.writePending()` in the
  * app's `onValid`), they are validated with the fields before the page leaves,
  * what was written leaves the edits (refused rows keep theirs, cells marked)
- * and the rows refetch. Every `useChildRows` on
+ * and the written rows are patched into the cached lists (no refetch; a refusal
+ * refetches). Every `useChildRows` on
  * the same form, entity and parent sees the same rows. The latest form opened
  * on the record wins. All the parent's rows are loaded (client-side list).
  * Also joined: rows of a record being created (`parent.value: null`, the create

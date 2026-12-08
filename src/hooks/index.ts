@@ -44,3 +44,6 @@ export type {
   UseChildRowsOptions,
   UseChildRowsReturn,
 } from './useChildRows';
+
+export { useReport } from './useReport';
+export type { UseReportOptions, UseReportReturn } from './useReport';

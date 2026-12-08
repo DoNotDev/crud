@@ -53,6 +53,7 @@ export function ControlledMultiDocumentField(
             maxSize={fieldSpecific?.maxSize}
             accept={fieldSpecific?.accept}
             storagePath={fieldSpecific?.storagePath}
+            bucket={fieldSpecific?.bucket}
             private={fieldSpecific?.private}
           />
         );

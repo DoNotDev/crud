@@ -156,6 +156,14 @@ export interface UseEntityFormOptions<
    * Initial form values ({@link EntityFormDefaultValues}).
    * - edit: the stored row as read (already visibility-filtered), accepted as-is.
    *   It becomes `form.record`; form state holds only the fields the form writes.
+   *   Pass the current row (e.g. `useCrudDoc`): a new row of the same record is merged
+   *   into the form (untouched fields take it, edits stay); another record resets it.
+   *   Never compute a value during render here (`{ ...row, shippedAt: new Date().toISOString() }`):
+   *   each merge re-renders the caller, which hands a new row, merged again without end.
+   *   Compute it once (`useState`) or keep it out of `defaultValues`. After 50 merges in
+   *   back-to-back renders the form throws, naming the collection, the record and the
+   *   changing fields (refetches and live updates, each followed by a quiet render,
+   *   never count).
    * - create: create defaults (e.g. `status: 'draft'`, a parent reference).
    * Fields the form does not write (generated, technical, `editable: false`,
    * role-denied) never enter form state, the local draft or the payload.
@@ -332,13 +340,14 @@ export interface EntityFormReturn<
   >;
 
   /**
-   * Stored row the edit started from (`defaultValues` on edit, 1:1 extension rows
-   * under their key), saved with the local draft and restored with it: a value read
-   * from it (a concurrency token such as `revision`) stays the base version of a
-   * restored draft. Read-only displays read fields the form does not write
-   * (technical, `editable: false`, role-denied) from it. `undefined` on create and
-   * while the record loads.
+   * The current stored row (`defaultValues` on edit, optimistic overlay included, 1:1
+   * extension rows under their key): it follows refetches and patched caches, also with
+   * a restored draft. Read-only displays read fields the form does not write
+   * (technical, `editable: false`, role-denied) from it. The row a restored draft was
+   * edited from is kept only as the draft's base version (saved with the draft, the
+   * conflict warning at restore). `undefined` on create and while the record loads.
    * @since 0.2.5
+   * @version 0.3.12 the current stored row (was the restored draft's base row)
    */
   record: InferEntityRow<E> | undefined;
 

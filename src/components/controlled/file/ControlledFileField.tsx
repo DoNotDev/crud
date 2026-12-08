@@ -41,6 +41,7 @@ export function ControlledFileField(props: ControlledFieldProps): ReactElement {
           maxSize={fieldSpecific?.maxSize}
           accept={fieldSpecific?.accept}
           storagePath={fieldSpecific?.storagePath}
+          bucket={fieldSpecific?.bucket}
           private={fieldSpecific?.private}
         />
       )}

@@ -110,6 +110,7 @@ function createDefaultCollectionState() {
 const initialState: CrudState = {
   crudService: null,
   hideSuccessToasts: false,
+  confirmedWrites: 0,
   collections: {},
 };
 
@@ -254,6 +255,9 @@ export const useCrudStore = createDoNotDevStore<CrudState & CrudActions>({
         pendingUrlWrites.delete(key);
       }
       const fromUrl = readFilterParams(location.search, entity);
+      // No params: the store is the truth. Filters the user did not clear stay
+      // (a list reached by a link, a form's leave, the breadcrumb, a detail page).
+      if (Object.keys(fromUrl).length === 0) return;
       const current = get().collections[key]?.ui?.filters ?? {};
       if (
         encodeFilterParams(fromUrl, entity) ===
@@ -419,13 +423,15 @@ export const useCrudStore = createDoNotDevStore<CrudState & CrudActions>({
     ) => {
       set((state) => {
         const collectionState = state.collections[collection];
-        if (!collectionState) return state;
+        if (!collectionState)
+          return { confirmedWrites: state.confirmedWrites + 1 };
 
         // Remove temp item from optimistic tracking
         const { [tempId]: _tempOptimistic, ...remainingOptimistic } =
           collectionState.optimistic;
 
         return {
+          confirmedWrites: state.confirmedWrites + 1,
           collections: {
             ...state.collections,
             [collection]: {
@@ -495,13 +501,15 @@ export const useCrudStore = createDoNotDevStore<CrudState & CrudActions>({
     confirmUpdate: (collection: string, id: string) => {
       set((state) => {
         const collectionState = state.collections[collection];
-        if (!collectionState) return state;
+        if (!collectionState)
+          return { confirmedWrites: state.confirmedWrites + 1 };
 
         // Remove from optimistic tracking
         const { [id]: _optimistic, ...remainingOptimistic } =
           collectionState.optimistic;
 
         return {
+          confirmedWrites: state.confirmedWrites + 1,
           collections: {
             ...state.collections,
             [collection]: {
@@ -576,13 +584,15 @@ export const useCrudStore = createDoNotDevStore<CrudState & CrudActions>({
     confirmDelete: (collection: string, id: string) => {
       set((state) => {
         const collectionState = state.collections[collection];
-        if (!collectionState) return state;
+        if (!collectionState)
+          return { confirmedWrites: state.confirmedWrites + 1 };
 
         // Remove from optimistic tracking
         const { [id]: _optimistic, ...remainingOptimistic } =
           collectionState.optimistic;
 
         return {
+          confirmedWrites: state.confirmedWrites + 1,
           collections: {
             ...state.collections,
             [collection]: {

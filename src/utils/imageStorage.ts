@@ -32,6 +32,8 @@ export interface UploadProgress {
 export interface UploadImageOptions {
   /** Folder path within the storage bucket (optional, uploads to bucket root if omitted) */
   storagePath?: string;
+  /** Bucket of a public upload (field `fieldSpecific.bucket`); omit for the adapter's default */
+  bucket?: string;
   /** Custom filename (default: timestamp_originalname) */
   filename?: string;
   /** Progress callback */
@@ -60,7 +62,7 @@ export async function uploadImage(
   originalFilename: string,
   options: UploadImageOptions = {}
 ): Promise<Picture> {
-  const { storagePath, filename, onProgress, signal } = options;
+  const { storagePath, bucket, filename, onProgress, signal } = options;
 
   const timestamp = Date.now();
   const baseName =
@@ -89,6 +91,7 @@ export async function uploadImage(
 
     const fullResult = await storage.upload(fullFile, {
       storagePath,
+      bucket,
       filename: `${baseNameWithoutExt}_full.webp`,
       onProgress: onProgress
         ? (pct) =>
@@ -113,6 +116,7 @@ export async function uploadImage(
 
     const thumbResult = await storage.upload(thumbFile, {
       storagePath,
+      bucket,
       filename: `${baseNameWithoutExt}_thumb.webp`,
       onProgress: onProgress
         ? (pct) =>
@@ -131,8 +135,8 @@ export async function uploadImage(
     // Cleanup on error
     try {
       const s = getProvider('storage');
-      await s.delete(fullPath).catch(() => {});
-      await s.delete(thumbPath).catch(() => {});
+      await s.delete(fullPath, { bucket }).catch(() => {});
+      await s.delete(thumbPath, { bucket }).catch(() => {});
     } catch {
       // Ignore cleanup errors
     }

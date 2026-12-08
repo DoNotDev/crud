@@ -372,6 +372,23 @@ describe('child rows with a 1:1 extension', () => {
     expect(childEditsErrors(merged, { changes: { p1: { name: 'Renamed' } }, added: [], removed: [] }, 'admin')).toEqual({});
   });
 
+  // REGRESSION (shopkb 2026-12-07): an extension mirroring its link field (offer.productStatus
+  // mirrors productId) threw on the first edit: the link field is dropped for validation, and the
+  // mirror then named a field the entity no longer had.
+  it('validates an extension whose mirror reads its link field', () => {
+    const mirrored = {
+      ...offerEntity,
+      fields: { ...offerEntity.fields, productStatus: { name: 'productStatus', label: 'productStatus', type: 'text', visibility: 'user', mirror: { of: 'productId', field: 'status' } } },
+    } as typeof offerEntity;
+    const [offer] = resolveExtensions(productEntity, { offer: { entity: mirrored, field: 'productId' } }, 'admin');
+    const storedProducts = new Map<string, Record<string, unknown> & { id: string }>([
+      ['p1', { id: 'p1', name: 'Toner', status: 'available', offer: { id: 'o1', productId: 'p1', price: 10, status: 'available', productStatus: 'available' } }],
+    ]);
+    const mirroredContext = { ...context, extensions: [offer!], savedRows: storedProducts };
+    expect(childEditsErrors(mirroredContext, { changes: { p1: { 'offer.price': 11.5 } }, added: [], removed: [] }, 'admin')).toEqual({});
+    expect(childEditsErrors(mirroredContext, { changes: { p1: { 'offer.price': null } }, added: [], removed: [] }, 'admin')).toEqual({ p1: { 'offer.price': 'required' } });
+  });
+
   it('keeps extension fields of drafts only where the viewer may write them', () => {
     expect(parseChildEdits(context, {
       changes: { p1: { 'offer.price': 3, 'offer.productId': 'x', 'secret.cost': 1, 'offer.price2': 1 } },

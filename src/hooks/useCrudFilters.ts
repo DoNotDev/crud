@@ -59,8 +59,9 @@ export interface UseCrudFiltersReturn {
  * Hook for managing collection filters from CrudStore.
  * URL-synced keys (see {@link UseCrudFiltersOptions.urlSync}) seed from the URL, write
  * their changes to it (debounced 500ms, `history.replaceState`) and follow URL changes.
- * Render is pure: the first render reads the URL without writing the store, the mount
- * effect seeds it; server render and hydration show no filters.
+ * A URL without the key's `f_*` params keeps the stored state (filters stay until the
+ * user clears them). Render is pure: the first render reads the URL without writing
+ * the store, the mount effect seeds it; server render and hydration show no filters.
  *
  * @example
  * ```typescript
@@ -95,8 +96,8 @@ export function useCrudFilters(
   }
 
   // Seed the store from the URL on mount, outside render (a store write during render
-  // re-renders every subscriber mid-render). Also re-reads a state that predates this
-  // page's URL (a link without params, another `?f_…` link). Later URL changes:
+  // re-renders every subscriber mid-render). A `?f_…` link replaces a state left by a
+  // previous page; a URL without params keeps it. Later URL changes:
   // CrudStore listener.
   useEffect(() => {
     useCrudStore.getState().syncFiltersFromUrl(collection);

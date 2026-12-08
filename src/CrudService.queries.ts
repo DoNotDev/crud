@@ -16,6 +16,7 @@ import type {
   CrudListQuery,
   ICrudAdapter,
   dndevSchema,
+  QueryOperationOptions,
   QueryOptions,
   PaginatedQueryResult,
   ListSchemaType,
@@ -28,8 +29,8 @@ import {
   ensureAdapter,
   withResilience,
 } from './CrudService.internal';
-import { cachedListRow, listQueryKey } from './CrudService.cache';
-import type { CacheOptions, CrudServiceInternal } from './types';
+import { cachedListRow, listQueryKey, reportQueryKey } from './CrudService.cache';
+import type { CacheOptions, CrudReportQuery, CrudServiceInternal } from './types';
 
 /** Default stale time - data never becomes stale. Mutations handle cache updates. */
 const DEFAULT_STALE_TIME = Infinity;
@@ -89,6 +90,49 @@ export function getListQueryOptionsImpl<T>(
   };
 }
 
+/** The adapter options of a report read. */
+const REPORT_READ: QueryOperationOptions = { report: true };
+
+/**
+ * Query options of a report (a read-only view, `useReport`): the list read path with
+ * `report: true` passed to `adapter.query` (rows as the view gives them, no `id` /
+ * `status` added, no default order). Key {@link reportQueryKey}
+ * (`['report', view, <schema field names>, JSON.stringify(queryOptions)]`):
+ * never a `['crud', ...]` key, so CRUD cache patching and invalidation never touch it.
+ *
+ * @param self - CrudService instance (DI).
+ * @param view - View name (the collection the adapter reads).
+ * @param queryOptions - Where/orderBy/limit/startAfter.
+ * @param schema - Read schema of the view's rows (access check, columns, PII).
+ * @returns The report's TanStack query descriptor.
+ * @version 0.1.0
+ * @since 0.3.12
+ */
+export function getReportQueryOptionsImpl<T>(
+  self: CrudServiceInternal,
+  view: string,
+  queryOptions: QueryOptions,
+  schema: dndevSchema<unknown>
+): CrudReportQuery<T> {
+  return {
+    queryKey: reportQueryKey(view, queryOptions, schema),
+    queryFn: async ({ client }): Promise<PaginatedQueryResult<T>> => {
+      await ensureAdapter(self);
+      if (!self.adapter) throw new Error('Adapter not initialized');
+      const adapter = requestAdapters.get(client) ?? self.adapter;
+      return readQuery<T>(
+        self,
+        adapter,
+        view,
+        queryOptions,
+        schema,
+        LIST_SCHEMA_TYPE.LIST,
+        REPORT_READ
+      );
+    },
+  };
+}
+
 /**
  * Read one document: access check, adapter read, PII decryption.
  * The one read path behind `get()` and `getDocQueryOptions()`: both fill the cache
@@ -112,6 +156,7 @@ async function readDocument<T>(
  * Run one list query: access check, adapter query, PII decryption per row.
  * The one read path behind `query()` and `getListQueryOptions()`: both fill the cache
  * key `listQueryKey(collection, options)`, so both must produce the same value.
+ * `getReportQueryOptions()` reads with `operationOptions.report` (its own key).
  */
 async function readQuery<T>(
   self: CrudServiceInternal,
@@ -119,11 +164,12 @@ async function readQuery<T>(
   collection: string,
   options: QueryOptions,
   schema: dndevSchema<unknown>,
-  schemaType: ListSchemaType
+  schemaType: ListSchemaType,
+  operationOptions?: QueryOperationOptions
 ): Promise<PaginatedQueryResult<T>> {
   assertCanAccess(adapter, collection, schema);
   const result = await withResilience(() =>
-    adapter.query<T>(collection, options, schema, schemaType)
+    adapter.query<T>(collection, options, schema, schemaType, operationOptions)
   );
   return {
     ...result,

@@ -36,6 +36,7 @@ export { useCrudStore } from './CrudStore';
 // Types - exported from shared types file
 export type {
   CrudServiceInterface,
+  CrudReportQuery,
   CrudState,
   CrudActions,
   OptimisticStatus,
@@ -145,6 +146,7 @@ export {
   useReferenceResolver,
   useChildRows,
   useJoinedForm,
+  useReport,
 } from './hooks';
 export type {
   FileMetadata,
@@ -165,6 +167,8 @@ export type {
   ChildRowsSaveResult,
   UseChildRowsOptions,
   UseChildRowsReturn,
+  UseReportOptions,
+  UseReportReturn,
 } from './hooks';
 export type { ChildRowsAccess } from './forms/childRows';
 

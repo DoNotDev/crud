@@ -43,6 +43,8 @@ const LAYOUT_STYLES: Record<'list' | 'inline', CSSProperties> = {
 export interface PrivateFileLinkProps {
   /** Private file value */
   asset: PrivateFileAsset;
+  /** Bucket of the field (`fieldSpecific.bucket`); omit for the adapter's default private bucket */
+  bucket?: string;
   /** `list`: one line of a multi-file value; `inline`: single file value */
   layout: 'list' | 'inline';
   /** Link content (file name, size) */
@@ -60,6 +62,7 @@ export interface PrivateFileLinkProps {
  */
 export function PrivateFileLink({
   asset,
+  bucket,
   layout,
   children,
 }: PrivateFileLinkProps) {
@@ -79,7 +82,7 @@ export function PrivateFileLink({
     }
     tab.opener = null;
     try {
-      tab.location.href = await resolveFileUrl(asset);
+      tab.location.href = await resolveFileUrl(asset, bucket);
     } catch (error) {
       tab.close();
       handleError(error, {

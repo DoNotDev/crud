@@ -42,7 +42,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@donotdev/components';
-import { handleError, useTranslation } from '@donotdev/core';
+import {
+  handleError,
+  UPLOAD_MAX_SIZE_DEFAULTS,
+  useTranslation,
+} from '@donotdev/core';
 
 import { useFileUpload } from '../../../hooks/useFileUpload';
 import type { FileEntry, UploadResult } from '../../../stores/UploadStore';
@@ -84,8 +88,10 @@ export interface DocumentFieldComponentProps {
   accept?: string;
   /** Folder path within the storage bucket. Omit to upload to bucket root. */
   storagePath?: string;
+  /** Bucket of the uploads (field `fieldSpecific.bucket`). Omit for the adapter's default. */
+  bucket?: string;
   /**
-   * Upload to the storage adapter's private store (field `fieldSpecific.private`): the
+   * Upload to the private bucket `bucket` (field `fieldSpecific.private`): the
    * value keeps the storage path, previews open a short-lived signed URL. Default: public.
    */
   private?: boolean;
@@ -161,9 +167,10 @@ const DocumentFieldComponent = forwardRef<
       helperText,
       multiple = false,
       maxFiles = 10,
-      maxSize = 25 * 1024 * 1024, // 25MB for documents
+      maxSize = UPLOAD_MAX_SIZE_DEFAULTS.document,
       accept,
       storagePath,
+      bucket,
       private: isPrivate = false,
       required,
       enablePreview = true,
@@ -183,6 +190,7 @@ const DocumentFieldComponent = forwardRef<
     ): Promise<UploadResult> {
       return uploadFile(file, {
         storagePath,
+        bucket,
         private: isPrivate,
         onProgress: (p) => onProgress(p.progress),
       });
@@ -262,7 +270,7 @@ const DocumentFieldComponent = forwardRef<
 
       try {
         if (item.uploaded && 'filename' in item.uploaded) {
-          await deleteFile(item.uploaded);
+          await deleteFile(item.uploaded, bucket);
         }
         removeFile(id);
       } catch (err) {
@@ -280,7 +288,7 @@ const DocumentFieldComponent = forwardRef<
       const asset = doc.uploaded;
       if (asset.mimeType !== 'application/pdf') return;
       try {
-        setPreviewUrl(await resolveFileUrl(asset));
+        setPreviewUrl(await resolveFileUrl(asset, bucket));
       } catch (err) {
         handleError(err, {
           userMessage: t('file.open.failed'),

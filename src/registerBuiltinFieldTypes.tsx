@@ -90,7 +90,7 @@ import {
 import { PrivateFileLink } from './components/fields/display/PrivateFileLink';
 import { translateLabel } from './forms/utils/translateFieldLabel';
 import { isPrivateFileAsset } from './utils/fileStorage';
-import { sanitizeHtml } from './utils/sanitizeHtml';
+import { renderRichText } from './utils/renderRichText';
 
 // Heavy editors load on first render in a form, not with the module: importing any
 // crud hook (a shop's card list) used to ship the upload stack (dnd-kit, react-easy-crop),
@@ -310,6 +310,14 @@ function pictureOf(value: unknown): Picture | null {
   return { fullUrl: full || thumb, thumbUrl: thumb || full };
 }
 
+/** Bucket an upload field names (`options.fieldSpecific.bucket`): private files are signed in it. */
+function fieldBucket(config: EntityField): string | undefined {
+  const fieldSpecific = config.options?.fieldSpecific as
+    | { bucket?: string }
+    | undefined;
+  return fieldSpecific?.bucket;
+}
+
 /**
  * Display formatters for each field type
  */
@@ -508,7 +516,12 @@ const displayFormatters: Record<string, DisplayFormatter> = {
           );
           // Private file: signed URL on click, never a permanent link
           return isPrivateFileAsset(file) ? (
-            <PrivateFileLink key={i} asset={file} layout="list">
+            <PrivateFileLink
+              key={i}
+              asset={file}
+              bucket={fieldBucket(config)}
+              layout="list"
+            >
               {content}
             </PrivateFileLink>
           ) : (
@@ -557,7 +570,12 @@ const displayFormatters: Record<string, DisplayFormatter> = {
           );
           // Private file: signed URL on click, never a permanent link
           return isPrivateFileAsset(file) ? (
-            <PrivateFileLink key={i} asset={file} layout="list">
+            <PrivateFileLink
+              key={i}
+              asset={file}
+              bucket={fieldBucket(config)}
+              layout="list"
+            >
               {content}
             </PrivateFileLink>
           ) : (
@@ -607,7 +625,11 @@ const displayFormatters: Record<string, DisplayFormatter> = {
     // Private file: signed URL on click, never a permanent link
     if (isPrivateFileAsset(value)) {
       return (
-        <PrivateFileLink asset={value} layout="inline">
+        <PrivateFileLink
+          asset={value}
+          bucket={fieldBucket(config)}
+          layout="inline"
+        >
           {content}
         </PrivateFileLink>
       );
@@ -649,7 +671,11 @@ const displayFormatters: Record<string, DisplayFormatter> = {
     // Private file: signed URL on click, never a permanent link
     if (isPrivateFileAsset(value)) {
       return (
-        <PrivateFileLink asset={value} layout="inline">
+        <PrivateFileLink
+          asset={value}
+          bucket={fieldBucket(config)}
+          layout="inline"
+        >
           {content}
         </PrivateFileLink>
       );
@@ -818,13 +844,14 @@ const displayFormatters: Record<string, DisplayFormatter> = {
       }
       return (
         <div
-          dangerouslySetInnerHTML={{ __html: sanitizeHtml(value) }}
           style={{
             padding: 'var(--gap-sm)',
             fontSize: 'var(--font-size-sm)',
             lineHeight: '1.6',
           }}
-        />
+        >
+          {renderRichText(value)}
+        </div>
       );
     }
     return renderEmpty(compact);

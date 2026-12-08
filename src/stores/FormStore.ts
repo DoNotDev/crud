@@ -6,6 +6,9 @@
  * @description Zustand store for tracking form submission states with immediate feedback.
  * Provides automatic loading state management without manual props.
  * Persists form drafts via Zustand persist middleware (only drafts, not transient state).
+ * Owns each mounted entity form's editor (`editors`): its draft session (open, merge,
+ * autosave, restore, discard), page-state slots and submit lock; `useEntityForm` keeps
+ * the React Hook Form wiring.
  *
  * **State Machine:**
  * idle → uploading → validating → submitting → success/error → idle
@@ -18,7 +21,9 @@
 import { createDoNotDevStore, onQueryCacheIdentityChange } from '@donotdev/core';
 import type { AnyEntity } from '@donotdev/core';
 
+import { hasChildEdits, isRecord } from '../forms/childRows';
 import type { ChildRowsWriteResult } from '../forms/childRows';
+import type { FormDraftSlot } from '../forms/hooks/useFormDraftState';
 
 /**
  * Form status states
@@ -141,6 +146,79 @@ export interface ChildRowsWriter {
   write: (edits: ChildRowEdits, parentId?: string) => Promise<ChildRowsWriteResult>;
 }
 
+/** One child list joined to a form, with edits ({@link FormStoreActions.joinedRows}). */
+export interface JoinedRows {
+  /** `childEdits` key */
+  key: string;
+  /** The child collection (from the key) */
+  collection: string;
+  /** The child's field pointing at its parent (from the key) */
+  field: string;
+  /** Its parent: the form's record, or a row of another joined list (from the key) */
+  recordId: string;
+  /** How it validates and writes (registered by its useChildRows) */
+  writer: ChildRowsWriter;
+  /** Its unsaved edits */
+  edits: ChildRowEdits;
+}
+
+/** What a mounted `useEntityForm` hands its editor at every commit ({@link FormStoreActions.follow}). */
+export interface FormEditorCommit {
+  /** Draft key of the record the form is open on; null while its initial values load (closed) */
+  draftKey: string | null;
+  /** Its open record: the edited id, {@link NEW_RECORD_ID} on create, none on an edit without id */
+  recordId: string | undefined;
+  /** Collection of the edited record */
+  collection: string;
+  /** The form's viewer role (joined rows follow the same entity rules) */
+  viewerRole: string;
+  /** Entity name saved with the draft */
+  entityName: string;
+  /** Edit: the form follows its stored row (merge); create: it does not */
+  follows: boolean;
+  /** The form's initial values (edit: the stored row projected), undefined while loading */
+  values: Record<string, unknown> | undefined;
+  /** The stored rows the form reflects (the record, its extension rows): the versions a save sends */
+  reflected: { record: unknown; extensions: unknown[] };
+  /** The form's values as its draft keeps them */
+  read: () => Record<string, unknown>;
+  /** A form field differs from its base */
+  dirty: () => boolean;
+}
+
+/** A mounted entity form's editor (transient), keyed by its form key: the last commit, plus its session. */
+export interface FormEditor extends FormEditorCommit {
+  /** Merges in back-to-back commits (the merge loop guard) */
+  merges: number;
+  /** Page-state slots (useFormDraftState) by name */
+  slots: Record<string, FormDraftSlot>;
+  /** Extras of the restored draft: a slot registering later gets its value */
+  restored?: Record<string, unknown>;
+  /** The stored row a restored draft was edited from: its base version, saved with it again */
+  draftBase?: Record<string, unknown>;
+  /** A restored draft waiting for its check, once the page's slots registered */
+  check?: { base: Record<string, unknown>; conflict: boolean };
+  /** The pending autosave, and the `draftsEpoch` it was scheduled in */
+  save?: { timer: ReturnType<typeof setTimeout>; epoch: number };
+  /** The submit in flight (the submit lock) */
+  submit?: {
+    /** Aborted by cancel and unmount */
+    controller: AbortController;
+    /** Joined rows it carries (snapshot) */
+    rows: JoinedRows[];
+    /** The values it writes (extensions included), once validated and uploaded */
+    data?: Record<string, unknown>;
+    /** Page-state slot values as submitted (JSON: later edits must not alias them) */
+    slots: Record<string, string>;
+    /** Whether `writePending()` was called during it */
+    wrote: boolean;
+  };
+  /** Server id of the record a create wrote while the rest of its Save was refused: the retry updates it */
+  createdId?: string;
+  /** Unmounted with its submit in flight: dropped when that submit ends */
+  closed?: boolean;
+}
+
 /**
  * Form store state interface
  */
@@ -163,6 +241,8 @@ export interface FormStoreState {
   childRefused: Record<string, ChildRefusedCells>;
   /** Joined edits read back from a draft, not parsed yet (`useChildRows` validates them), keyed by `childRowsKey()` */
   childDrafts: Record<string, unknown>;
+  /** Mounted entity forms' editors, keyed by form key (transient) */
+  editors: Record<string, FormEditor>;
 }
 
 /**
@@ -244,6 +324,43 @@ export interface FormStoreActions {
   /** Keep (or clear with `null`) one joined child list's raw draft edits. */
   setChildDraft: (key: string, raw: unknown) => void;
 
+  // Entity form editors (transient, keyed by the form key of useEntityForm)
+  /** A form's editor (a closed one when it has none yet). */
+  editor: (formKey: string) => FormEditor;
+  /** Update a form's editor. */
+  updateEditor: (formKey: string, patch: Partial<FormEditor>) => void;
+  /**
+   * A form's commit: leaving a draft key writes its pending save, the open record
+   * follows `recordId`. Returns `'open'` (new draft key, or loaded again: reset, then
+   * restore its draft), `'merge'` (edit, new stored values) or null. Throws when merges
+   * chain over back-to-back commits (a value computed at every render).
+   */
+  follow: (formKey: string, commit: FormEditorCommit) => 'open' | 'merge' | null;
+  /** Restore the open key's draft: its extras applied, its check queued; returns its field values. */
+  restoreDraft: (formKey: string, base: Record<string, unknown>) => Record<string, unknown> | undefined;
+  /** Check the restored draft: true when it holds edits, else it is cleared. */
+  checkRestored: (formKey: string) => boolean;
+  /** Discard the form's edits: its draft, page-state slots, joined rows, restored base. */
+  discardEdits: (formKey: string) => void;
+  /** Register a page-state slot (it gets its restored value); returns its unregister function. */
+  registerSlot: (formKey: string, key: string, slot: FormDraftSlot) => () => void;
+  /** Debounced draft write (nothing while the form is closed). */
+  scheduleSave: (formKey: string) => void;
+  /** The form's joined child lists with edits, with the writer their useChildRows registered. */
+  joinedRows: (formKey: string) => JoinedRows[];
+  /** Take the submit lock for a validated submit carrying `rows`; returns its controller. */
+  lockSubmit: (formKey: string, rows: JoinedRows[]) => AbortController;
+  /** The submit writes `data`: draft written now, slots snapshot, the open record submitting. */
+  writeSubmit: (formKey: string, data: Record<string, unknown>) => void;
+  /** The write succeeded: edits made since stay as a draft without base row; none: it is cleared. */
+  submitSucceeded: (formKey: string) => void;
+  /** End the submit of `controller` (when still the form's): lock released, record not submitting. */
+  unlockSubmit: (formKey: string, controller: AbortController) => void;
+  /** Abort the submit in flight and release the lock. */
+  cancelSubmit: (formKey: string) => void;
+  /** Unmount: write the pending save, close the record, drop the editor (after its submit). */
+  closeEditor: (formKey: string) => void;
+
   // Getters
   /** Get form status */
   getStatus: (formId: string) => FormStatus;
@@ -267,6 +384,73 @@ const initialFormState: FormState = {
 
 /** Default stale draft age: 7 days */
 const STALE_DRAFT_AGE = 7 * 24 * 60 * 60 * 1000;
+
+/** Debounce of the draft autosave */
+const DRAFT_SAVE_DELAY = 3000;
+
+/**
+ * Merges of a new stored row in back-to-back commits (each caused by the previous
+ * merge's re-render) at which the edit form stops: React's `NESTED_UPDATE_LIMIT`.
+ */
+const MERGE_LOOP_LIMIT = 50;
+
+/** Draft extras key of the joined child rows' edits: `{ [collection]: { [field]: edits } }`. */
+const CHILD_ROWS_EXTRA = '@childRows';
+
+/**
+ * Draft extras key of the edits of child rows of joined rows (a grandchild list):
+ * `{ [rowId]: { [collection]: { [field]: edits } } }`.
+ */
+const NESTED_CHILD_ROWS_EXTRA = '@nestedChildRows';
+
+/** Draft extras key of the stored row the edit started from (the draft's base version). */
+const RECORD_EXTRA = '@record';
+
+/** The editor of a form before its first commit. */
+const CLOSED_EDITOR: FormEditor = {
+  draftKey: null,
+  recordId: undefined,
+  collection: '',
+  viewerRole: 'guest',
+  entityName: '',
+  follows: false,
+  values: undefined,
+  reflected: { record: undefined, extensions: [] },
+  read: () => ({}),
+  dirty: () => false,
+  merges: 0,
+  slots: {},
+};
+
+/** An object, or undefined when it is empty. */
+const orNone = <T extends object>(value: T): T | undefined =>
+  Object.keys(value).length > 0 ? value : undefined;
+
+/** A stored row's version: its `updatedAt` (technical field of every entity). */
+export function baseVersion(row: unknown): unknown {
+  return isRecord(row) ? row.updatedAt : undefined;
+}
+
+/**
+ * The merge loop error: the entity's collection, the record id, the fields whose value
+ * differs between the last two stored rows (the value computed during render), the fix.
+ */
+function mergeLoopMessage(
+  collection: string,
+  previous: Record<string, unknown> | undefined,
+  current: Record<string, unknown>
+): string {
+  const keys = new Set([...Object.keys(previous ?? {}), ...Object.keys(current)]);
+  const changed = [...keys].filter(
+    (key) => JSON.stringify(previous?.[key]) !== JSON.stringify(current[key])
+  );
+  return (
+    `[dndev] useEntityForm "${collection}" (record ${(current.id as string | undefined) ?? 'without id'}): the stored row ` +
+    `changes at every render (fields: ${changed.join(', ')}), so the form merges it ` +
+    `without end. A value computed during render in defaultValues (e.g. new Date()): ` +
+    `compute it once (useState) or keep it out of defaultValues.`
+  );
+}
 
 /**
  * Form store for managing form submission states and draft persistence
@@ -303,6 +487,151 @@ export const useFormStore = createDoNotDevStore<
       }
     };
 
+    // ===================================================================
+    // Entity form editors: internals
+    // ===================================================================
+
+    /** Set an editor's fields (created closed when missing). */
+    const patch = (formKey: string, fields: Partial<FormEditor>) =>
+      set((state) => ({
+        editors: {
+          ...state.editors,
+          [formKey]: { ...(state.editors[formKey] ?? CLOSED_EDITOR), ...fields },
+        },
+      }));
+
+    /**
+     * Keys of the lists joined to a form in an entries map (`[key, collection, field,
+     * recordId]`): its record's child lists, and the lists of their rows' own rows
+     * (closing the record drops them).
+     */
+    const ownKeys = (
+      formKey: string,
+      entries: Record<string, unknown>
+    ): Array<[string, string, string, string]> =>
+      Object.keys(entries).flatMap((key) => {
+        const [owner, recordId, collection, field] = key.split('\u0000');
+        return owner === formKey && recordId && collection && field
+          ? [[key, collection, field, recordId] as [string, string, string, string]]
+          : [];
+      });
+
+    /**
+     * Joined edits as the draft keeps them (parsed ones, and ones read back but not
+     * parsed yet: no list mounted), or undefined when there are none.
+     */
+    const childRowsExtras = (formKey: string): Record<string, unknown> | undefined => {
+      const { childEdits, childDrafts } = get();
+      const openRecordId = get().editor(formKey).recordId;
+      // The record's lists by collection and field; the lists of its rows' rows by row first.
+      const own: Record<string, Record<string, unknown>> = {};
+      const nested: Record<string, Record<string, Record<string, unknown>>> = {};
+      const put = (recordId: string, collection: string, field: string, value: unknown) => {
+        const byCollection = recordId === openRecordId ? own : (nested[recordId] ??= {});
+        byCollection[collection] = { ...byCollection[collection], [field]: value };
+      };
+      for (const [key, collection, field, recordId] of ownKeys(formKey, childDrafts)) {
+        put(recordId, collection, field, childDrafts[key]);
+      }
+      for (const [key, collection, field, recordId] of ownKeys(formKey, childEdits)) {
+        const edits = childEdits[key]!;
+        if (hasChildEdits(edits)) put(recordId, collection, field, edits);
+      }
+      return orNone({
+        ...(orNone(own) && { [CHILD_ROWS_EXTRA]: own }),
+        ...(orNone(nested) && { [NESTED_CHILD_ROWS_EXTRA]: nested }),
+      });
+    };
+
+    /**
+     * Joined edits read back from a draft (untrusted): the record's lists, and the lists
+     * of its rows' rows by row id (ids without the key separator only). Kept raw until
+     * the list's useChildRows validates them with the child entity's rules and extensions.
+     */
+    const restoreChildRows = (formKey: string, extras: Record<string, unknown>) => {
+      const { recordId } = get().editor(formKey);
+      const own = extras[CHILD_ROWS_EXTRA];
+      const nested = extras[NESTED_CHILD_ROWS_EXTRA];
+      if ((own !== undefined && !isRecord(own)) || (nested !== undefined && !isRecord(nested))) {
+        console.warn('[useEntityForm] draft child rows rejected: not an object');
+      }
+      const lists = [
+        ...(recordId && isRecord(own) ? [[recordId, own] as const] : []),
+        ...Object.entries(isRecord(nested) ? nested : {}).filter(
+          ([rowId]) => rowId !== '' && !rowId.includes('\u0000')
+        ),
+      ];
+      for (const [parentId, byCollection] of lists) {
+        for (const [collection, byField] of Object.entries(isRecord(byCollection) ? byCollection : {})) {
+          if (!isRecord(byField)) continue;
+          for (const [field, value] of Object.entries(byField)) {
+            get().setChildDraft(childRowsKey(formKey, parentId, collection, field), value);
+          }
+        }
+      }
+    };
+
+    /** Page-state slot values by name. */
+    const slotValues = (e: FormEditor): Record<string, unknown> =>
+      Object.fromEntries(Object.entries(e.slots).map(([key, slot]) => [key, slot.get()]));
+
+    /**
+     * The one draft rule: the page holds an edit when a field is dirty, a page-state slot
+     * is edited or a joined child list has edits. Only then does a draft exist.
+     */
+    const hasEdits = (formKey: string): boolean => {
+      const e = get().editor(formKey);
+      return (
+        e.dirty() ||
+        Object.values(e.slots).some((slot) => slot.edited()) ||
+        childRowsExtras(formKey) !== undefined
+      );
+    };
+
+    /** Write the form's draft: values, page-state slots, joined rows and (`withBase`, edit) the base row. */
+    const writeDraft = (formKey: string, withBase: boolean) => {
+      const e = get().editor(formKey);
+      if (!e.draftKey) return;
+      const base = withBase && e.follows ? (e.draftBase ?? e.reflected.record) : undefined;
+      const extras = { ...slotValues(e), ...childRowsExtras(formKey), ...(base ? { [RECORD_EXTRA]: base } : {}) };
+      get().saveDraft(e.draftKey, e.read(), e.entityName, e.follows ? e.recordId : undefined, orNone(extras));
+    };
+
+    /** Keep the form's draft while it holds edits; clear it once it holds none. */
+    const persist = (formKey: string) => {
+      const { draftKey } = get().editor(formKey);
+      if (!draftKey) return;
+      if (hasEdits(formKey)) writeDraft(formKey, true);
+      else get().clearDraft(draftKey);
+    };
+
+    /** Cancel the pending autosave; returns it. */
+    const cancelSave = (formKey: string) => {
+      const save = get().editors[formKey]?.save;
+      if (save) {
+        clearTimeout(save.timer);
+        patch(formKey, { save: undefined });
+      }
+      return save;
+    };
+
+    /**
+     * Write the pending autosave now. Sign-out clears every draft (clearAllDrafts bumps
+     * the epoch): an autosave scheduled before it is dropped, never written back for the
+     * next person.
+     */
+    const flush = (formKey: string) => {
+      const save = cancelSave(formKey);
+      if (save?.epoch === get().draftsEpoch) persist(formKey);
+    };
+
+    /** Drop a form's editor. */
+    const drop = (formKey: string) =>
+      set((state) => {
+        const { [formKey]: _, ...editors } = state.editors;
+        return { editors };
+      });
+
     return {
       forms: {},
       drafts: {},
@@ -313,6 +642,7 @@ export const useFormStore = createDoNotDevStore<
       childLists: {},
       childRefused: {},
       childDrafts: {},
+      editors: {},
 
       // ===================================================================
       // State Transitions
@@ -690,6 +1020,194 @@ export const useFormStore = createDoNotDevStore<
           const { [key]: _, ...childDrafts } = state.childDrafts;
           return { childDrafts };
         });
+      },
+
+      // ===================================================================
+      // Entity form editors
+      // ===================================================================
+
+      editor: (formKey) => get().editors[formKey] ?? CLOSED_EDITOR,
+
+      updateEditor: patch,
+
+      follow: (formKey, commit) => {
+        const e = get().editor(formKey);
+        if (commit.draftKey !== e.draftKey) flush(formKey);
+        if (commit.recordId !== e.recordId || commit.collection !== e.collection) {
+          get().closeRecord(formKey);
+          if (commit.recordId) {
+            get().openRecord({
+              formKey,
+              collection: commit.collection,
+              recordId: commit.recordId,
+              viewerRole: commit.viewerRole,
+              submitting: false,
+              changed: () => get().scheduleSave(formKey),
+            });
+          }
+        } else {
+          get().updateOpenRecord(formKey, { viewerRole: commit.viewerRole });
+        }
+        // A merge is a change of the stored values (a new object with the same values is none).
+        const changed =
+          commit.values !== e.values && JSON.stringify(commit.values) !== JSON.stringify(e.values);
+        const decision =
+          commit.draftKey === null
+            ? null
+            : commit.draftKey !== e.draftKey
+              ? 'open'
+              : commit.follows && changed
+                ? 'merge'
+                : null;
+        // A commit without a merge ends the merge chain.
+        const merges = decision === 'merge' ? e.merges + 1 : 0;
+        if (merges >= MERGE_LOOP_LIMIT) {
+          throw new Error(mergeLoopMessage(commit.collection, e.values, commit.values!));
+        }
+        patch(formKey, {
+          ...commit,
+          merges,
+          ...(decision === 'open' && { restored: undefined, draftBase: undefined, check: undefined }),
+        });
+        return decision;
+      },
+
+      restoreDraft: (formKey, base) => {
+        const e = get().editor(formKey);
+        const draft = e.draftKey ? get().loadDraft(e.draftKey) : null;
+        if (!draft) return;
+        const { extras } = draft;
+        // The stored row the draft was saved with (untrusted): its base only when it is this record.
+        const raw = extras?.[RECORD_EXTRA];
+        const sameRecord = isRecord(raw) && e.follows && !!e.recordId && raw.id === e.recordId;
+        if (raw !== undefined && !sameRecord) {
+          console.warn('[useEntityForm] draft record rejected: not the edited record');
+        }
+        patch(formKey, {
+          restored: extras,
+          draftBase: sameRecord ? raw : undefined,
+          check: {
+            base,
+            conflict:
+              e.follows && raw !== undefined && baseVersion(raw) !== baseVersion(e.reflected.record),
+          },
+        });
+        for (const [key, slot] of Object.entries(e.slots)) {
+          if (extras && key in extras) slot.restore(extras[key]);
+        }
+        if (extras) restoreChildRows(formKey, extras);
+        return draft.data;
+      },
+
+      checkRestored: (formKey) => {
+        const edited = hasEdits(formKey);
+        // No edit against the base: nothing to restore, and its saved row is not the edit base.
+        if (!edited) get().discardEdits(formKey);
+        patch(formKey, { check: undefined });
+        return edited;
+      },
+
+      discardEdits: (formKey) => {
+        const e = get().editor(formKey);
+        if (e.draftKey) get().clearDraft(e.draftKey);
+        patch(formKey, { restored: undefined, draftBase: undefined });
+        for (const slot of Object.values(e.slots)) slot.reset();
+        for (const [key] of ownKeys(formKey, get().childEdits)) get().setChildEdits(key, null);
+        for (const [key] of ownKeys(formKey, get().childDrafts)) get().setChildDraft(key, null);
+      },
+
+      registerSlot: (formKey, key, slot) => {
+        const e = get().editor(formKey);
+        patch(formKey, { slots: { ...e.slots, [key]: slot } });
+        if (e.restored && key in e.restored) slot.restore(e.restored[key]);
+        return () => {
+          const current = get().editors[formKey];
+          if (current?.slots[key] !== slot) return;
+          const { [key]: _, ...slots } = current.slots;
+          patch(formKey, { slots });
+        };
+      },
+
+      scheduleSave: (formKey) => {
+        const e = get().editors[formKey];
+        if (!e?.draftKey) return;
+        if (e.save) clearTimeout(e.save.timer);
+        patch(formKey, {
+          save: { timer: setTimeout(() => flush(formKey), DRAFT_SAVE_DELAY), epoch: get().draftsEpoch },
+        });
+      },
+
+      joinedRows: (formKey) => {
+        const { childEdits, childWriters } = get();
+        return ownKeys(formKey, childEdits).flatMap(([key, collection, field, recordId]) => {
+          const edits = childEdits[key]!;
+          if (!hasChildEdits(edits)) return [];
+          const writer = childWriters[key];
+          if (!writer) {
+            throw new Error(
+              `useEntityForm(${get().editor(formKey).entityName}): joined rows ${collection}.${field} have edits but no useChildRows registered how to write them.`
+            );
+          }
+          return [{ key, collection, field, recordId, writer, edits }];
+        });
+      },
+
+      lockSubmit: (formKey, rows) => {
+        const controller = new AbortController();
+        patch(formKey, { submit: { controller, rows, slots: {}, wrote: false } });
+        return controller;
+      },
+
+      writeSubmit: (formKey, data) => {
+        cancelSave(formKey);
+        persist(formKey);
+        const e = get().editor(formKey);
+        const slots = Object.fromEntries(
+          Object.entries(slotValues(e)).map(([key, value]) => [key, JSON.stringify(value)])
+        );
+        patch(formKey, { submit: e.submit && { ...e.submit, data, slots } });
+        get().updateOpenRecord(formKey, { submitting: true });
+      },
+
+      submitSucceeded: (formKey) => {
+        // Pending autosaves cannot resurrect a completed draft.
+        cancelSave(formKey);
+        const e = get().editor(formKey);
+        const submitted = e.submit?.slots ?? {};
+        const later =
+          e.dirty() ||
+          // A slot still mounted that changed since submit. A slot that unregistered
+          // (the page left on save) took its submitted value with it: not an edit.
+          Object.entries(slotValues(e)).some(
+            ([key, value]) => submitted[key] !== JSON.stringify(value)
+          ) ||
+          // Joined edits were settled by writePending (edits made meanwhile stay).
+          (e.submit?.rows ?? []).some(({ key }) => {
+            const current = get().childEdits[key];
+            return !!current && hasChildEdits(current);
+          });
+        if (later) writeDraft(formKey, false);
+        else if (e.draftKey) get().clearDraft(e.draftKey);
+      },
+
+      unlockSubmit: (formKey, controller) => {
+        get().updateOpenRecord(formKey, { submitting: false });
+        const e = get().editors[formKey];
+        if (e?.submit?.controller !== controller) return;
+        if (e.closed) drop(formKey);
+        else patch(formKey, { submit: undefined });
+      },
+
+      cancelSubmit: (formKey) => {
+        get().editors[formKey]?.submit?.controller.abort();
+        patch(formKey, { submit: undefined });
+      },
+
+      closeEditor: (formKey) => {
+        flush(formKey);
+        get().closeRecord(formKey);
+        if (get().editors[formKey]?.submit) patch(formKey, { closed: true });
+        else drop(formKey);
       },
 
       // ===================================================================

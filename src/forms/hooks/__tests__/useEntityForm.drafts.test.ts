@@ -194,8 +194,8 @@ describe('entity form local drafts and submitted editor baselines', () => {
     }));
     await waitFor(() => expect(toast).toHaveBeenCalledOnce());
     expect(vi.mocked(toast).mock.calls[0]?.[0]).toMatchObject({ toastType: 'warning', duration: Infinity });
-    // The edit keeps the version it was made from: a revision-checked save refuses it.
-    expect(result.current.record).toMatchObject({ updatedAt: older.updatedAt });
+    // form.record is the current stored row; the draft's base is only the conflict check.
+    expect(result.current.record).toMatchObject({ updatedAt: '2026-02-01T00:00:00.000Z' });
   });
 
   it('writes a pending autosave when the page unmounts inside the debounce', () => {

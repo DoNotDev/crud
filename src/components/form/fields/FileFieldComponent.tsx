@@ -42,7 +42,11 @@ import {
   FieldMessage,
   fieldMessageAria,
 } from '@donotdev/components';
-import { handleError, useTranslation } from '@donotdev/core';
+import {
+  handleError,
+  UPLOAD_MAX_SIZE_DEFAULTS,
+  useTranslation,
+} from '@donotdev/core';
 
 import { useFileUpload } from '../../../hooks/useFileUpload';
 import type { FileEntry, UploadResult } from '../../../stores/UploadStore';
@@ -77,8 +81,10 @@ export interface FileFieldComponentProps {
   maxSize?: number;
   /** Folder path within the storage bucket. Omit to upload to bucket root. */
   storagePath?: string;
+  /** Bucket of the uploads (field `fieldSpecific.bucket`). Omit for the adapter's default. */
+  bucket?: string;
   /**
-   * Upload to the storage adapter's private store (field `fieldSpecific.private`): the
+   * Upload to the private bucket `bucket` (field `fieldSpecific.private`): the
    * value keeps the storage path, no URL. Default: public.
    */
   private?: boolean;
@@ -161,8 +167,9 @@ const FileFieldComponent = forwardRef<
       accept,
       multiple = false,
       maxFiles = 10,
-      maxSize = 50 * 1024 * 1024, // 50MB
+      maxSize = UPLOAD_MAX_SIZE_DEFAULTS.file,
       storagePath,
+      bucket,
       private: isPrivate = false,
       required,
     },
@@ -179,6 +186,7 @@ const FileFieldComponent = forwardRef<
     ): Promise<UploadResult> {
       return uploadFile(file, {
         storagePath,
+        bucket,
         private: isPrivate,
         onProgress: (p) => onProgress(p.progress),
       });
@@ -227,7 +235,7 @@ const FileFieldComponent = forwardRef<
 
       try {
         if (item.uploaded && 'filename' in item.uploaded) {
-          await deleteFile(item.uploaded);
+          await deleteFile(item.uploaded, bucket);
         }
         removeFile(id);
       } catch (err) {

@@ -199,7 +199,7 @@ describe('useEntityForm save with joined rows', () => {
     expect(result.current.rows.hasEdits).toBe(true);
   });
 
-  it('default writer: the record, then its rows (inserts without id), then clears and refetches', async () => {
+  it('default writer: the record, then its rows (inserts without id), then clears, no refetch', async () => {
     const { result } = mountPage();
     act(() => {
       result.current.rows.update('l1', { quantity: 5 });
@@ -218,9 +218,10 @@ describe('useEntityForm save with joined rows', () => {
       deletes: ['l2'],
     });
     expect(bulkSpy.mock.calls[1]![1].inserts![0]).not.toHaveProperty('id');
-    // Stay-on-page success: edits cleared, rows refetched, draft cleared.
+    // Stay-on-page success: edits cleared, draft cleared. The rows are patched into
+    // the caches by bulk(): no refetch.
     expect(result.current.rows.hasEdits).toBe(false);
-    expect(service.invalidateCollection).toHaveBeenCalledWith('order_lines');
+    expect(service.invalidateCollection).not.toHaveBeenCalled();
     expect(useFormStore.getState().drafts).toEqual({});
   });
 

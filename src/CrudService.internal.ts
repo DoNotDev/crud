@@ -18,6 +18,7 @@
 
 import type { dndevSchema, ICrudAdapter } from '@donotdev/core';
 import {
+  getEntityByCollection,
   getI18nInstance,
   hasProvider,
   getProvider,
@@ -167,7 +168,9 @@ export async function ensureAdapter(self: CrudServiceInternal): Promise<void> {
 
 /**
  * Throws if `adapter` is direct (neither `serverSideOnly` nor `dbLevelSecurity`) and
- * the entity schema has an app field with restricted visibility (`hasRestrictedVisibility`).
+ * the entity schema has an app field with restricted visibility (`hasRestrictedVisibility`),
+ * or the entity registered for `collection` declares read conditions (`access.readWhen`) or
+ * a mirror field (enforced by row security only).
  * The base fields `defineEntity` adds (id, status, createdAt, updatedAt, createdById,
  * updatedById) do not count at their default visibility: on a direct adapter they are
  * readable by whoever can read the document. Call before any adapter read or write, with
@@ -196,6 +199,21 @@ export function assertCanAccess(
         `to enforce field-level security (serverSideOnly = true | dbLevelSecurity = true).`
     );
   }
+  // Read conditions and mirror fields are enforced by row security (Supabase) only: on a
+  // direct adapter no database rule filters the rows (Firestore rules are not generated from
+  // entities yet, audit item S4), so the registered entity is refused rather than half read.
+  const entity = adapter.serverSideOnly || adapter.dbLevelSecurity ? undefined : getEntityByCollection(collection);
+  if (entity && hasReadRules(entity)) {
+    throw new Error(
+      `[dndev] Direct adapter cannot access "${collection}": entity declares access.readWhen or a mirror field, ` +
+        `which only row security enforces today (Supabase). On Firebase they wait for rules generated from entities (S4).`
+    );
+  }
+}
+
+/** Whether an entity declares read conditions (`access.readWhen`) or a mirror field. */
+function hasReadRules(entity: { access?: { readWhen?: readonly unknown[] }; fields: Record<string, { mirror?: unknown }> }): boolean {
+  return (entity.access?.readWhen?.length ?? 0) > 0 || Object.values(entity.fields).some((field) => field.mirror !== undefined);
 }
 
 /**

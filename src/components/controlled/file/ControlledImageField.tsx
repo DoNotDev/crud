@@ -53,6 +53,7 @@ export function ControlledImageField(
           maxFiles={1}
           maxSize={fieldSpecific?.maxSize}
           storagePath={fieldSpecific?.storagePath}
+          bucket={fieldSpecific?.bucket}
           processing={processing}
         />
       )}

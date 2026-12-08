@@ -42,6 +42,22 @@ describe('assertCanAccess', () => {
     ).toThrow(/Direct adapter cannot access "suppliers": entity has restricted field visibility/);
   });
 
+  it('direct adapter: read conditions or a mirror field are refused (row security only, S4)', () => {
+    const notice = defineEntity({
+      name: 'Notice',
+      collection: 'direct_notices',
+      access: { read: 'guest', readWhen: [{ field: 'label', operator: '==', value: 'on' }] },
+      fields: {
+        label: { name: 'label', label: 'label', type: 'text', visibility: 'guest', validation: {} },
+      },
+    });
+    const schema = createSchemas(notice).get;
+    expect(() => assertCanAccess(direct, 'direct_notices', schema)).toThrow(
+      /Direct adapter cannot access "direct_notices": entity declares access.readWhen or a mirror field/
+    );
+    expect(() => assertCanAccess(adapter({ dbLevelSecurity: true }), 'direct_notices', schema)).not.toThrow();
+  });
+
   it('serverSideOnly or dbLevelSecurity adapters serve restricted entities', () => {
     const schema = createSchemas(privateEntity).get;
     expect(() =>

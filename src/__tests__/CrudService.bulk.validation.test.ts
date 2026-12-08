@@ -27,6 +27,11 @@ vi.mock('../CrudService.cache.js', () => ({
   getItemFromListCache: vi.fn(),
   checkUniquenessFromCache: vi.fn(() => null),
   updateGetCache: vi.fn(),
+  // The cached row: the document cache of the test's query client.
+  findCachedRow: vi.fn(
+    (queryClient: { getQueryData: (key: unknown[]) => unknown }, collection: string, id: string) =>
+      queryClient.getQueryData(['crud', collection, 'get', id]) ?? null
+  ),
   invalidateCollectionImpl: vi.fn(() => Promise.resolve()),
 }));
 

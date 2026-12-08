@@ -151,13 +151,27 @@ describe('CrudStore URL sync: re-read on URL change', () => {
     });
   });
 
-  it('a link without params clears the filter state', async () => {
+  it('a link without params keeps the filter state', async () => {
     go('/catalogue?f_type=serum');
     expect(useCrudStore.getState().getFilters(KEY)).toEqual({ type: ['serum'] });
-    go('/catalogue');
+    go('/catalogue/42');
     window.dispatchEvent(new PopStateEvent('popstate'));
     await Promise.resolve(); // the re-read runs in a microtask
-    expect(useCrudStore.getState().collections[KEY]?.ui.filters).toEqual({});
+    go('/catalogue');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    await Promise.resolve();
+    expect(useCrudStore.getState().collections[KEY]?.ui.filters).toEqual({
+      type: ['serum'],
+    });
+  });
+
+  it('a list reopened without params keeps the filters left (form leave, breadcrumb)', async () => {
+    const { useCrudFilters } = await import('../hooks/useCrudFilters');
+    useCrudStore.getState().setFilters(KEY, { type: ['toner'] });
+    vi.advanceTimersByTime(500);
+    go('/catalogue');
+    const { result } = renderHook(() => useCrudFilters({ collection: KEY }));
+    expect(result.current.filters).toEqual({ type: ['toner'] });
   });
 
   it('follows pushState navigations through the Navigation API', async () => {

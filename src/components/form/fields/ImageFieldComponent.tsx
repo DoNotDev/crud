@@ -81,13 +81,15 @@ export interface ImageFieldComponentProps {
   maxSize?: number;
   /** Folder path within the storage bucket. Omit to upload to bucket root. */
   storagePath?: string;
+  /** Bucket of the uploads (field `fieldSpecific.bucket`). Omit for the adapter's default. */
+  bucket?: string;
   /** Whether the field is required */
   required?: boolean;
   /** Camera capture mode: 'environment' (back), 'user' (front), or undefined (browser decides) */
   capture?: 'environment' | 'user';
   /**
    * WebP processing applied before upload (sizes, ratio, quality, background).
-   * Omit for the defaults: 1920x1440 full + 300x225 thumb, 4:3 center crop,
+   * Omit for the defaults: 1920x1440 full + 300x225 thumb boxes, source ratio kept (no crop),
    * quality 0.85 / 0.65, white background. Entity fields set it through
    * `options.fieldSpecific.image`.
    */
@@ -307,6 +309,7 @@ const ImageFieldComponent = forwardRef<
       maxFiles = 10,
       maxSize = 10 * 1024 * 1024,
       storagePath,
+      bucket,
       required,
       capture,
       processing,
@@ -344,10 +347,11 @@ const ImageFieldComponent = forwardRef<
         const { fullBlob, thumbBlob } = await processImage(file, processing);
         return uploadImage(fullBlob, thumbBlob, file.name, {
           storagePath,
+          bucket,
           onProgress: (p) => onProgress(p.progress),
         });
       },
-      [storagePath, processing]
+      [storagePath, bucket, processing]
     );
 
     const { files, addFiles, removeFile, reorderFiles } = useFileUpload({

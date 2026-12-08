@@ -137,7 +137,8 @@ export function splitExtensionField(
 
 /**
  * The extension entity without its link field: the extended record sets it, the
- * viewer never edits it (validation of extension values ignores it).
+ * viewer never edits it (validation of extension values ignores it). Its mirrors of the link
+ * field go with it: a mirror needs its reference field, and nobody writes a mirror.
  */
 export function withoutLinkField(ext: ResolvedExtension): AnyEntity {
   let byField = withoutLinkCache.get(ext.entity);
@@ -147,7 +148,11 @@ export function withoutLinkField(ext: ResolvedExtension): AnyEntity {
   }
   let entity = byField.get(ext.field);
   if (!entity) {
-    const { [ext.field]: _, ...fields } = ext.entity.fields;
+    const fields = Object.fromEntries(
+      Object.entries(ext.entity.fields).filter(
+        ([name, field]) => name !== ext.field && field.mirror?.of !== ext.field
+      )
+    );
     entity = { ...ext.entity, fields };
     byField.set(ext.field, entity);
   }

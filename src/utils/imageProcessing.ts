@@ -2,14 +2,19 @@
 
 /**
  * @fileoverview Image Processing Utilities
- * @description Client-side image processing for WebP conversion, resizing, and thumbnail generation
+ * @description Client-side image processing for WebP conversion, resizing, and thumbnail generation.
+ * Canvas resizes; the WebP bytes come from the WASM encoder `@jsquash/webp` on every browser
+ * (Safari's `canvas.toBlob('image/webp')` silently returns PNG, WebKit bug 226950). The
+ * encoder is loaded on first upload only, never in visitor bundles.
  *
- * @version 0.1.0
+ * @version 0.2.0
  * @since 0.0.1
  * @author AMBROISE PARK Consulting
  */
 
 import * as v from 'valibot';
+
+import { IMAGE_PROCESSING_DEFAULTS, matchesFileSignature } from '@donotdev/core';
 
 export interface ProcessedImage {
   fullBlob: Blob;
@@ -28,9 +33,9 @@ export interface ProcessImageOptions {
   /** Thumbnail height (default: 225) */
   thumbHeight?: number;
   /**
-   * Target aspect ratio, center-cropped (default: 4/3). `'original'` keeps the
-   * source ratio: full and thumbnail are scaled to fit inside their max boxes,
-   * never cropped (editorial / product photography).
+   * Aspect ratio (default: `'original'`). `'original'` keeps the source ratio: full
+   * and thumbnail are scaled to fit inside their max boxes, never cropped, so a
+   * portrait photo stays portrait. A number center-crops both to that ratio (`4 / 3`).
    */
   aspectRatio?: number | 'original';
   /** WebP quality of the full-size image (0-1, default: 0.85) */
@@ -117,7 +122,16 @@ function optionsHash(options: ProcessImageOptions): string {
 }
 
 /**
- * Resize and convert image to WebP with 4:3 aspect ratio
+ * Resize and convert an image to WebP: full + thumbnail, source ratio kept unless
+ * `aspectRatio` forces one (center crop).
+ *
+ * Both blobs are real WebP on every browser (encoded by `@jsquash/webp`, checked for the
+ * `RIFF....WEBP` signature); an encoder output that is not WebP rejects, never uploads.
+ * Vite apps get the encoder's `.wasm` through the framework config (`optimizeDeps.exclude`);
+ * Next.js (Turbopack and webpack) emits it as a static asset with no config.
+ *
+ * @version 0.2.0
+ * @since 0.0.1
  */
 export async function processImage(
   file: File,
@@ -127,15 +141,17 @@ export async function processImage(
   const fileCache = processedCache.get(file);
   if (fileCache?.has(hash)) return fileCache.get(hash)!;
 
+  // Defaults: IMAGE_PROCESSING_DEFAULTS (@donotdev/core), also the box the generated
+  // storage rules size the bucket limit from
   const {
-    maxWidth = 1920,
-    maxHeight = 1440,
-    thumbWidth = 300,
-    thumbHeight = 225,
-    aspectRatio: aspectOption = 4 / 3,
-    quality = 0.85,
-    thumbQuality = 0.65,
-    background = '#FFFFFF',
+    maxWidth = IMAGE_PROCESSING_DEFAULTS.maxWidth,
+    maxHeight = IMAGE_PROCESSING_DEFAULTS.maxHeight,
+    thumbWidth = IMAGE_PROCESSING_DEFAULTS.thumbWidth,
+    thumbHeight = IMAGE_PROCESSING_DEFAULTS.thumbHeight,
+    aspectRatio: aspectOption = 'original',
+    quality = IMAGE_PROCESSING_DEFAULTS.quality,
+    thumbQuality = IMAGE_PROCESSING_DEFAULTS.thumbQuality,
+    background = IMAGE_PROCESSING_DEFAULTS.background,
     crop,
   } = options;
 
@@ -267,7 +283,7 @@ function calculateDimensions(
 }
 
 /**
- * Resize image to WebP format using Canvas API
+ * Resize on a canvas, then encode the pixels to WebP with {@link encodeWebP}
  */
 async function resizeToWebP(
   img: HTMLImageElement,
@@ -324,19 +340,26 @@ async function resizeToWebP(
   // Draw image
   ctx.drawImage(img, sx, sy, sWidth, sHeight, 0, 0, targetWidth, targetHeight);
 
-  return new Promise((resolve, reject) => {
-    canvas.toBlob(
-      (blob) => {
-        if (blob) {
-          resolve(blob);
-        } else {
-          reject(new Error('Failed to convert canvas to blob'));
-        }
-      },
-      'image/webp',
-      quality
-    );
-  });
+  return encodeWebP(
+    ctx.getImageData(0, 0, targetWidth, targetHeight),
+    quality
+  );
+}
+
+/**
+ * Encode pixels to a WebP blob with the WASM encoder (same bytes on every browser; the
+ * module and its .wasm load on the first call). `quality` is 0-1 (encoder scale 0-100).
+ * Throws when the output does not carry the WebP signature: a wrong file never uploads.
+ */
+async function encodeWebP(image: ImageData, quality: number): Promise<Blob> {
+  const { default: encode } = await import('@jsquash/webp/encode');
+  const bytes = new Uint8Array(
+    await encode(image, { quality: Math.round(quality * 100) })
+  );
+  if (!matchesFileSignature(bytes, 'image/webp')) {
+    throw new Error('WebP encoder output is not WebP (no RIFF/WEBP signature)');
+  }
+  return new Blob([bytes], { type: 'image/webp' });
 }
 
 /**

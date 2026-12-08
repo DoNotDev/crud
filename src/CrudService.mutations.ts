@@ -250,6 +250,8 @@ export async function updateImpl<T>(
       withResilience(() =>
         adapter.update<T>(collection, id, payload, {
           readSchema: options?.readSchema,
+          // the row the write check compares with (unchanged locked values pass)
+          stored: storedRows.get(id) ?? (previousData as Record<string, unknown> | null | undefined) ?? null,
         })
       )
     );

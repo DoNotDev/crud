@@ -117,10 +117,14 @@ describe('useEntityForm projection', () => {
       expect(saved?.data).not.toHaveProperty('code');
       expect(saved?.extras).toMatchObject({ '@record': { revision: 7 } });
       first.unmount();
-      // The stored row moved on (revision 8); the restored draft keeps its base version.
+      // The stored row moved on (revision 8): form.record is the current stored row;
+      // the restored draft keeps its base version only as the draft's base (conflict check).
       const second = mount({ ...record, revision: 8 });
       expect(second.result.current.getValues('title' as never)).toBe('Edited');
-      expect(second.result.current.record).toMatchObject({ revision: 7 });
+      expect(second.result.current.record).toMatchObject({ revision: 8 });
+      act(() => { second.result.current.setValue('title' as never, 'Edited again' as never, { shouldDirty: true }); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      expect(useFormStore.getState().loadDraft(draftKey)?.extras).toMatchObject({ '@record': { revision: 7 } });
     } finally {
       vi.useRealTimers();
     }

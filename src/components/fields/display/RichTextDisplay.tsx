@@ -5,7 +5,8 @@
  * @description Displays rich text/HTML content in read-only mode
  *
  * Renders HTML content from Tiptap editor with proper styling.
- * Uses dangerouslySetInnerHTML for lightweight rendering (no parser needed).
+ * The HTML is sanitized and rendered as React elements (`renderRichText`): the same
+ * elements on the server and in the browser, no `dangerouslySetInnerHTML`.
  *
  * @version 0.1.0
  * @since 0.0.1
@@ -17,7 +18,7 @@ import type { ComponentType } from 'react';
 import { Text } from '@donotdev/components';
 import type { EntityField } from '@donotdev/core';
 
-import { sanitizeHtml } from '../../../utils/sanitizeHtml';
+import { renderRichText } from '../../../utils/renderRichText';
 
 export interface RichTextDisplayProps {
   /** Field configuration */
@@ -35,7 +36,7 @@ export interface RichTextDisplayProps {
  * RichTextDisplay - Displays rich text/HTML content in read-only mode
  *
  * Renders HTML with styling that matches Tiptap editor output.
- * Safe to use with HTML from Tiptap (sanitized by Tiptap).
+ * The stored HTML is untrusted: it is sanitized against the rich-text allowlist.
  *
  * @version 0.1.0
  * @since 0.0.1
@@ -67,7 +68,6 @@ export const RichTextDisplay: ComponentType<RichTextDisplayProps> = ({
       }}
     >
       <div
-        dangerouslySetInnerHTML={{ __html: sanitizeHtml(value) }}
         style={{
           // Match Tiptap editor styling
           outline: 'none',
@@ -75,7 +75,9 @@ export const RichTextDisplay: ComponentType<RichTextDisplayProps> = ({
           lineHeight: '1.6',
         }}
         className="prose"
-      />
+      >
+        {renderRichText(value)}
+      </div>
       <style>{`
         /* Match Tiptap ProseMirror styling */
         .prose p {

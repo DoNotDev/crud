@@ -35,8 +35,9 @@
  * - One cache key per (collection, queryOptions): `listQueryKey()` in CrudService.cache.ts.
  *   list and listCard share it — both read the full visible record (`schemas.get`); one network
  *   read, both views get data, and the doc cache starts from those rows.
- * - Create/Update/Delete update both the GET cache `['crud', collection, 'get', id]` and all
- *   list caches via `updateListCaches` so the UI stays in sync without any refetch.
+ * - Create/Update/Delete, `bulk()` included, update both the GET cache `['crud', collection, 'get', id]`
+ *   and every cached query of the collection (lists, extension reads) via `updateListCaches`,
+ *   each by its own filter and sort, so the UI stays in sync without any refetch.
  * - `subscribeToCollection` writes to the same list cache key; real-time updates and mutations
  *   share one source of truth. The updater preserves `total`/`hasMore`/`lastVisible` and
  *   only replaces `items`.
@@ -94,6 +95,7 @@ import {
   getDocQueryOptionsImpl,
   getImpl,
   getListQueryOptionsImpl,
+  getReportQueryOptionsImpl,
   queryImpl,
 } from './CrudService.queries';
 import {
@@ -103,6 +105,7 @@ import {
 import { CRUD_OPERATION } from './types';
 import type {
   CacheOptions,
+  CrudReportQuery,
   CrudServiceInternal,
   CrudStoreApi,
   MutationOptions,
@@ -248,6 +251,25 @@ export class CrudService implements CrudServiceInternal {
   }
 
   /**
+   * Query options of a report: a read-only view read with `report: true` (rows as the
+   * view gives them, no `id` / `status` added, no default order), key
+   * `reportQueryKey` (`['report', view, <schema field names>, JSON(queryOptions)]`), never
+   * patched nor invalidated by CRUD writes. Used by `useReport`.
+   *
+   * @param view - View name (the collection the adapter reads)
+   * @param queryOptions - Where/orderBy/limit/startAfter
+   * @param schema - Read schema of the view's rows
+   * @since 0.3.12
+   */
+  getReportQueryOptions<T>(
+    view: string,
+    queryOptions: QueryOptions,
+    schema: dndevSchema<unknown>
+  ): CrudReportQuery<T> {
+    return getReportQueryOptionsImpl<T>(this, view, queryOptions, schema);
+  }
+
+  /**
    * Get query options for single document queries. Use with useQuery() in hooks.
    * Returns reactive loading states via TanStack Query.
    * @param schema - Accepts dndevSchema<unknown> since OperationSchemas uses unknown. T is for return type.
@@ -279,10 +301,11 @@ export class CrudService implements CrudServiceInternal {
    * RPC, a server function), without a refetch. Same call for a create and an update:
    * - Update: the row is in a cache of the collection (its document cache holds it,
    *   non-null, or a cached list holds it). The document cache and every cached list
-   *   holding it take the row as stored; lists without it are left as they are.
+   *   holding it take the row as stored; a list whose filter it no longer matches drops
+   *   it, one it now matches gains it.
    * - Insert: no cache of the collection knows the id. The document cache is set and
-   *   the row is appended to every cached list of the collection, `total` bumped,
-   *   as `add` does.
+   *   the row is added to every cached query of the collection whose filter it matches,
+   *   `total` bumped, as `add` does.
    *
    * @param collection - The row's collection
    * @param row - The full row as the backend returned it, read-filtered for the requester
