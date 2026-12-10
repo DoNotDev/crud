@@ -38,6 +38,8 @@ export function ControlledPasswordField(
           onChange={(e) => field.onChange(fromInputValue(e.target.value))}
           error={fieldState.error?.message}
           required={required}
+          // An entity form sets a password, never signs in with one
+          autoComplete="new-password"
           placeholder={placeholder || options.placeholder}
           className={options.className}
         />

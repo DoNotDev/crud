@@ -36,7 +36,9 @@ import {
   validateBulkOutcome,
   detectBulkCollisions,
   DoNotDevError,
+  generateUUID,
   getProvider,
+  IDEMPOTENCY_KEY_FIELD,
   validateWithSchema,
   wrapCrudError,
 } from '@donotdev/core';
@@ -129,12 +131,16 @@ export class FunctionsAdapter implements ICrudAdapter {
       : data;
     const functionName = `update_${collectionName}`; // Use update for set (overwrite)
     const updateFn = await this.getCallableFn<
-      { id: string; payload: T },
+      { id: string; payload: T; idempotencyKey?: string },
       Record<string, unknown>
     >(functionName);
     try {
       // The server function returns the stored row (read back after the write).
-      return await updateFn({ id, payload: validated });
+      return await updateFn({
+        id,
+        payload: validated,
+        [IDEMPOTENCY_KEY_FIELD]: generateUUID(),
+      });
     } catch (error) {
       throw wrapCrudError(error, 'FunctionsAdapter', 'set', collectionName, id);
     }
@@ -147,12 +153,16 @@ export class FunctionsAdapter implements ICrudAdapter {
   ): Promise<Record<string, unknown>> {
     const functionName = `update_${collectionName}`;
     const updateFn = await this.getCallableFn<
-      { id: string; payload: Partial<T> },
+      { id: string; payload: Partial<T>; idempotencyKey?: string },
       Record<string, unknown>
     >(functionName);
     try {
       // The server function returns the stored row (read back after the write).
-      return await updateFn({ id, payload: data });
+      return await updateFn({
+        id,
+        payload: data,
+        [IDEMPOTENCY_KEY_FIELD]: generateUUID(),
+      });
     } catch (error) {
       throw wrapCrudError(
         error,
@@ -344,7 +354,10 @@ export class FunctionsAdapter implements ICrudAdapter {
       Record<string, unknown> & { id: string }
     >(functionName);
     try {
-      const result = await createFn({ payload: validated });
+      const result = await createFn({
+        payload: validated,
+        [IDEMPOTENCY_KEY_FIELD]: generateUUID(),
+      });
       if (!result.data) {
         throw wrapCrudError(
           new Error('Create function returned no data'),

@@ -21,6 +21,18 @@ import {
   Stack,
 } from '@donotdev/components';
 
+/**
+ * Browser autofill token per input type (HTML `autocomplete`), so the browser
+ * fills the field from the visitor's saved data. A type with no entry sends no
+ * token, replacing `Input`'s `one-time-code` (kept for filters and search): the
+ * browser guesses from the field's name and label. An `autoComplete` prop
+ * overrides both.
+ */
+const AUTOCOMPLETE_BY_TYPE: Partial<Record<string, string>> = {
+  email: 'email',
+  url: 'url',
+};
+
 export interface TextFieldComponentProps extends Omit<
   ComponentProps<typeof Input>,
   'value' | 'onChange'
@@ -104,6 +116,7 @@ function TextFieldComponent({
 
   // Exclude non-DOM props before spreading to native element
   const { children: _children, ...inputProps } = props;
+  const autoComplete = AUTOCOMPLETE_BY_TYPE[type];
 
   return (
     <Stack gap="tight">
@@ -119,6 +132,7 @@ function TextFieldComponent({
         disabled={disabled || loading}
         maxLength={maxLength}
         required={required}
+        autoComplete={autoComplete}
         {...fieldMessageAria({
           id: `${id}-message`,
           error,

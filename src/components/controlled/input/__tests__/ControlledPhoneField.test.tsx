@@ -23,7 +23,10 @@ vi.mock('../../../form/fields', async () => ({
 
 vi.mock('@donotdev/core', () => ({
   Flag: () => null,
-  COUNTRIES: [{ code: 'FR', dialCode: '+33', flagCode: 'FR', name: 'France' }],
+  COUNTRIES: [
+    { code: 'FR', dialCode: '+33', flagCode: 'FR', name: 'France' },
+    { code: 'KR', dialCode: '+82', flagCode: 'KR', name: 'South Korea' },
+  ],
 }));
 
 // Avoid loading unrelated form utilities through the barrel.
@@ -65,7 +68,35 @@ function Form() {
   );
 }
 
+function KoreanForm() {
+  const { control, watch } = useForm({ defaultValues: { phone: '' } });
+  return (
+    <>
+      <ControlledPhoneField
+        control={control}
+        fieldConfig={{
+          name: 'phone',
+          label: 'fields.phone',
+          type: 'tel',
+          visibility: 'guest',
+          editable: 'guest',
+          options: { placeholder: '10 1234 5678', fieldSpecific: { defaultCountry: 'KR' } },
+        }}
+        t={(key) => key}
+      />
+      <output data-testid="value">{watch('phone')}</output>
+    </>
+  );
+}
+
 describe('phone controller plumbing', () => {
+  it("starts on the field's defaultCountry (fieldSpecific), not the component default", () => {
+    render(<KoreanForm />);
+    expect(screen.getByRole('textbox').getAttribute('placeholder')).toBe('10 1234 5678');
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '10 1234 5678' } });
+    expect(screen.getByTestId('value').textContent).toBe('+82 1012345678');
+  });
+
   it('forwards optional name, blur callback and native ref to the actual tel input', () => {
     const ref = createRef<HTMLInputElement>();
     const onBlur = vi.fn();
@@ -82,6 +113,7 @@ describe('phone controller plumbing', () => {
     const input = screen.getByRole('textbox');
     expect(input.getAttribute('type')).toBe('tel');
     expect(input.getAttribute('name')).toBe('contact.phone');
+    expect(input.getAttribute('autocomplete')).toBe('tel-national');
     expect(ref.current).toBe(input);
     ref.current?.focus();
     expect(document.activeElement).toBe(input);

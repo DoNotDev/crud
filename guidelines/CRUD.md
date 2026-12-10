@@ -709,6 +709,7 @@ One URL-synced state per page: another collection's list on the same page reads 
 | `InquiryAdminTemplate` | Admin dashboard for inquiries |
 | `HomeTemplate` | Landing page |
 | `LoginTemplate` | Auth login page |
+| `OAuthConsentTemplate` | OAuth consent page: an agent (MCP client) asks to act for the signed-in user, who allows or refuses (Supabase Auth OAuth 2.1 server; page `auth: true`) |
 | `ProfileTemplate` | Account page: header + status, sections edited in place (`ProfileSection`, `ProfileEntitySection`), danger zone (templates guideline PROFILE.md) |
 | `DashboardTemplate` | Admin dashboard |
 | `CheckoutTemplate` | Stripe checkout |
@@ -783,6 +784,8 @@ One URL-synced state per page: another collection's list on the same page reads 
 | **Files** | `file`, `files`, `document`, `documents`, `image`, `images` |
 | **Complex** | `geopoint`, `address`, `map`, `array` |
 | **Special** | `avatar`, `badge`, `hidden`, `submit`, `reset` |
+
+**Browser autofill** (HTML `autocomplete`, set by the field type, nothing to declare): `email` → `email`, `url` → `url`, `tel` → `tel-national` (the dial code has its own picker), `password` → `new-password` (an entity form sets a password; sign-in forms are `@donotdev/auth`'s). A `text` field sends no token: the browser guesses from its name and label (address lines, postal code, city). Filters and search inputs keep `one-time-code`, so the browser offers nothing there.
 
 **Field options placement** (as typed by `UIFieldOptions`):
 - Upload types (`file`, `files`, `document`, `documents`, `image`, `images`): `options.fieldSpecific.maxSize` (bytes; files and documents: default 50 MiB / 25 MiB, `UPLOAD_MAX_SIZE_DEFAULTS`; images: the picked original, 10 MB), `options.fieldSpecific.storagePath`, `options.fieldSpecific.bucket` (public files; default `'uploads'`, `DEFAULT_UPLOAD_BUCKET`). Images also take `options.fieldSpecific.storedMaxSize` (largest stored WebP; default 1.2 bytes per pixel of the `image.maxWidth` x `maxHeight` box). Top-level `options.maxSize` / `options.storagePath` are ignored.

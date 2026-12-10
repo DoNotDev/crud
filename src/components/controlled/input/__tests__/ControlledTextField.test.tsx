@@ -8,8 +8,10 @@ import { ControlledTextField } from '../ControlledTextField';
 vi.mock('@donotdev/components', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@donotdev/components')>()),
   Input: ({ value, label, info, ref: _ref, ...props }: any) => (
+    // Same default as the real Input: one-time-code unless the caller sets one
     <input
       data-testid="text-input"
+      autoComplete="one-time-code"
       value={value}
       aria-label={label}
       data-info={info}
@@ -33,9 +35,11 @@ vi.mock('@donotdev/components', async (importOriginal) => ({
 function Wrapper({
   defaultValue,
   hint,
+  type = 'text',
 }: {
   defaultValue: string;
   hint?: string;
+  type?: 'text' | 'email' | 'url';
 }) {
   const methods = useForm({ defaultValues: { reference: defaultValue } });
   return (
@@ -45,7 +49,7 @@ function Wrapper({
         fieldConfig={{
           name: 'reference',
           label: 'fields.reference',
-          type: 'text',
+          type,
           visibility: 'guest',
           editable: 'admin',
           validation: { required: true, minLength: 1 },
@@ -82,5 +86,22 @@ describe('ControlledTextField', () => {
     render(<Wrapper defaultValue="" />);
     const input = screen.getByTestId('text-input');
     expect((input as HTMLInputElement).value).toBe('');
+  });
+
+  it.each([
+    ['email', 'email'],
+    ['url', 'url'],
+  ] as const)('sets the %s autofill token by field type', (type, token) => {
+    render(<Wrapper defaultValue="" type={type} />);
+    expect(screen.getByTestId('text-input').getAttribute('autocomplete')).toBe(
+      token
+    );
+  });
+
+  it("drops Input's one-time-code on a plain text field so the browser can guess it", () => {
+    render(<Wrapper defaultValue="" />);
+    expect(
+      screen.getByTestId('text-input').hasAttribute('autocomplete')
+    ).toBe(false);
   });
 });

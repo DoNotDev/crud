@@ -719,7 +719,8 @@ const displayFormatters: Record<string, DisplayFormatter> = {
         <Stack direction="column" gap="tight">
           {entries.slice(0, 5).map(([k, v]) => (
             <Text key={k} style={{ fontSize: 'var(--font-size-sm)' }}>
-              <strong>{k}:</strong> {String(v)}
+              <strong>{k}:</strong>{' '}
+              {typeof v === 'object' && v !== null ? JSON.stringify(v) : String(v)}
             </Text>
           ))}
           {entries.length > 5 && (

@@ -1,24 +1,24 @@
+'use client';
 // packages/features/crud/src/components/form/fields/MapFieldComponent.tsx
 
 /**
  * @fileoverview MapFieldComponent
- * @description Map field component for form inputs
+ * @description Input of a `map` field (a JSON object: keys to values, nested values included) as
+ * JSON text. The text is the editor's own: a keystroke that leaves invalid JSON (or JSON that is
+ * not an object) keeps the text and says so, and the form keeps the last valid object; valid
+ * JSON updates the form at once.
  *
- * @version 0.1.0
+ * @version 0.2.0
  * @since 0.0.1
  * @author AMBROISE PARK Consulting
  */
 
-import { useId } from 'react';
+import { useState } from 'react';
 import type { ChangeEvent, ComponentType } from 'react';
 
-import {
-  Input,
-  Stack,
-  FieldMessage,
-  fieldMessageAria,
-} from '@donotdev/components';
 import { useTranslation } from '@donotdev/core';
+
+import TextAreaComponent from './TextAreaComponent';
 
 export interface MapFieldComponentProps {
   /** Field label */
@@ -39,6 +39,21 @@ export interface MapFieldComponentProps {
   required?: boolean;
 }
 
+/** Rows of the JSON text area. */
+const JSON_ROWS = 6;
+
+/** The object a JSON text holds, or null when it is not valid JSON of an object. */
+function parseObject(text: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 const MapFieldComponent: ComponentType<MapFieldComponentProps> = ({
   label,
   value = {},
@@ -48,65 +63,23 @@ const MapFieldComponent: ComponentType<MapFieldComponentProps> = ({
   required,
 }) => {
   const { t } = useTranslation('crud');
-  const id = useId();
-  // Placeholder implementation: Replace with an actual map integration as needed.
+  const [text, setText] = useState(() => JSON.stringify(value, null, 2));
+  const invalid = parseObject(text) === null;
+
   return (
-    <Stack gap="tight">
-      <div
-        className="dndev-surface"
-        data-variant={error ? 'destructive' : 'default'}
-        style={{
-          border: '1px solid',
-          borderColor: error ? 'var(--destructive)' : 'var(--input)',
-          borderRadius: 'var(--radius-surface)',
-          padding: 'var(--gap-md)',
-        }}
-      >
-        <p
-          style={{
-            fontSize: 'var(--font-size-sm)',
-            color: 'var(--muted-foreground)',
-            marginBottom: 'var(--gap-md)',
-          }}
-        >
-          Map component placeholder
-        </p>
-        <Input
-          label={label}
-          type="text"
-          required={required}
-          className="dndev-w-full"
-          {...fieldMessageAria({
-            id: `${id}-message`,
-            error,
-            helperText,
-          })}
-          placeholder={t('form.enterLocationData')}
-          value={JSON.stringify(value)}
-          onChange={(e) => {
-            try {
-              const parsed = JSON.parse(e.target.value);
-              // Create a synthetic event with the map value
-              const syntheticEvent = {
-                target: { value: JSON.stringify(parsed) },
-              } as unknown as ChangeEvent<HTMLInputElement>;
-              onChange(syntheticEvent);
-            } catch {
-              // Create a synthetic event with empty map value
-              const syntheticEvent = {
-                target: { value: '{}' },
-              } as unknown as ChangeEvent<HTMLInputElement>;
-              onChange(syntheticEvent);
-            }
-          }}
-        />
-      </div>
-      <FieldMessage
-        id={`${id}-message`}
-        error={error}
-        helperText={helperText}
-      />
-    </Stack>
+    <TextAreaComponent
+      label={label}
+      value={text}
+      rows={JSON_ROWS}
+      required={required}
+      helperText={helperText}
+      error={error ?? (invalid ? t('form.invalidJson') : undefined)}
+      onChange={(event) => {
+        setText(event.target.value);
+        const parsed = parseObject(event.target.value);
+        if (parsed) onChange(parsed);
+      }}
+    />
   );
 };
 

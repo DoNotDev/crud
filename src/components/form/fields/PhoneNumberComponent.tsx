@@ -91,6 +91,8 @@ export interface PhoneNumberComponentProps {
   preferredCountries?: string[];
   /** Custom list of country codes to show (if provided, only these countries are shown) */
   countries?: string[];
+  /** Example number in the input (the field's `placeholder`); none when not given */
+  placeholder?: string;
 }
 
 /**
@@ -116,6 +118,7 @@ const PhoneNumberComponent: ComponentType<PhoneNumberComponentProps> = ({
   showFlags = true,
   preferredCountries,
   countries,
+  placeholder,
 }) => {
   const id = useId();
 
@@ -291,10 +294,12 @@ const PhoneNumberComponent: ComponentType<PhoneNumberComponentProps> = ({
             id={id}
             type="tel"
             inputMode="tel"
+            // National number only: the dial code has its own picker
+            autoComplete="tel-national"
             value={phoneNumber}
             onChange={handlePhoneChange}
             disabled={disabled}
-            placeholder="6 12 34 56 78"
+            placeholder={placeholder}
             bare
             data-variant={hasError ? 'destructive' : undefined}
             className="dndev-flex-1"
