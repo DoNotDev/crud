@@ -51,7 +51,7 @@ export interface FormProjection {
  *
  * @param entity - Entity from `defineEntity()`
  * @param record - Stored row (or create defaults), already filtered by the backend
- * @param projection - Fields the form writes (`writableFields(entity, role, op)`)
+ * @param projection - Fields the form writes (`writableFields(entity, caller, op)`)
  * @returns The form values
  *
  * @version 0.2.0
@@ -124,7 +124,7 @@ export function buildInitialFromRecord(
  * - This represents "what a brand-new object would look like" before any user edits.
  *
  * @param entity - Entity from `defineEntity()`
- * @param fields - Field names the form writes on create (`writableFields(entity, role, 'create')`)
+ * @param fields - Field names the form writes on create (`writableFields(entity, caller, 'create')`)
  * @returns The create defaults
  *
  * @version 0.2.0

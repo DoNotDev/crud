@@ -48,6 +48,7 @@ import {
   useTranslation,
 } from '@donotdev/core';
 
+import { useUploadFolder } from '../../../contexts/UploadContext';
 import { useFileUpload } from '../../../hooks/useFileUpload';
 import type { FileEntry, UploadResult } from '../../../stores/UploadStore';
 import {
@@ -86,7 +87,12 @@ export interface DocumentFieldComponentProps {
    * PowerPoint, text, Markdown, HTML, CSV) for the picker and the validation.
    */
   accept?: string;
-  /** Folder path within the storage bucket. Omit to upload to bucket root. */
+  /**
+   * Folder of the uploads: inside an entity form (`UploadProvider formId` of its
+   * `useEntityForm`), a sub-folder of the entity's `<collection>/[<tenant>/][<owner>/]`
+   * (`useUploadFolder`); elsewhere within the bucket. Omit for the entity's folder (or the
+   * bucket root).
+   */
   storagePath?: string;
   /** Bucket of the uploads (field `fieldSpecific.bucket`). Omit for the adapter's default. */
   bucket?: string;
@@ -182,14 +188,16 @@ const DocumentFieldComponent = forwardRef<
     const [previewUrl, setPreviewUrl] = useState<string | null>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const acceptString = accept ?? getDocumentAcceptString();
+    // The entity's folder inside an entity form (UploadProvider formId), read at upload time
+    const uploadFolder = useUploadFolder(name, storagePath);
 
     // Upload function: File -> FileAsset
-    function documentUploadFn(
+    async function documentUploadFn(
       file: File,
       onProgress: (progress: number) => void
     ): Promise<UploadResult> {
       return uploadFile(file, {
-        storagePath,
+        storagePath: uploadFolder(),
         bucket,
         private: isPrivate,
         onProgress: (p) => onProgress(p.progress),

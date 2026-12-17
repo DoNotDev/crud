@@ -10,13 +10,10 @@
  */
 
 import { describeEntity } from '@donotdev/core';
-import type { AnyEntity, FieldOperation } from '@donotdev/core';
-
-/** Viewer role type - used for editability checks */
-export type ViewerRole = 'public' | 'guest' | 'user' | 'admin' | 'super';
+import type { AnyEntity, Caller, FieldOperation } from '@donotdev/core';
 
 /**
- * Determines if a field is edited as an input by the current viewer, from the
+ * Determines if a field is edited as an input by the caller, from the
  * entity descriptor (`describeEntity(entity).fields[name].editableFor`): the same
  * rule as forms, grids and URL prefills.
  *
@@ -24,37 +21,40 @@ export type ViewerRole = 'public' | 'guest' | 'user' | 'admin' | 'super';
  *   `false`, hidden fields and backend names (`id`, `createdAt`, ...) never are
  * - `editable` unset / `true`: editable, except technical fields (read-only)
  * - `'create-only'`: editable on create only
- * - a role: `hasRoleAccess(viewerRole, role)` (guest < user < admin < super)
+ * - a role or audience rules (`{ tier: 'pro' }`, `'owner'`): whether they admit the caller,
+ *   on `row` when the rule needs it (owner, tenant role; without the row: not editable)
  *
- * NOTE: Visibility is handled by backend - this function only handles editability (UI concern).
+ * UX only: the server enforces the same rule for every caller.
  *
  * @param entity - Entity from `defineEntity()`
  * @param fieldName - Field name (key in `entity.fields`)
- * @param viewerRole - Current viewer's role
+ * @param caller - Who edits (`useCaller()` in `@donotdev/ui`)
  * @param operation - Form operation type
+ * @param row - The row (stored row on edit, form values on create)
  * @returns Whether the field should be rendered as an input (true) or read-only (false)
  * @throws When `entity` has no field `fieldName`
  *
  * @example
  * ```typescript
  * // fields: { title: {}, status: { editable: 'admin' }, sku: { editable: 'create-only' } }
- * isFieldEditable(productEntity, 'title', 'user', 'edit');  // true
- * isFieldEditable(productEntity, 'status', 'user', 'edit'); // false (user < admin)
- * isFieldEditable(productEntity, 'sku', 'admin', 'edit');   // false (create only)
- * isFieldEditable(productEntity, 'createdAt', 'super', 'edit'); // false (backend-generated)
+ * isFieldEditable(productEntity, 'title', user, 'edit');  // true
+ * isFieldEditable(productEntity, 'status', user, 'edit'); // false (user < admin)
+ * isFieldEditable(productEntity, 'sku', admin, 'edit');   // false (create only)
+ * isFieldEditable(productEntity, 'createdAt', superAdmin, 'edit'); // false (backend-generated)
  * ```
  *
  * @see `Editable` (`@donotdev/core`) for editable configuration options
  *
- * @version 0.2.0
+ * @version 0.3.0
  * @since 0.0.1
  * @author AMBROISE PARK Consulting
  */
 export function isFieldEditable(
   entity: AnyEntity,
   fieldName: string,
-  viewerRole: string,
-  operation: FieldOperation
+  caller: Caller,
+  operation: FieldOperation,
+  row?: Readonly<Record<string, unknown>>
 ): boolean {
   const descriptor = describeEntity(entity).fields[fieldName];
   if (!descriptor) {
@@ -62,5 +62,5 @@ export function isFieldEditable(
       `isFieldEditable: entity "${entity.name}" has no field "${fieldName}".`
     );
   }
-  return descriptor.editableFor(viewerRole, operation);
+  return descriptor.editableFor(caller, operation, row);
 }

@@ -19,7 +19,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { toast } from '@donotdev/components';
 import { generateUUID, REMOVED_STATUS, useAppConfig, useTranslation } from '@donotdev/core';
-import type { AnyEntity, EntityExtensions, InferEntityRow } from '@donotdev/core';
+import type { AnyEntity, Caller, EntityExtensions, InferEntityRow } from '@donotdev/core';
 
 import {
   bulkSchemasOf,
@@ -62,6 +62,7 @@ import { childRowsKey, NEW_RECORD_ID, useFormStore } from '../stores';
 import type { ChildRefusedCells, ChildRowEdits, ChildRowsWriter, OpenRecordForm } from '../stores';
 import { getCrudServiceInstance } from '../useCrud';
 import { useCrudList } from '../useCrudList';
+import { useCallerOption } from './useCallerOption';
 import { useExtensionRows } from './useExtensionRows';
 
 /** Parent of the child rows: the child's reference field and the parent record id. */
@@ -91,10 +92,12 @@ export interface ChildRowsSaveResult {
 /** Options for {@link useChildRows}. */
 export interface UseChildRowsOptions {
   /**
-   * Viewer role for the entity rules (access, editable fields). Default: the
-   * joined form's `viewerRole`, else `'guest'` (most restrictive).
+   * Who edits the rows (`useCaller()` in `@donotdev/ui`), for the entity rules (access,
+   * editable fields; UX only, the server enforces them). Default: the joined form's
+   * `caller`, else a guest (most restrictive).
+   * @since 0.5.0
    */
-  viewerRole?: string;
+  caller?: Caller;
   /**
    * 1:1 extensions of the rows (e.g. `{ offer: { entity: productOfferEntity,
    * field: 'productId' } }`): read in one batched query per loaded set, merged
@@ -286,8 +289,8 @@ export function useChildRows(
   options: UseChildRowsOptions = {}
 ): UseChildRowsReturn<ChildRow> {
   const target = useJoinedForm(entity, parent);
-  const viewerRole = options.viewerRole ?? target?.viewerRole ?? 'guest';
-  const access = childRowsAccess(entity, viewerRole);
+  const caller = useCallerOption(options.caller ?? target?.caller);
+  const access = childRowsAccess(entity, caller);
   // No parent: every record. A parent not created yet: nothing stored to list (rows added to its create form only).
   const parentId = parent ? parent.value : undefined;
   const hasRows = parentId !== null;
@@ -303,8 +306,8 @@ export function useChildRows(
   const signature = extensionsSignature(options.extend);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- why: `extend` is usually an object literal; its signature identifies it
   const extensions = useMemo(
-    () => resolveExtensions(entity, options.extend, viewerRole),
-    [entity, signature, viewerRole]
+    () => resolveExtensions(entity, options.extend, caller),
+    [entity, signature, caller]
   );
 
   // The app's own database errors (`publish_blocked`) on refused cells.
@@ -453,7 +456,7 @@ export function useChildRows(
     }
     return messages;
   };
-  const invalid = messagesOf(childEditsErrors(context, edits, viewerRole));
+  const invalid = messagesOf(childEditsErrors(context, edits, caller));
 
   // Cells the last write refused, shown while their value is still the one sent.
   // Joined: in FormStore, so every instance on these rows (the table, a page button) shows them.
@@ -484,7 +487,7 @@ export function useChildRows(
    * its raw text).
    */
   const writeEdits = async (
-    current: { context: ChildRowsContext; viewerRole: string; describe: typeof describe },
+    current: { context: ChildRowsContext; caller: Caller; describe: typeof describe },
     submitted: ChildRowEdits,
     parentId?: string
   ): Promise<ChildRowsWriteResult> => {
@@ -505,7 +508,7 @@ export function useChildRows(
     const result = await writeChildEdits(
       context,
       submitted,
-      current.viewerRole,
+      current.caller,
       (collection, ops, schemas) =>
         service.bulk(collection, ops, bulkSchemasOf(schemas), { showSuccessToast: false, showErrorToast: false })
     );
@@ -536,14 +539,14 @@ export function useChildRows(
     return result;
   };
 
-  const latest = useRef({ context, viewerRole, messagesOf, describe, writeEdits });
-  latest.current = { context, viewerRole, messagesOf, describe, writeEdits };
+  const latest = useRef({ context, caller, messagesOf, describe, writeEdits });
+  latest.current = { context, caller, messagesOf, describe, writeEdits };
   const [writer] = useState<ChildRowsWriter>(() => ({
     entity,
     describe: (field) => latest.current.describe(field),
     errors: (submitted) =>
       latest.current.messagesOf(
-        childEditsErrors(latest.current.context, submitted, latest.current.viewerRole)
+        childEditsErrors(latest.current.context, submitted, latest.current.caller)
       ),
     write: (submitted, parentId) => latest.current.writeEdits(latest.current, submitted, parentId),
   }));
@@ -557,7 +560,7 @@ export function useChildRows(
     if (raw === undefined) return;
     store.setChildDraft(key, null);
     try {
-      const restored = parseChildEdits(latest.current.context, raw, latest.current.viewerRole);
+      const restored = parseChildEdits(latest.current.context, raw, latest.current.caller);
       store.setChildEdits(key, hasChildEdits(restored) ? restored : null);
     } catch (error) {
       // Not this page's shape (older version, edited storage): keep the saved rows.
@@ -605,7 +608,7 @@ export function useChildRows(
       extensions.flatMap((ext) => [
         ...extensionWritable(
           ext,
-          viewerRole,
+          caller,
           rowId !== null && extensionIds[rowId]?.[ext.key] ? 'edit' : 'create'
         ),
       ])
@@ -616,7 +619,7 @@ export function useChildRows(
     if (!access.create) {
       throw new Error(`useChildRows(${entity.name}): the viewer may not add rows.`);
     }
-    const own = writableFields(entity, viewerRole, 'create');
+    const own = writableFields(entity, caller, 'create');
     const allowed = new Set([...own, ...extensionAllowed(null)]);
     for (const row of values) {
       const denied = Object.keys(row).filter(
@@ -651,7 +654,7 @@ export function useChildRows(
       throw new Error(`useChildRows(${entity.name}): the viewer may not edit rows.`);
     }
     const allowed = new Set([
-      ...writableFields(entity, viewerRole, isAdded ? 'create' : 'edit'),
+      ...writableFields(entity, caller, isAdded ? 'create' : 'edit', row),
       ...extensionAllowed(isAdded ? null : id),
     ]);
     const denied = Object.keys(patch).filter((name) => !allowed.has(name));
@@ -765,7 +768,7 @@ export function useChildRows(
     joined: key !== null,
     access,
     extensionFields: extensions.flatMap((ext) =>
-      extensionFields(ext, viewerRole, 'edit')
+      extensionFields(ext, caller, 'edit')
     ),
   };
 }

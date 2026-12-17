@@ -248,7 +248,7 @@ export function CrudCard({
           display: 'flex',
           alignItems: 'flex-start',
           gap: 'var(--gap-sm)',
-          // Override inherited pointer-events:none from .dndev-card-overlay
+          // The whole strip, gaps included: a near miss never opens the card
           pointerEvents: 'auto',
         }}
         onClick={(e) => e.stopPropagation()}
@@ -285,8 +285,7 @@ export function CrudCard({
       href={href}
       onClick={onClick ? () => onClick(item.id) : undefined}
       className={className}
-      overlay={actionsNode ?? undefined}
-      overlayPosition="top-right"
+      topEnd={actionsNode}
       fullOverlay={renderOverlay ?? undefined}
     />
   );

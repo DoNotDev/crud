@@ -19,9 +19,8 @@ import { handleError } from '@donotdev/core';
 import type { EntityField, FieldType, ValueTypeForField } from '@donotdev/core';
 
 import { getFieldRegistry } from '../FieldRegistry';
-import {
-  getMetadataRegistry,
-} from '../fieldTypeRegistry.store';
+import { fieldEditorPlaceholderStyle } from '../lazyFieldEditors';
+import { getMetadataRegistry } from '../fieldTypeRegistry';
 import type { ControlledFieldProps } from './controlled';
 
 // Base props shared between controlled and uncontrolled modes
@@ -110,9 +109,6 @@ function restrictOptions(
   return { ...config, validation: { ...config.validation, options } };
 }
 
-/** Placeholder of a lazy field editor: about one input row, so the form does not jump. */
-const FIELD_FALLBACK_STYLE = { height: '2.5rem', width: '100%' } as const;
-
 /**
  * FormFieldRenderer - renders fields via registry lookup
  */
@@ -151,6 +147,16 @@ export function FormFieldRenderer<
   getMetadataRegistry();
   const registry = getFieldRegistry();
 
+  // Every built-in editor and adapter is lazy (lazyFieldEditors): hold its slot, at its own
+  // height, while it loads. No fallback shows once a form has preloaded its editors.
+  const inSlot = (element: ReactElement): ReactElement => (
+    <Suspense
+      fallback={<Skeleton style={fieldEditorPlaceholderStyle(fieldConfig)} />}
+    >
+      {element}
+    </Suspense>
+  );
+
   const unregistered = () =>
     new Error(
       `FormFieldRenderer: field "${name}" has type "${config.type}", which has no registered component. Call registerFieldType({ type: '${config.type}', ... }) at app startup.`
@@ -161,7 +167,7 @@ export function FormFieldRenderer<
   if (config.type === 'submit' || config.type === 'reset') {
     const Button = registry.getUncontrolledComponent(config.type);
     if (!Button) throw unregistered();
-    return (
+    return inSlot(
       <Button
         name={name}
         label={config.label || name}
@@ -194,19 +200,14 @@ export function FormFieldRenderer<
 
     const Component = registry.getControlledComponent(config.type);
     if (!Component) throw unregistered();
-    // Heavy editors are lazy (registerBuiltinFieldTypes): hold their slot while they load
-    return (
-      <Suspense fallback={<Skeleton style={FIELD_FALLBACK_STYLE} />}>
-        <Component {...controlledProps} />
-      </Suspense>
-    );
+    return inSlot(<Component {...controlledProps} />);
   }
 
   // Uncontrolled mode: the caller owns value / onChange
   const { value, onChange, error } = props;
   const Component = registry.getUncontrolledComponent(config.type);
   if (!Component) throw unregistered();
-  return (
+  return inSlot(
     <Component
       name={name}
       label={config.label || name}

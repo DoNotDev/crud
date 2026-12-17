@@ -14,13 +14,14 @@
  */
 
 import {
-  BACKEND_GENERATED_FIELD_NAMES,
+  checkEntityExtensions,
   describeEntity,
-  hasRoleAccess,
+  isExtensionOwnedField,
 } from '@donotdev/core';
-import type { AnyEntity, EntityExtensions } from '@donotdev/core';
+import type { AnyEntity, Caller, CheckedExtension, EntityExtensions } from '@donotdev/core';
 
 import { getFieldsForOperation } from './utils/getFieldsForOperation';
+import { callerMay } from '../utils/callerMay';
 import type { RenderableField } from './utils/getFieldsForOperation';
 
 /**
@@ -29,83 +30,41 @@ import type { RenderableField } from './utils/getFieldsForOperation';
  */
 export const EXTENSION_IN_CHUNK = 30;
 
-/** An extension resolved for a viewer. */
-export interface ResolvedExtension {
-  /** Name its fields are addressed under (`offer`) */
-  key: string;
-  /** The extension entity */
-  entity: AnyEntity;
-  /** Its reference field pointing at the extended record */
-  field: string;
-  /** Which of the record's rows (equality filter, `{}`: its only row); set on insert */
-  where: Readonly<Record<string, string | number | boolean>>;
-  /** The viewer may read it (`access.read`); otherwise it does not exist for them */
+/** An extension resolved for a caller. */
+export interface ResolvedExtension extends CheckedExtension {
+  /** The caller may read it (`access.read`); otherwise it does not exist for them */
   readable: boolean;
-  /** The viewer may insert / update it (`access.create` / `access.update`) */
+  /** The caller may insert / update it (`access.create` / `access.update`; owner and tenant rules: the server decides per row) */
   create: boolean;
   update: boolean;
 }
 
-/** Fields never shown or written through an extension (the framework owns them). */
-function isOwnedField(ext: Pick<ResolvedExtension, 'field' | 'where'>, name: string): boolean {
-  return (
-    name === ext.field ||
-    Object.hasOwn(ext.where, name) ||
-    name === 'status' ||
-    BACKEND_GENERATED_FIELD_NAMES.includes(
-      name as (typeof BACKEND_GENERATED_FIELD_NAMES)[number]
-    )
-  );
-}
-
 /**
- * Validate and resolve `extend` for a viewer. Throws on a key with `.`, a key
- * equal to a field of the extended entity, a `field` that is not a reference
- * to the extended entity's collection, or a `where` key that is not another
- * field of the extension entity.
+ * Validate and resolve `extend` for a caller: the contract's rules are
+ * `checkEntityExtensions` (`@donotdev/core`), shared with the AI entity verbs.
+ * Throws on a key with `.`, a key equal to a field of the extended entity, a
+ * `field` that is not a reference to the extended entity's collection, or a
+ * `where` key that is not another field of the extension entity, and on
+ * `required`: a list or a form keeps every record (only the AI entity verbs apply it).
  *
  * @param entity - The extended entity
  * @param extend - The extensions (`undefined`: none)
- * @param viewerRole - The viewer's role
+ * @param caller - Who views the form
  */
 export function resolveExtensions(
   entity: AnyEntity,
   extend: EntityExtensions | undefined,
-  viewerRole: string
+  caller: Caller
 ): ResolvedExtension[] {
-  if (!extend) return [];
-  return Object.entries(extend).map(([key, spec]) => {
-    if (key.includes('.') || key in entity.fields) {
-      throw new Error(
-        `extend: key "${key}" must not contain "." nor be a field of entity "${entity.name}".`
-      );
-    }
-    const link = spec.entity.fields[spec.field];
-    if (
-      link?.type !== 'reference' ||
-      link.validation?.reference !== entity.collection
-    ) {
-      throw new Error(
-        `extend.${key}: "${spec.field}" is not a reference of entity "${spec.entity.name}" to "${entity.collection}".`
-      );
-    }
-    const where = spec.where ?? {};
-    for (const name of Object.keys(where)) {
-      if (!(name in spec.entity.fields) || name === spec.field) {
-        throw new Error(
-          `extend.${key}.where: "${name}" is not a field of entity "${spec.entity.name}" (other than "${spec.field}").`
-        );
-      }
-    }
-    const readable = hasRoleAccess(viewerRole, spec.entity.access.read);
+  return checkEntityExtensions(entity, extend).map((ext) => {
+    if (ext.required)
+      throw new Error(`extend.${ext.key}: "required" is for the AI entity verbs; a list or a form keeps every record.`);
+    const readable = callerMay(ext.entity, 'read', caller);
     return {
-      key,
-      entity: spec.entity,
-      field: spec.field,
-      where,
+      ...ext,
       readable,
-      create: readable && hasRoleAccess(viewerRole, spec.entity.access.create),
-      update: readable && hasRoleAccess(viewerRole, spec.entity.access.update),
+      create: readable && callerMay(ext.entity, 'create', caller),
+      update: readable && callerMay(ext.entity, 'update', caller),
     };
   });
 }
@@ -163,26 +122,28 @@ export function withoutLinkField(ext: ResolvedExtension): AnyEntity {
 const withoutLinkCache = new WeakMap<AnyEntity, Map<string, AnyEntity>>();
 
 /**
- * Renderable fields of an extension for a viewer, prefixed `key.` (form fields,
- * list columns): visible to the viewer, without its id, link field, status and
+ * Renderable fields of an extension for a caller, prefixed `key.` (form fields,
+ * list columns): visible to the caller, without its id, link field, status and
  * backend-generated fields. Labels are bound to the extension's namespace;
  * `scope` is the key (conditions read the extension's values). Editable and
- * written (derived fields) only when the viewer may write the extension
+ * written (derived fields) only when the caller may write the extension
  * (`create` / `update` access).
  *
  * @param ext - The resolved extension
- * @param viewerRole - The viewer's role
+ * @param caller - Who views the form
  * @param operation - `'create'` when the extension row does not exist yet
+ * @param row - The extension row (edit): owner and tenant rules of its fields read it
  */
 export function extensionFields(
   ext: ResolvedExtension,
-  viewerRole: string,
-  operation: 'create' | 'edit'
+  caller: Caller,
+  operation: 'create' | 'edit',
+  row?: Readonly<Record<string, unknown>>
 ): RenderableField[] {
   if (!ext.readable) return [];
   const mayWrite = operation === 'create' ? ext.create : ext.update;
-  return getFieldsForOperation(ext.entity, { operation, viewerRole })
-    .filter((field) => !isOwnedField(ext, field.name))
+  return getFieldsForOperation(ext.entity, { operation, caller, row })
+    .filter((field) => !isExtensionOwnedField(ext, field.name))
     .map((field) => ({
       name: extensionFieldName(ext.key, field.name),
       config: {
@@ -199,22 +160,24 @@ export function extensionFields(
 }
 
 /**
- * Extension field names (prefixed) the viewer may write for an operation: inputs
- * editable for the viewer and derived (`editable: 'computed'`) fields, with their
+ * Extension field names (prefixed) the caller may write for an operation: inputs
+ * editable for the caller and derived (`editable: 'computed'`) fields, with their
  * i18n companions (`<name>I18n`).
  *
  * @param ext - The resolved extension
- * @param viewerRole - The viewer's role
+ * @param caller - Who writes
  * @param operation - `'create'` (insert of the extension) or `'edit'` (update)
+ * @param row - The extension row (edit)
  */
 export function extensionWritable(
   ext: ResolvedExtension,
-  viewerRole: string,
-  operation: 'create' | 'edit'
+  caller: Caller,
+  operation: 'create' | 'edit',
+  row?: Readonly<Record<string, unknown>>
 ): Set<string> {
   const { fields } = describeEntity(ext.entity);
   return new Set(
-    extensionFields(ext, viewerRole, operation)
+    extensionFields(ext, caller, operation, row)
       .filter((field) => field.written)
       .flatMap((field) => {
         const companion = fields[splitExtensionField(field.name)?.[1] ?? field.name]?.companion;

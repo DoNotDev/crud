@@ -10,6 +10,7 @@ import { EntityFilters } from '../EntityFilters';
 import { useCrudFilters } from '../../hooks/useCrudFilters';
 import { useCrudStore } from '../../CrudStore';
 import { adminOnlyFieldEntity, filterProductEntity, statusFilterEntity } from '@dndev/test-entities';
+import { callerAs } from '../../__tests__/fixtures/callers';
 
 // Mock dependencies - use importOriginal to avoid brittle manual re-exports
 vi.mock('@donotdev/core', async (importOriginal) => {
@@ -81,11 +82,6 @@ vi.mock('../../fieldTypeRegistry', () => ({
   isFilterable: (type: string) => type in FILTER_TYPES,
 }));
 
-vi.mock('../../fieldTypeRegistry.store', () => ({
-  getFilterType: (type: string) => FILTER_TYPES[type],
-  isFilterable: (type: string) => type in FILTER_TYPES,
-}));
-
 vi.mock('../../hooks/useReferenceResolver', () => ({
   useReferenceResolver: vi.fn(() => ({
     filter_brands: { b1: 'Brand One', b2: 'Brand Two' },
@@ -116,17 +112,26 @@ describe('EntityFilters', () => {
   });
 
   it('binds entity and shared crud translations without caller wiring', () => {
-    render(<EntityFilters entity={mockEntity} viewerRole="user" />);
+    render(<EntityFilters entity={mockEntity} caller={callerAs('user')} />);
     expect(useTranslation).toHaveBeenCalledWith([mockEntity.namespace, 'crud']);
   });
 
   it('renders filters for entity fields: text = a "contains" input, select = a combobox', () => {
-    render(<EntityFilters entity={mockEntity} viewerRole="user" />);
+    render(<EntityFilters entity={mockEntity} caller={callerAs('user')} />);
     expect(screen.getByPlaceholderText('filter.contains')).toBeTruthy();
     expect(screen.queryByTestId('combobox-Title')).toBeNull();
     expect(screen.getAllByTestId(/^combobox-/).length).toBeGreaterThan(0);
     // No active filter: no "Clear all filters" link
     expect(screen.queryByRole('button', { name: 'filter.clearAll' })).toBeNull();
+  });
+
+  it('keeps the place of "Clear all filters" when no filter is active (no layout shift)', () => {
+    const { container } = render(
+      <EntityFilters entity={mockEntity} caller={callerAs('user')} />
+    );
+    const clear = screen.getByText('filter.clearAll');
+    expect(clear.style.visibility).toBe('hidden');
+    expect(container.querySelector('[data-cols]')!.contains(clear)).toBe(false);
   });
 
   it('renders with data prop', () => {
@@ -135,20 +140,20 @@ describe('EntityFilters', () => {
       { id: '2', title: 'Product 2', status: 'inactive' },
     ];
 
-    render(<EntityFilters entity={mockEntity} viewerRole="user" data={mockData} />);
+    render(<EntityFilters entity={mockEntity} caller={callerAs('user')} data={mockData} />);
 
     expect(screen.getByPlaceholderText('filter.contains')).toBeTruthy();
   });
 
   it('renders with sidebar variant', () => {
-    render(<EntityFilters entity={mockEntity} viewerRole="user" variant="sidebar" />);
+    render(<EntityFilters entity={mockEntity} caller={callerAs('user')} variant="sidebar" />);
 
     expect(screen.getByPlaceholderText('filter.contains')).toBeTruthy();
   });
 
   it('sizes inline columns by the panel width (selects never under 14rem, at most 2 below laptop)', () => {
     const { container } = render(
-      <EntityFilters entity={mockEntity} viewerRole="user" variant="inline" />
+      <EntityFilters entity={mockEntity} caller={callerAs('user')} variant="inline" />
     );
     const grid = container.querySelector('[data-cols]');
     expect(grid).toBeTruthy();
@@ -172,7 +177,7 @@ describe('EntityFilters', () => {
       setShowFavoritesOnly: vi.fn(),
     } as any);
     const { container } = render(
-      <EntityFilters entity={mockEntity} viewerRole="user" variant="inline" />
+      <EntityFilters entity={mockEntity} caller={callerAs('user')} variant="inline" />
     );
     const grid = container.querySelector('[data-cols]')!;
     const clear = screen.getByRole('button', { name: 'filter.clearAll' });
@@ -249,7 +254,7 @@ describe('EntityFilters', () => {
 
   it('uses 1 col for sidebar variant', () => {
     const { container } = render(
-      <EntityFilters entity={mockEntity} viewerRole="user" variant="sidebar" />
+      <EntityFilters entity={mockEntity} caller={callerAs('user')} variant="sidebar" />
     );
     const grid = container.querySelector('[data-cols]');
     expect(grid).toBeTruthy();
@@ -312,6 +317,22 @@ describe('EntityFilters options and chips', () => {
     expect(byValue.dry).toMatchObject({ disabled: false, count: 2 });
     expect(byValue.oily).toMatchObject({ disabled: false, count: 3 });
     expect(byValue.sensitive).toMatchObject({ disabled: false, count: 1 });
+  });
+
+  it('a row with no value counts for every option of a field with a wildcard, for none otherwise', () => {
+    render(
+      <EntityFilters
+        entity={skinEntity}
+        data={[rows[0]!, { id: '4', type: null, skinTypes: null, brandId: 'b1', size: '50 ml' }]}
+        fieldsToFilter={['type', 'skinTypes']}
+      />
+    );
+    const countIn = (label: string, value: string) =>
+      optionsOf(label).find((o) => o.value === value)?.count;
+    expect(countIn('Skin types', 'dry')).toBe(2);
+    expect(countIn('Skin types', 'sensitive')).toBe(1);
+    expect(countIn('Type', 'toner')).toBe(1);
+    expect(countIn('Type', 'serum')).toBe(0);
   });
 
   it('the wildcard value is not offered as a choice', () => {

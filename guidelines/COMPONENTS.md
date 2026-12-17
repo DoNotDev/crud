@@ -177,14 +177,14 @@ Cards in a grid the user re-orders before saving (routine steps, ranked selectio
 For custom layouts, use `useEntityForm`. It automatically resolves translations from `[entity.namespace, 'crud']`; the signed-in viewer role must still be supplied:
 
 ```tsx
-import { useAuth } from '@donotdev/auth';
 import { useEntityForm } from '@donotdev/crud';
+import { useCaller } from '@donotdev/ui';
 
-const viewerRole = useAuth('userRole');
+const caller = useCaller();
 const form = useEntityForm(productEntity, {
   formId: 'product-create',
   operation: 'create',
-  viewerRole,
+  caller,
 });
 ```
 
@@ -198,7 +198,7 @@ Use stable, unique form IDs; respect field editability and live `useFieldConditi
 | `useEntityField` | Single field hook |
 | `getFieldsForOperation` | Form fields for create/edit (`editable`, `written`), from the entity descriptor |
 | `validateEntity` | Validate data against entity schema |
-| `isFieldEditable` | `isFieldEditable(entity, field, viewerRole, op)`: whether the field is an input |
+| `isFieldEditable` | `isFieldEditable(entity, field, caller, op, row?)`: whether the field is an input |
 
 ---
 

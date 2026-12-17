@@ -60,6 +60,12 @@ vi.mock('@donotdev/core', async () => {
   };
 });
 
+// List processing reads filter types from the registry; this test filters nothing.
+vi.mock('../fieldTypeRegistry', () => ({
+  getFilterType: () => undefined,
+  isFilterable: () => false,
+}));
+
 vi.mock('../useCrud', () => ({
   useCrud: (arg: unknown) =>
     arg === 'status'

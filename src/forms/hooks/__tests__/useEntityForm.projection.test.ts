@@ -18,6 +18,7 @@ import { editableModesEntity as entity, requiredTitleEntity as strict } from '@d
 
 import { useFormStore } from '../../../stores';
 import { useEntityForm } from '../useEntityForm';
+import { callerAs } from '../../../__tests__/fixtures/callers';
 
 const { service } = vi.hoisted(() => ({
   service: {
@@ -47,7 +48,7 @@ const draftKey = 'projectionform-form-draft-projection-r1';
 
 function mount(defaultValues: Record<string, unknown> = record) {
   return renderHook(() => useEntityForm(entity, {
-    viewerRole: 'user', operation: 'edit', formId, defaultValues, successPath: null,
+    caller: callerAs('user'), operation: 'edit', formId, defaultValues, successPath: null,
   }));
 }
 
@@ -144,7 +145,7 @@ describe('useEntityForm projection', () => {
     // Emptying the required title: allowed on a draft, rejected on an update (CRUD rules 2, 5).
     const submit = async (status: string) => {
       const { result } = renderHook(() => useEntityForm(strict, {
-        viewerRole: 'user', operation: 'edit', defaultValues: { id: 's1', title: 'T', status }, successPath: null,
+        caller: callerAs('user'), operation: 'edit', defaultValues: { id: 's1', title: 'T', status }, successPath: null,
       }));
       expect(result.current.getValues()).not.toHaveProperty('status');
       act(() => { result.current.setValue('title' as never, null as never); });
@@ -160,7 +161,7 @@ describe('useEntityForm projection', () => {
   // the default writer inserts it even when the viewer may not edit status.
   it('default writer inserts the caller create status the viewer may not edit', async () => {
     const { result } = renderHook(() => useEntityForm(entity, {
-      viewerRole: 'user', operation: 'create', defaultValues: { title: 'New', status: 'draft' }, successPath: null,
+      caller: callerAs('user'), operation: 'create', defaultValues: { title: 'New', status: 'draft' }, successPath: null,
     }));
     expect(result.current.getValues()).not.toHaveProperty('status');
     await act(async () => { await result.current.handleSubmit()(); });

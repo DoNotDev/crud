@@ -17,7 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { urlFilterProductEntity as productEntity } from '@dndev/test-entities';
 
-vi.mock('../fieldTypeRegistry.store', () => ({
+vi.mock('../fieldTypeRegistry', () => ({
   getFilterType: vi.fn((type: string) => {
     const map: Record<string, string> = {
       text: 'text',

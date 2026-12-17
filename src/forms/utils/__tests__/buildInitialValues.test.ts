@@ -16,10 +16,11 @@ import { describe, it, expect } from 'vitest';
 import { buildInitialFromRecord, buildSchemaDefaults } from '../buildInitialValues';
 import { writableFields } from '../writableFields';
 import { initialValuesEntity as entity, projectionDefaultsEntity, snakeCaseFieldEntity } from '@dndev/test-entities';
+import { callerAs } from '../../../__tests__/fixtures/callers';
 
 
-const createFields = writableFields(entity, 'admin', 'create');
-const editFields = writableFields(entity, 'admin', 'edit');
+const createFields = writableFields(entity, callerAs('admin'), 'create');
+const editFields = writableFields(entity, callerAs('admin'), 'edit');
 
 describe('buildSchemaDefaults (create)', () => {
   const defaults = buildSchemaDefaults(entity, createFields);
@@ -57,7 +58,7 @@ describe('buildInitialFromRecord (edit)', () => {
 
 describe('buildInitialFromRecord (field names)', () => {
   const snake = snakeCaseFieldEntity;
-  const fields = writableFields(snake, 'admin', 'edit');
+  const fields = writableFields(snake, callerAs('admin'), 'edit');
 
   it('reads the entity field name only (adapters return entity-keyed rows, no camelCase fallback)', () => {
     const values = buildInitialFromRecord(snake, { starts_on: 'a' }, { fields });
@@ -77,18 +78,18 @@ describe('buildInitialFromRecord (projection onto the written fields)', () => {
 
   it('keeps only what a user edit writes: inputs, computed, companions, and id', () => {
     const values = buildInitialFromRecord(projected, row, {
-      fields: writableFields(projected, 'user', 'edit'),
+      fields: writableFields(projected, callerAs('user'), 'edit'),
       keepId: true,
     });
     expect(values).toEqual({ id: 'r1', title: 'T', titleI18n: { fr: 'T' }, total: 9 });
   });
 
   it('keeps role-gated and create-only fields only when the role / operation writes them', () => {
-    const admin = buildInitialFromRecord(projected, row, { fields: writableFields(projected, 'admin', 'edit') });
+    const admin = buildInitialFromRecord(projected, row, { fields: writableFields(projected, callerAs('admin'), 'edit') });
     expect(admin).toMatchObject({ adminNote: 'n', status: 'available' });
     expect(admin).not.toHaveProperty('sku');
     expect(admin).not.toHaveProperty('id');
-    const create = buildSchemaDefaults(projected, writableFields(projected, 'user', 'create'));
+    const create = buildSchemaDefaults(projected, writableFields(projected, callerAs('user'), 'create'));
     expect(create).toHaveProperty('sku');
     expect(create).not.toHaveProperty('adminNote');
   });

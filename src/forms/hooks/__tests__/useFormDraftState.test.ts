@@ -9,6 +9,7 @@ import { useFormStore } from '../../../stores';
 import { useEntityForm } from '../useEntityForm';
 import { useFormDraftState } from '../useFormDraftState';
 import { pageDraftEntity as entity } from '@dndev/test-entities';
+import { callerAs } from '../../../__tests__/fixtures/callers';
 
 vi.mock('@donotdev/components', async (importOriginal) => ({
   ...await importOriginal<typeof import('@donotdev/components')>(),
@@ -24,11 +25,11 @@ const isIds = (draft: unknown): string[] => {
   return draft;
 };
 function mount(initialIds: string[] = ['a', 'b'], adjust: (ids: string[]) => string[] = (ids) => ids) {
-  return renderHook(() => {
-    const form = useEntityForm(entity, { viewerRole: 'user', formId, operation: 'edit', defaultValues: record, successPath: null });
+  return renderHook(({ initialIds }) => {
+    const form = useEntityForm(entity, { caller: callerAs('user'), formId, operation: 'edit', defaultValues: record, successPath: null });
     const [ids, setIds] = useFormDraftState(form, 'productIds', initialIds, { parse: (draft) => adjust(isIds(draft)) });
     return { form, ids, setIds };
-  });
+  }, { initialProps: { initialIds } });
 }
 function draft() { return useFormStore.getState().loadDraft(draftKey); }
 function deferred() {
@@ -93,20 +94,45 @@ describe('useFormDraftState', () => {
     expect(draft()?.extras).toEqual({ productIds: ['c', 'd'] });
   });
 
-  it('clears the draft when the page left on save and its slot unregistered', async () => {
-    const { result } = mount();
+  it('clears the draft when the page left on save before the write settles', async () => {
+    const { result, unmount } = mount();
     act(() => result.current.setIds(['c']));
-    const unregister = result.current.form.draftState.register('pickedLater', {
-      get: () => ['z'], restore: () => {}, reset: () => {}, edited: () => true,
-    });
     const request = deferred();
     let pending!: Promise<void>;
     await act(async () => { pending = result.current.form.handleSubmit(() => request.promise)(); });
-    expect(draft()?.extras).toMatchObject({ pickedLater: ['z'] });
-    // The page unmounts (optimistic leave): its slot unregisters before the write settles.
-    unregister();
+    unmount();
+    expect(draft()?.extras).toMatchObject({ productIds: ['c'] });
     await act(async () => { request.resolve(); await pending; });
     expect(draft()).toBeNull();
+  });
+
+  it('follows the live value until the user changes it', () => {
+    const { result, rerender } = mount(['a']);
+    rerender({ initialIds: ['a', 'b'] });
+    expect(result.current.ids).toEqual(['a', 'b']);
+    act(() => result.current.setIds((ids) => [...ids, 'mine']));
+    rerender({ initialIds: ['z'] });
+    expect(result.current.ids).toEqual(['a', 'b', 'mine']);
+  });
+
+  it('a value set back to the live one is no edit: no draft, and it follows again', () => {
+    vi.useFakeTimers();
+    const { result, rerender } = mount(['a']);
+    act(() => result.current.setIds(['b']));
+    act(() => result.current.setIds(['a']));
+    act(() => { vi.advanceTimersByTime(3000); });
+    expect(draft()).toBeNull();
+    rerender({ initialIds: ['z'] });
+    expect(result.current.ids).toEqual(['z']);
+  });
+
+  it('once saved, the value stays shown until the live one changes, then follows it', async () => {
+    const { result, rerender } = mount(['a']);
+    act(() => result.current.setIds(['c']));
+    await act(async () => { await result.current.form.handleSubmit(vi.fn())(); });
+    expect(result.current.ids).toEqual(['c']);
+    rerender({ initialIds: ['c', 'theirs'] });
+    expect(result.current.ids).toEqual(['c', 'theirs']);
   });
 
   it('keeps initial when the stored value does not parse', () => {

@@ -17,8 +17,10 @@ import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useFormStore } from '../../../stores';
+import { useController } from 'react-hook-form';
 import { useEntityForm } from '../useEntityForm';
 import { draftAcknowledgementEntity as entity } from '@dndev/test-entities';
+import { callerAs } from '../../../__tests__/fixtures/callers';
 
 vi.mock('@donotdev/components', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@donotdev/components')>()),
@@ -33,7 +35,7 @@ const stored: Row = { id: 'record-1', title: 'Stored title', note: 'Stored note'
 function mount(initial: { row?: Row; loading?: boolean } = {}) {
   return renderHook(
     ({ row = stored, loading = false }: { row?: Row; loading?: boolean }) =>
-      useEntityForm(entity, { viewerRole: 'user', operation: 'edit', formId, defaultValues: row, loading }),
+      useEntityForm(entity, { caller: callerAs('user'), operation: 'edit', formId, defaultValues: row, loading }),
     { initialProps: initial }
   );
 }
@@ -65,8 +67,11 @@ describe('useEntityForm reset', () => {
   it('resetForm clears the draft, the edits and the page-state slots; later edits autosave again', async () => {
     vi.useFakeTimers();
     const { result } = mount();
-    const slot = { get: () => ['x'], edited: () => true, restore: vi.fn(), reset: vi.fn() };
-    act(() => { result.current.draftState.register('picked', slot); });
+    const { formKey } = result.current.draftState;
+    const picked = () => useFormStore.getState().editor(formKey).pageState.picked;
+    act(() => { useFormStore.getState().registerSlot(formKey, 'picked', { initial: () => [], parse: (value) => value }); });
+    act(() => useFormStore.getState().setPageState(formKey, 'picked', ['x']));
+    expect(picked()).toEqual({ value: ['x'] });
     act(() => result.current.setValue('title', 'Mine', { shouldDirty: true }));
     await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
     expect(draftOf()?.data).toMatchObject({ title: 'Mine' });
@@ -75,11 +80,32 @@ describe('useEntityForm reset', () => {
     expect(draftOf()).toBeNull();
     expect(result.current.getValues('title')).toBe('Stored title');
     expect(result.current.isDirty).toBe(false);
-    expect(slot.reset).toHaveBeenCalledOnce();
+    expect(picked()).toBeUndefined();
 
     act(() => result.current.setValue('note', 'Later', { shouldDirty: true }));
     await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
     expect(draftOf()?.data).toMatchObject({ note: 'Later' });
+  });
+});
+
+describe('useEntityForm isDirty', () => {
+  it('a displayed key the record does not hold is no edit: typed back or reset, nothing is unsaved', async () => {
+    const { result } = renderHook(() => {
+      const form = useEntityForm(entity, { caller: callerAs('user'), operation: 'edit', formId, defaultValues: stored });
+      // A control on a nested key without a stored value (a translation), as a page renders it.
+      useController({ name: 'titleI18n.en' as 'title', control: form.control });
+      const title = useController({ name: 'title', control: form.control });
+      return { form, title };
+    });
+    expect(result.current.form.isDirty).toBe(false);
+    await act(async () => { result.current.title.field.onChange('Mine'); });
+    expect(result.current.form.isDirty).toBe(true);
+    await act(async () => { result.current.title.field.onChange('Stored title'); });
+    expect(result.current.form.isDirty).toBe(false);
+    await act(async () => { result.current.title.field.onChange('Mine'); });
+    act(() => result.current.form.resetForm());
+    await act(async () => { result.current.title.field.onChange('Stored title'); });
+    expect(result.current.form.isDirty).toBe(false);
   });
 });
 
@@ -179,9 +205,9 @@ describe('useEntityForm draft session', () => {
     useFormStore.getState().saveDraft(draftKeyOf('record-1'), { title: 'Edited' }, entity.name, 'record-1', { picked: ['x'] });
     const { result } = mount();
     await waitFor(() => expect(result.current.getValues('title')).toBe('Edited'));
-    const restore = vi.fn();
-    act(() => { result.current.draftState.register('picked', { get: () => [], edited: () => false, restore, reset: () => {} }); });
-    expect(restore).toHaveBeenCalledWith(['x']);
+    const { formKey } = result.current.draftState;
+    act(() => { useFormStore.getState().registerSlot(formKey, 'picked', { initial: () => [], parse: (value) => value }); });
+    expect(useFormStore.getState().editor(formKey).pageState.picked).toEqual({ value: ['x'] });
   });
 
   it('the autosave keeps a restored draft\'s base row; a merge or another record moves it to the current row', async () => {

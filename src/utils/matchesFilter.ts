@@ -12,26 +12,44 @@
 
 import type { FieldFilterConfig } from '@donotdev/core';
 
-import { getFilterType } from '../fieldTypeRegistry.store';
+import { getFilterType } from '../fieldTypeRegistry';
 
 /** Filter types whose values are option codes or ids: matched exactly, any-of. */
 const OPTION_FILTER_TYPES = new Set(['select', 'multiselect', 'reference']);
 
+/** The stored values of an option field: each item of an array, else the value; empty ones left out. */
+export function storedOptionsOf(value: unknown): string[] {
+  return [value]
+    .flat()
+    .filter((item) => item !== null && item !== undefined && item !== '')
+    .map(String);
+}
+
+/**
+ * Whether stored options stand for every option of their field: the field has a `wildcard`
+ * and they hold it, or nothing is stored (not filled in restricts nothing).
+ */
+export function coversEveryOption(
+  stored: readonly string[],
+  wildcard: string | undefined
+): boolean {
+  return (
+    wildcard !== undefined && (stored.length === 0 || stored.includes(wildcard))
+  );
+}
+
 /**
  * Whether a select / multiselect / reference value matches the selected options:
  * exact (case-sensitive) equality; an array value matches when any of its items is
- * selected; a value holding `wildcard` matches any selection.
+ * selected; with a `wildcard`, {@link coversEveryOption} matches any selection.
  */
 function matchesOptions(
   itemValue: unknown,
   selected: readonly unknown[],
   wildcard: string | undefined
 ): boolean {
-  if (itemValue === null || itemValue === undefined) return false;
-  const values = (Array.isArray(itemValue) ? itemValue : [itemValue]).map(
-    String
-  );
-  if (wildcard !== undefined && values.includes(wildcard)) return true;
+  const values = storedOptionsOf(itemValue);
+  if (coversEveryOption(values, wildcard)) return true;
   const wanted = new Set(selected.map(String));
   return values.some((value) => wanted.has(value));
 }
@@ -44,7 +62,7 @@ function matchesOptions(
  * - `select`, `multiselect`, `reference` (option codes, ids): exact, case-sensitive
  *   equality. An array item value (multiselect) matches when any of its items is
  *   selected; an array filter value selects any of its values (any-of). A value
- *   holding `filter.wildcard` matches any selection.
+ *   holding `filter.wildcard`, or empty on a field that has one, matches any selection.
  * - `range` (number, price amount, date): min/max; `rating`: minimum
  *
  * Null/undefined handling for range filters:
@@ -73,6 +91,7 @@ function matchesOptions(
  * matchesFilter('toner_pad', 'toner', 'select'); // false (exact)
  * matchesFilter(['dry', 'oily'], ['oily', 'normal'], 'multiselect'); // true (any-of)
  * matchesFilter(['all'], 'dry', 'multiselect', { wildcard: 'all' }); // true
+ * matchesFilter(null, 'dry', 'multiselect', { wildcard: 'all' }); // true (not filled in)
  * ```
  */
 export function matchesFilter(

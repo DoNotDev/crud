@@ -19,8 +19,7 @@
 // This registry only handles UI components + filter/display metadata.
 
 import { Check } from 'lucide-react';
-import { lazy } from 'react';
-import type { ChangeEvent, ReactElement } from 'react';
+import type { ReactElement } from 'react';
 
 import {
   Badge,
@@ -46,37 +45,6 @@ import {
 import type { FieldType } from '@donotdev/core';
 import type { EntityField, Picture } from '@donotdev/core';
 
-import {
-  ControlledCheckboxField,
-  ControlledComboboxField,
-  ControlledDropdownField,
-  ControlledMultiDropdownField,
-  ControlledNumberField,
-  ControlledPasswordField,
-  ControlledPhoneField,
-  ControlledRangeField,
-  ControlledRatingField,
-  ControlledDurationField,
-  ControlledRadioField,
-  ControlledReferenceField,
-  ControlledYearField,
-  ControlledTextField,
-  ControlledTextareaField,
-  ControlledSwitchField,
-  ControlledGdprConsentField,
-  ControlledCurrencyField,
-  ControlledPriceField,
-} from './components/controlled';
-import {
-  AvatarFieldComponent,
-  BadgeFieldComponent,
-  ButtonFieldComponent,
-  HiddenFieldComponent,
-  TextAreaComponent,
-  RichTextComponent,
-  TextFieldComponent,
-} from './components/form/fields';
-import type { UncontrolledFieldProps } from './FieldRegistry';
 import type {
   ComponentRegistration,
   FieldTypeMetadata,
@@ -89,98 +57,9 @@ import {
 } from './components/DisplayThumbnail';
 import { PrivateFileLink } from './components/fields/display/PrivateFileLink';
 import { translateLabel } from './forms/utils/translateFieldLabel';
+import { LAZY_FIELD_EDITORS } from './lazyFieldEditors';
 import { isPrivateFileAsset } from './utils/fileStorage';
 import { renderRichText } from './utils/renderRichText';
-
-// Heavy editors load on first render in a form, not with the module: importing any
-// crud hook (a shop's card list) used to ship the upload stack (dnd-kit, react-easy-crop),
-// the calendar, rich text and maps. FormFieldRenderer renders them inside <Suspense>.
-const ControlledFileField = lazy(() =>
-  import('./components/controlled/file/ControlledFileField').then((m) => ({
-    default: m.ControlledFileField,
-  }))
-);
-const ControlledMultiFileField = lazy(() =>
-  import('./components/controlled/file/ControlledMultiFileField').then((m) => ({
-    default: m.ControlledMultiFileField,
-  }))
-);
-const ControlledDocumentField = lazy(() =>
-  import('./components/controlled/file/ControlledDocumentField').then((m) => ({
-    default: m.ControlledDocumentField,
-  }))
-);
-const ControlledMultiDocumentField = lazy(() =>
-  import('./components/controlled/file/ControlledMultiDocumentField').then(
-    (m) => ({
-      default: m.ControlledMultiDocumentField,
-    })
-  )
-);
-const ControlledImageField = lazy(() =>
-  import('./components/controlled/file/ControlledImageField').then((m) => ({
-    default: m.ControlledImageField,
-  }))
-);
-const ControlledMultiImageField = lazy(() =>
-  import('./components/controlled/file/ControlledMultiImageField').then(
-    (m) => ({
-      default: m.ControlledMultiImageField,
-    })
-  )
-);
-const ControlledDateField = lazy(() =>
-  import('./components/controlled/complex/ControlledDateField').then((m) => ({
-    default: m.ControlledDateField,
-  }))
-);
-const ControlledTimestampField = lazy(() =>
-  import('./components/controlled/complex/ControlledTimestampField').then(
-    (m) => ({
-      default: m.ControlledTimestampField,
-    })
-  )
-);
-const ControlledRichTextField = lazy(() =>
-  import('./components/controlled/complex/ControlledRichTextField').then(
-    (m) => ({
-      default: m.ControlledRichTextField,
-    })
-  )
-);
-const ControlledAddressField = lazy(() =>
-  import('./components/controlled/complex/ControlledAddressField').then(
-    (m) => ({
-      default: m.ControlledAddressField,
-    })
-  )
-);
-const ControlledGeoPointField = lazy(() =>
-  import('./components/controlled/complex/ControlledGeoPointField').then(
-    (m) => ({
-      default: m.ControlledGeoPointField,
-    })
-  )
-);
-const ControlledMapField = lazy(() =>
-  import('./components/controlled/complex/ControlledMapField').then((m) => ({
-    default: m.ControlledMapField,
-  }))
-);
-const ControlledMultiInputField = lazy(() =>
-  import('./components/controlled/complex/ControlledMultiInputField').then(
-    (m) => ({
-      default: m.ControlledMultiInputField,
-    })
-  )
-);
-const ControlledFieldArrayField = lazy(() =>
-  import('./components/controlled/complex/ControlledFieldArrayField').then(
-    (m) => ({
-      default: m.ControlledFieldArrayField,
-    })
-  )
-);
 
 // ============================================================================
 // Display Formatters
@@ -860,38 +739,20 @@ const displayFormatters: Record<string, DisplayFormatter> = {
 };
 
 // ============================================================================
-// Type-safe helpers
-// ============================================================================
-
-/**
- * Type guard to check if config is for avatar field
- */
-function isAvatarConfig(config: EntityField): config is EntityField<'avatar'> {
-  return config.type === 'avatar';
-}
-
-/**
- * Type guard to check if config is for badge field
- */
-function isBadgeConfig(config: EntityField): config is EntityField<'badge'> {
-  return config.type === 'badge';
-}
-
-// ============================================================================
 // Registration
 // ============================================================================
-
-let registered = false;
 
 /**
  * Register all built-in field types with unified registry.
  * This is the single source of truth for framework built-ins.
- * Built-in uncontrolled adapters translate label keys with the supplied `t`
- * before rendering visual components; custom adapter props remain unchanged.
+ * Display formatters and filter metadata are registered here, eagerly; the form
+ * components (controlled editors, uncontrolled adapters) are the lazy ones of
+ * `LAZY_FIELD_EDITORS`, so importing this file never imports an editor or react-hook-form.
+ * The built-in uncontrolled adapters (`uncontrolledFieldAdapters`) translate label keys with
+ * the supplied `t` before rendering visual components; custom adapter props remain unchanged.
  *
- * Receives both registries as parameters to avoid circular imports
- * (fieldTypeRegistry.ts ↔ registerBuiltinFieldTypes.tsx), which caused
- * esbuild to tree-shake the entire registration module.
+ * Called once by `fieldTypeRegistry.ts`, which owns both registries and passes them in
+ * (this file never imports the registry: no cycle).
  */
 export function registerAllBuiltinFieldTypes(
   metadataRegistry: Map<string, FieldTypeMetadata>,
@@ -903,20 +764,27 @@ export function registerAllBuiltinFieldTypes(
     ) => void;
   }
 ): void {
-  if (registered) return;
-  registered = true;
-
-  // Local helper — closes over the registries so all 47 call sites stay untouched.
-  const registerBuiltinFieldType = (metadata: FieldTypeMetadata): void => {
-    const { type, components } = metadata;
-    if (components) {
-      fieldRegistry.registerComponent(
-        type,
-        components.controlled,
-        components.uncontrolled
+  // Local helper — closes over the registries so all call sites stay untouched. The
+  // components come from the lazy table (lazyFieldEditors, SSOT): no editor is imported here.
+  const registerBuiltinFieldType = (
+    metadata: Omit<FieldTypeMetadata, 'components'>
+  ): void => {
+    const editor = LAZY_FIELD_EDITORS[metadata.type];
+    if (!editor) {
+      throw new Error(
+        `No lazy field editor for field type "${metadata.type}" (add it to LAZY_FIELD_EDITORS)`
       );
     }
-    metadataRegistry.set(type, metadata);
+    const components: ComponentRegistration = {
+      controlled: editor.component,
+      uncontrolled: editor.uncontrolled,
+    };
+    fieldRegistry.registerComponent(
+      metadata.type,
+      components.controlled,
+      components.uncontrolled
+    );
+    metadataRegistry.set(metadata.type, { ...metadata, components });
   };
 
   // Text-based
@@ -925,28 +793,6 @@ export function registerAllBuiltinFieldTypes(
     filterable: true,
     filterType: 'text',
     displayFormatter: displayFormatters.text,
-    components: {
-      controlled: ControlledTextField,
-      uncontrolled: (props: UncontrolledFieldProps) => {
-        const { value, onChange, label, error, config } = props;
-        const stringValue = typeof value === 'string' ? value : '';
-        return (
-          <TextFieldComponent
-            label={translateLabel(label || '', props.t)}
-            value={stringValue}
-            onChange={(
-              e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>
-            ) => {
-              // For text fields, value is always string
-              const newValue: string = e.target.value;
-              onChange(newValue);
-            }}
-            error={error}
-            {...config.options}
-          />
-        );
-      },
-    },
   });
 
   registerBuiltinFieldType({
@@ -954,29 +800,6 @@ export function registerAllBuiltinFieldTypes(
     filterable: true,
     filterType: 'text',
     displayFormatter: displayFormatters.email,
-    components: {
-      controlled: ControlledTextField,
-      uncontrolled: (props: UncontrolledFieldProps) => {
-        const { value, onChange, label, error, config } = props;
-        const stringValue = typeof value === 'string' ? value : '';
-        return (
-          <TextFieldComponent
-            label={translateLabel(label || '', props.t)}
-            value={stringValue}
-            onChange={(
-              e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>
-            ) => {
-              // For email fields, value is always string
-              const newValue: string = e.target.value;
-              onChange(newValue);
-            }}
-            error={error}
-            type="email"
-            {...config.options}
-          />
-        );
-      },
-    },
   });
 
   registerBuiltinFieldType({
@@ -984,29 +807,6 @@ export function registerAllBuiltinFieldTypes(
     filterable: true,
     filterType: 'text',
     displayFormatter: displayFormatters.url,
-    components: {
-      controlled: ControlledTextField,
-      uncontrolled: (props: UncontrolledFieldProps) => {
-        const { value, onChange, label, error, config } = props;
-        const stringValue = typeof value === 'string' ? value : '';
-        return (
-          <TextFieldComponent
-            label={translateLabel(label || '', props.t)}
-            value={stringValue}
-            onChange={(
-              e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>
-            ) => {
-              // For url fields, value is always string
-              const newValue: string = e.target.value;
-              onChange(newValue);
-            }}
-            error={error}
-            type="url"
-            {...config.options}
-          />
-        );
-      },
-    },
   });
 
   registerBuiltinFieldType({
@@ -1014,29 +814,6 @@ export function registerAllBuiltinFieldTypes(
     filterable: true,
     filterType: 'text',
     displayFormatter: displayFormatters.color,
-    components: {
-      controlled: ControlledTextField,
-      uncontrolled: (props: UncontrolledFieldProps) => {
-        const { value, onChange, label, error, config } = props;
-        const stringValue = typeof value === 'string' ? value : '';
-        return (
-          <TextFieldComponent
-            label={translateLabel(label || '', props.t)}
-            value={stringValue}
-            onChange={(
-              e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>
-            ) => {
-              // For color fields, value is always string
-              const newValue: string = e.target.value;
-              onChange(newValue);
-            }}
-            error={error}
-            type="color"
-            {...config.options}
-          />
-        );
-      },
-    },
   });
 
   registerBuiltinFieldType({
@@ -1044,26 +821,6 @@ export function registerAllBuiltinFieldTypes(
     filterable: true,
     filterType: 'text',
     displayFormatter: displayFormatters.textarea,
-    components: {
-      controlled: ControlledTextareaField,
-      uncontrolled: (props: UncontrolledFieldProps) => {
-        const { value, onChange, label, error, config } = props;
-        const stringValue = typeof value === 'string' ? value : '';
-        return (
-          <TextAreaComponent
-            label={translateLabel(label || '', props.t)}
-            value={stringValue}
-            onChange={(e: ChangeEvent<HTMLTextAreaElement>) => {
-              // For textarea fields, value is always string
-              const newValue: string = e.target.value;
-              onChange(newValue);
-            }}
-            error={error}
-            {...config.options}
-          />
-        );
-      },
-    },
   });
 
   registerBuiltinFieldType({
@@ -1071,26 +828,6 @@ export function registerAllBuiltinFieldTypes(
     filterable: true,
     filterType: 'text',
     displayFormatter: displayFormatters.richtext,
-    components: {
-      controlled: ControlledRichTextField,
-      uncontrolled: (props: UncontrolledFieldProps) => {
-        const { value, onChange, label, error, config } = props;
-        const stringValue = typeof value === 'string' ? value : '';
-        return (
-          <RichTextComponent
-            label={translateLabel(label || '', props.t)}
-            value={stringValue}
-            onChange={(e: ChangeEvent<HTMLTextAreaElement>) => {
-              // For richtext fields, value is always string
-              const newValue: string = e.target.value;
-              onChange(newValue);
-            }}
-            error={error}
-            {...config.options}
-          />
-        );
-      },
-    },
   });
 
   registerBuiltinFieldType({
@@ -1098,9 +835,6 @@ export function registerAllBuiltinFieldTypes(
     filterable: false,
     filterType: 'none',
     displayFormatter: displayFormatters.password,
-    components: {
-      controlled: ControlledPasswordField,
-    },
   });
 
   registerBuiltinFieldType({
@@ -1108,9 +842,6 @@ export function registerAllBuiltinFieldTypes(
     filterable: true,
     filterType: 'text',
     displayFormatter: displayFormatters.tel,
-    components: {
-      controlled: ControlledPhoneField,
-    },
   });
 
   registerBuiltinFieldType({
@@ -1118,29 +849,6 @@ export function registerAllBuiltinFieldTypes(
     filterable: true,
     filterType: 'text',
     displayFormatter: displayFormatters.iban,
-    components: {
-      controlled: ControlledTextField,
-      uncontrolled: (props: UncontrolledFieldProps) => {
-        const { value, onChange, label, error, config } = props;
-        const stringValue = typeof value === 'string' ? value : '';
-        return (
-          <TextFieldComponent
-            label={translateLabel(label || '', props.t)}
-            value={stringValue}
-            onChange={(
-              e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>
-            ) => {
-              const newValue: string = e.target.value
-                .replace(/\s/g, '')
-                .toUpperCase();
-              onChange(newValue);
-            }}
-            error={error}
-            {...config.options}
-          />
-        );
-      },
-    },
   });
 
   // Numeric
@@ -1149,9 +857,6 @@ export function registerAllBuiltinFieldTypes(
     filterable: true,
     filterType: 'range',
     displayFormatter: displayFormatters.number,
-    components: {
-      controlled: ControlledNumberField,
-    },
   });
 
   registerBuiltinFieldType({
@@ -1159,9 +864,6 @@ export function registerAllBuiltinFieldTypes(
     filterable: true,
     filterType: 'range',
     displayFormatter: displayFormatters.currency,
-    components: {
-      controlled: ControlledCurrencyField,
-    },
   });
 
   registerBuiltinFieldType({
@@ -1169,9 +871,6 @@ export function registerAllBuiltinFieldTypes(
     filterable: true,
     filterType: 'range',
     displayFormatter: displayFormatters.price,
-    components: {
-      controlled: ControlledPriceField,
-    },
   });
 
   registerBuiltinFieldType({
@@ -1179,9 +878,6 @@ export function registerAllBuiltinFieldTypes(
     filterable: true,
     filterType: 'range',
     displayFormatter: displayFormatters.range,
-    components: {
-      controlled: ControlledRangeField,
-    },
   });
 
   registerBuiltinFieldType({
@@ -1189,9 +885,6 @@ export function registerAllBuiltinFieldTypes(
     filterable: true,
     filterType: 'range',
     displayFormatter: displayFormatters.year,
-    components: {
-      controlled: ControlledYearField,
-    },
   });
 
   registerBuiltinFieldType({
@@ -1199,9 +892,6 @@ export function registerAllBuiltinFieldTypes(
     filterable: true,
     filterType: 'rating',
     displayFormatter: displayFormatters.rating,
-    components: {
-      controlled: ControlledRatingField,
-    },
   });
 
   registerBuiltinFieldType({
@@ -1209,9 +899,6 @@ export function registerAllBuiltinFieldTypes(
     filterable: true,
     filterType: 'range',
     displayFormatter: displayFormatters.duration,
-    components: {
-      controlled: ControlledDurationField,
-    },
   });
 
   // Boolean
@@ -1220,9 +907,6 @@ export function registerAllBuiltinFieldTypes(
     filterable: true,
     filterType: 'select',
     displayFormatter: displayFormatters.boolean,
-    components: {
-      controlled: ControlledCheckboxField,
-    },
   });
 
   registerBuiltinFieldType({
@@ -1230,9 +914,6 @@ export function registerAllBuiltinFieldTypes(
     filterable: true,
     filterType: 'select',
     displayFormatter: displayFormatters.checkbox,
-    components: {
-      controlled: ControlledCheckboxField,
-    },
   });
 
   registerBuiltinFieldType({
@@ -1240,9 +921,6 @@ export function registerAllBuiltinFieldTypes(
     filterable: true,
     filterType: 'select',
     displayFormatter: displayFormatters.gdprConsent,
-    components: {
-      controlled: ControlledGdprConsentField,
-    },
   });
 
   registerBuiltinFieldType({
@@ -1250,9 +928,6 @@ export function registerAllBuiltinFieldTypes(
     filterable: true,
     filterType: 'select',
     displayFormatter: displayFormatters.switch,
-    components: {
-      controlled: ControlledSwitchField,
-    },
   });
 
   // Date/time
@@ -1261,9 +936,6 @@ export function registerAllBuiltinFieldTypes(
     filterable: true,
     filterType: 'range',
     displayFormatter: displayFormatters.date,
-    components: {
-      controlled: ControlledDateField,
-    },
   });
 
   registerBuiltinFieldType({
@@ -1271,9 +943,6 @@ export function registerAllBuiltinFieldTypes(
     filterable: true,
     filterType: 'range',
     displayFormatter: displayFormatters['datetime-local'],
-    components: {
-      controlled: ControlledDateField,
-    },
   });
 
   registerBuiltinFieldType({
@@ -1281,9 +950,6 @@ export function registerAllBuiltinFieldTypes(
     filterable: true,
     filterType: 'range',
     displayFormatter: displayFormatters.time,
-    components: {
-      controlled: ControlledDateField,
-    },
   });
 
   registerBuiltinFieldType({
@@ -1291,9 +957,6 @@ export function registerAllBuiltinFieldTypes(
     filterable: true,
     filterType: 'range',
     displayFormatter: displayFormatters.week,
-    components: {
-      controlled: ControlledDateField,
-    },
   });
 
   registerBuiltinFieldType({
@@ -1301,9 +964,6 @@ export function registerAllBuiltinFieldTypes(
     filterable: true,
     filterType: 'range',
     displayFormatter: displayFormatters.month,
-    components: {
-      controlled: ControlledDateField,
-    },
   });
 
   registerBuiltinFieldType({
@@ -1311,9 +971,6 @@ export function registerAllBuiltinFieldTypes(
     filterable: true,
     filterType: 'range',
     displayFormatter: displayFormatters.timestamp,
-    components: {
-      controlled: ControlledTimestampField,
-    },
   });
 
   // File & Document
@@ -1322,9 +979,6 @@ export function registerAllBuiltinFieldTypes(
     filterable: false,
     filterType: 'none',
     displayFormatter: displayFormatters.file,
-    components: {
-      controlled: ControlledFileField,
-    },
   });
 
   registerBuiltinFieldType({
@@ -1332,9 +986,6 @@ export function registerAllBuiltinFieldTypes(
     filterable: false,
     filterType: 'none',
     displayFormatter: displayFormatters.files,
-    components: {
-      controlled: ControlledMultiFileField,
-    },
   });
 
   registerBuiltinFieldType({
@@ -1342,9 +993,6 @@ export function registerAllBuiltinFieldTypes(
     filterable: false,
     filterType: 'none',
     displayFormatter: displayFormatters.document,
-    components: {
-      controlled: ControlledDocumentField,
-    },
   });
 
   registerBuiltinFieldType({
@@ -1352,9 +1000,6 @@ export function registerAllBuiltinFieldTypes(
     filterable: false,
     filterType: 'none',
     displayFormatter: displayFormatters.documents,
-    components: {
-      controlled: ControlledMultiDocumentField,
-    },
   });
 
   registerBuiltinFieldType({
@@ -1362,9 +1007,6 @@ export function registerAllBuiltinFieldTypes(
     filterable: false,
     filterType: 'none',
     displayFormatter: displayFormatters.image,
-    components: {
-      controlled: ControlledImageField,
-    },
   });
 
   registerBuiltinFieldType({
@@ -1372,9 +1014,6 @@ export function registerAllBuiltinFieldTypes(
     filterable: false,
     filterType: 'none',
     displayFormatter: displayFormatters.images,
-    components: {
-      controlled: ControlledMultiImageField,
-    },
   });
 
   // Complex
@@ -1383,9 +1022,6 @@ export function registerAllBuiltinFieldTypes(
     filterable: false,
     filterType: 'none',
     displayFormatter: displayFormatters.geopoint,
-    components: {
-      controlled: ControlledGeoPointField,
-    },
   });
 
   registerBuiltinFieldType({
@@ -1393,9 +1029,6 @@ export function registerAllBuiltinFieldTypes(
     filterable: true,
     filterType: 'address',
     displayFormatter: displayFormatters.address,
-    components: {
-      controlled: ControlledAddressField,
-    },
   });
 
   registerBuiltinFieldType({
@@ -1403,9 +1036,6 @@ export function registerAllBuiltinFieldTypes(
     filterable: false,
     filterType: 'none',
     displayFormatter: displayFormatters.map,
-    components: {
-      controlled: ControlledMapField,
-    },
   });
 
   registerBuiltinFieldType({
@@ -1413,9 +1043,6 @@ export function registerAllBuiltinFieldTypes(
     filterable: false,
     filterType: 'none',
     displayFormatter: displayFormatters.array,
-    components: {
-      controlled: ControlledMultiInputField,
-    },
   });
 
   registerBuiltinFieldType({
@@ -1423,9 +1050,6 @@ export function registerAllBuiltinFieldTypes(
     filterable: false,
     filterType: 'none',
     displayFormatter: displayFormatters['field-array'],
-    components: {
-      controlled: ControlledFieldArrayField,
-    },
   });
 
   // Selection
@@ -1434,9 +1058,6 @@ export function registerAllBuiltinFieldTypes(
     filterable: true,
     filterType: 'select',
     displayFormatter: displayFormatters.select,
-    components: {
-      controlled: ControlledComboboxField,
-    },
   });
 
   registerBuiltinFieldType({
@@ -1444,9 +1065,6 @@ export function registerAllBuiltinFieldTypes(
     filterable: true,
     filterType: 'select',
     displayFormatter: displayFormatters.combobox,
-    components: {
-      controlled: ControlledComboboxField,
-    },
   });
 
   registerBuiltinFieldType({
@@ -1454,9 +1072,6 @@ export function registerAllBuiltinFieldTypes(
     filterable: true,
     filterType: 'multiselect',
     displayFormatter: displayFormatters.multiselect,
-    components: {
-      controlled: ControlledMultiDropdownField,
-    },
   });
 
   registerBuiltinFieldType({
@@ -1464,9 +1079,6 @@ export function registerAllBuiltinFieldTypes(
     filterable: true,
     filterType: 'select',
     displayFormatter: displayFormatters.radio,
-    components: {
-      controlled: ControlledRadioField,
-    },
   });
 
   // Reference
@@ -1475,9 +1087,6 @@ export function registerAllBuiltinFieldTypes(
     filterable: true,
     filterType: 'reference',
     displayFormatter: displayFormatters.reference,
-    components: {
-      controlled: ControlledReferenceField,
-    },
   });
 
   // Special
@@ -1486,18 +1095,6 @@ export function registerAllBuiltinFieldTypes(
     filterable: false,
     filterType: 'none',
     displayFormatter: displayFormatters.hidden,
-    components: {
-      controlled: ControlledTextField,
-      uncontrolled: (props: UncontrolledFieldProps) => {
-        const { name, value } = props;
-        return (
-          <HiddenFieldComponent
-            name={name}
-            value={typeof value === 'string' ? value : ''}
-          />
-        );
-      },
-    },
   });
 
   registerBuiltinFieldType({
@@ -1505,29 +1102,6 @@ export function registerAllBuiltinFieldTypes(
     filterable: false,
     filterType: 'none',
     displayFormatter: displayFormatters.avatar,
-    components: {
-      controlled: ControlledTextField,
-      uncontrolled: (props: UncontrolledFieldProps) => {
-        const { value, onChange, error, config, t } = props;
-        if (!isAvatarConfig(config)) {
-          throw new Error('Invalid config type for avatar field');
-        }
-        const stringValue = typeof value === 'string' ? value : '';
-        return (
-          <AvatarFieldComponent
-            config={config}
-            value={stringValue}
-            onChange={(newValue: string) => {
-              // For avatar fields, value is always string
-              onChange(newValue);
-            }}
-            error={error || undefined}
-            t={t}
-            {...config.options}
-          />
-        );
-      },
-    },
   });
 
   registerBuiltinFieldType({
@@ -1535,68 +1109,25 @@ export function registerAllBuiltinFieldTypes(
     filterable: false,
     filterType: 'none',
     displayFormatter: displayFormatters.badge,
-    components: {
-      controlled: ControlledTextField,
-      uncontrolled: (props: UncontrolledFieldProps) => {
-        const { value, onChange, error, config, t } = props;
-        if (!isBadgeConfig(config)) {
-          throw new Error('Invalid config type for badge field');
-        }
-        const stringValue = typeof value === 'string' ? value : '';
-        return (
-          <BadgeFieldComponent
-            config={config}
-            value={stringValue}
-            onChange={(newValue: string) => {
-              // For badge fields, value is always string
-              onChange(newValue);
-            }}
-            error={error || undefined}
-            t={t}
-            {...config.options}
-          />
-        );
-      },
-    },
+  });
+
+  // Embeddings (`vector`): written by app code, never a form input nor shown
+  registerBuiltinFieldType({
+    type: 'vector',
+    filterable: false,
+    filterType: 'none',
+    displayFormatter: () => '',
   });
 
   registerBuiltinFieldType({
     type: 'submit',
     filterable: false,
     filterType: 'none',
-    components: {
-      controlled: ControlledTextField,
-      uncontrolled: (props: UncontrolledFieldProps) => {
-        const { name, label, config } = props;
-        return (
-          <ButtonFieldComponent
-            label={translateLabel(label || name, props.t)}
-            type="submit"
-            onClick={() => {}}
-            {...config.options}
-          />
-        );
-      },
-    },
   });
 
   registerBuiltinFieldType({
     type: 'reset',
     filterable: false,
     filterType: 'none',
-    components: {
-      controlled: ControlledTextField,
-      uncontrolled: (props: UncontrolledFieldProps) => {
-        const { name, label, config } = props;
-        return (
-          <ButtonFieldComponent
-            label={translateLabel(label || name, props.t)}
-            type="reset"
-            onClick={() => {}}
-            {...config.options}
-          />
-        );
-      },
-    },
   });
 }

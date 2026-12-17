@@ -2,7 +2,7 @@
 
 /**
  * @fileoverview Field filtering utility
- * @description Filters entity fields based on operation type, visibility, and viewer role.
+ * @description Filters entity fields based on operation type, visibility, and caller.
  *
  * @version 0.1.0
  * @since 0.0.1
@@ -12,8 +12,11 @@
 import {
   describeEntity,
   describeField,
+  guestCaller,
   isFieldVisible,
   type AnyEntity,
+  type AudienceContext,
+  type Caller,
   type EntityField,
   type FieldDescriptor,
   type FieldType,
@@ -53,8 +56,15 @@ export interface RenderableField<T extends FieldType = FieldType> {
 export interface GetFieldsForOperationOptions {
   /** Form operation type */
   operation: 'create' | 'edit';
-  /** Viewer role for editability checks (defaults to 'guest' if undefined) */
-  viewerRole?: string;
+  /** Who views the form (`useCaller()` in `@donotdev/ui`); default: a guest */
+  caller?: Caller;
+  /**
+   * The row the form is on (the stored row on edit, the form values on create): owner and
+   * tenant rules of `visibility` / `editable` read it. Without it, such a rule does not
+   * admit the caller (the server decides).
+   * @since 0.5.0
+   */
+  row?: Readonly<Record<string, unknown>>;
   /**
    * Available field names (for edit mode).
    * When provided, only fields in this list are returned.
@@ -62,6 +72,9 @@ export interface GetFieldsForOperationOptions {
    */
   availableFields?: string[];
 }
+
+/** A plain field map has no owner nor tenant field: owner and tenant rules do not hold. */
+const NO_ROW_RULES: AudienceContext = { owners: [], scope: null };
 
 /** Descriptors of a plain field map, built once per map (no entity name: errors name `<fields>`). */
 const fieldMapCache = new WeakMap<object, Readonly<Record<string, FieldDescriptor>>>();
@@ -75,11 +88,13 @@ const fieldMapCache = new WeakMap<object, Readonly<Record<string, FieldDescripto
 function describeInput(entity: EntityFieldsInput): {
   fields: Record<string, EntityField<FieldType>>;
   descriptors: Readonly<Record<string, FieldDescriptor>>;
+  context: AudienceContext;
 } {
   if ('fields' in entity && 'name' in entity && typeof entity.name === 'string') {
     // why: the guard above identifies an entity (fields + name); a field map has field configs as values
     const whole = entity as AnyEntity;
-    return { fields: whole.fields, descriptors: describeEntity(whole).fields };
+    const { fields, access } = describeEntity(whole);
+    return { fields: whole.fields, descriptors: fields, context: access };
   }
   const fields = entity as Record<string, EntityField<FieldType>>;
   let descriptors = fieldMapCache.get(fields);
@@ -92,11 +107,11 @@ function describeInput(entity: EntityFieldsInput): {
     );
     fieldMapCache.set(fields, descriptors);
   }
-  return { fields, descriptors };
+  return { fields, descriptors, context: NO_ROW_RULES };
 }
 
 /**
- * Filters entity fields based on operation type and viewer role, from the entity
+ * Filters entity fields based on operation type and caller, from the entity
  * descriptor (`describeEntity`: write class, `editableFor`, visibility).
  *
  * Pure function, no React dependencies. Use for building custom form layouts.
@@ -104,13 +119,14 @@ function describeInput(entity: EntityFieldsInput): {
  * Per write class (design 3.4):
  * - `never` (hidden, `editable: 'generated'`, backend names): not shown, except
  *   technical fields on edit, shown read-only (`id`, `createdAt`, ...)
- * - `program` (`editable: false`): shown read-only
+ * - `program` (`editable: false`): shown read-only; a `vector` field is not shown
  * - `derived` (`editable: 'computed'`): shown read-only, written by the form
- * - `user`: an input when `editableFor(viewerRole, operation)`, else read-only
+ * - `user`: an input when `editableFor(caller, operation, row)`, else read-only
  *
  * **Create operation:** excludes `visibility: 'technical'` fields.
  * **Edit operation:** if `availableFields` is provided, only returns those fields.
- * Fields the viewer cannot see (`visibility` above the role, `hidden`) are left out.
+ * Fields the caller does not see (`visibility` not admitting them on `row`, `hidden`) are
+ * left out. UX only: the server enforces both rules for every caller.
  *
  * @param entity - Entity definition from defineEntity(), or a field map
  * @param options - Filtering options
@@ -124,7 +140,7 @@ function describeInput(entity: EntityFieldsInput): {
  *
  * const editFields = getFieldsForOperation(productEntity, {
  *   operation: 'edit',
- *   viewerRole: 'admin',
+ *   caller, // useCaller() from @donotdev/ui
  * });
  *
  * // Inputs for written editable fields; read-only display for the others
@@ -147,9 +163,8 @@ export function getFieldsForOperation(
   entity: EntityFieldsInput,
   options: GetFieldsForOperationOptions
 ): RenderableField[] {
-  const { operation, viewerRole: viewerRoleProp, availableFields } = options;
-  const viewerRole = viewerRoleProp ?? 'guest';
-  const { fields, descriptors } = describeInput(entity);
+  const { operation, caller = guestCaller(), row, availableFields } = options;
+  const { fields, descriptors, context } = describeInput(entity);
 
   const result: RenderableField[] = [];
 
@@ -158,13 +173,16 @@ export function getFieldsForOperation(
     const visibility = descriptor.visibleAt;
 
     // Use unified visibility check (same as EntityDisplayRenderer)
-    if (!isFieldVisible(visibility, viewerRole)) continue;
+    if (!isFieldVisible(visibility, caller, row, context)) continue;
 
     // Create mode: technical fields are set by the backend
     if (operation === 'create' && visibility === 'technical') continue;
 
     // Never written: only technical fields are shown (read-only, edit mode)
     if (descriptor.write === 'never' && visibility !== 'technical') continue;
+
+    // Embeddings (`vector`): written by app code, never shown in a form
+    if (descriptor.value.kind === 'vector') continue;
 
     // Edit mode: only show fields that exist in availableFields (backend filtered)
     if (
@@ -175,7 +193,7 @@ export function getFieldsForOperation(
       continue;
     }
 
-    const editable = descriptor.editableFor(viewerRole, operation);
+    const editable = descriptor.editableFor(caller, operation, row);
     result.push({
       name: fieldName,
       config,

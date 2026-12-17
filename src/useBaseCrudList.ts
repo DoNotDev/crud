@@ -27,30 +27,19 @@ import type { OptimisticMeta, CacheOptions } from './types';
 import { useCrud, getCrudServiceInstance, EMPTY_OPTIMISTIC } from './useCrud';
 import type { UseCrudOptions } from './useCrud';
 import { useServerPrefetch } from './useServerPrefetch';
+import {
+  effectivePageMode,
+  listRead,
+  newCursorCache,
+  outgrowsClientRead,
+  pageOf,
+} from './utils/cursorPages';
+import type { CursorCache, PaginationConfig } from './utils/cursorPages';
 import { mergeWithOptimistic } from './utils/mergeWithOptimistic';
 import { injectScopeFilter, getCurrentScopeValue } from './utils/scopeUtils';
 import { useRowTranslator } from './utils/useRowTranslator';
 
-/** Cursor cache for server-side pagination */
-type CursorCache = Map<number, string | null>;
-
-/** Max items for client-side mode. Beyond this, auto-switches to server pagination. */
-const AUTO_CLIENT_LIMIT = 1000;
-
-/** Pagination configuration */
-export interface PaginationConfig {
-  /**
-   * Pagination mode:
-   * - `'auto'` (default) — fetches up to 1000 client-side. If total > 1000, auto-switches to server pagination.
-   * - `'client'` — fetches all (up to limit), paginates in browser. Best for < 1000 items.
-   * - `'server'` — fetches one page at a time via cursor. Required for very large collections.
-   */
-  mode: 'auto' | 'client' | 'server';
-  /** Page number for server-side pagination (1-indexed) */
-  page: number;
-  /** Page size for server-side pagination */
-  pageSize: number;
-}
+export type { PaginationConfig } from './utils/cursorPages';
 
 /** Base options for list hooks */
 export interface UseBaseCrudListOptions<T> extends UseCrudOptions<T> {
@@ -115,17 +104,15 @@ export function useBaseCrudList<T extends { id: string } = { id: string }>(
   ) as Record<string, OptimisticMeta>;
 
   // 4. Server-side pagination: cursor cache (only for paginated lists)
-  const cursorCacheRef = useRef<CursorCache>(new Map([[1, null]]));
-  const lastFetchedPageRef = useRef<number>(0);
+  const cursorCacheRef = useRef<CursorCache>(newCursorCache());
+  /** The page the current server read starts (`pageRead`), to cut its rows. */
+  const readFromPageRef = useRef<number>(1);
 
-  // 4b. Auto-mode: start as client, switch to server if total > AUTO_CLIENT_LIMIT
+  // 4b. Auto-mode: start as client, switch to server when the read has more rows (`hasMore`)
   const [autoSwitchedToServer, setAutoSwitchedToServer] = useState(false);
-  const effectiveMode: 'client' | 'server' =
-    pagination?.mode === 'auto'
-      ? autoSwitchedToServer
-        ? 'server'
-        : 'client'
-      : (pagination?.mode ?? 'client');
+  const effectiveMode = pagination
+    ? effectivePageMode(pagination.mode, autoSwitchedToServer)
+    : 'client';
 
   // 5. Get current scope value for dependency tracking
   const scopeValue = getCurrentScopeValue(scope);
@@ -154,44 +141,12 @@ export function useBaseCrudList<T extends { id: string } = { id: string }>(
       );
     }
 
-    // Client-side pagination - fetch all (up to AUTO_CLIENT_LIMIT for auto mode)
-    if (effectiveMode === 'client') {
-      const clientOpts =
-        pagination.mode === 'auto' && !scopedQueryOptions?.limit
-          ? { ...scopedQueryOptions, limit: AUTO_CLIENT_LIMIT }
-          : scopedQueryOptions;
-      return service.getListQueryOptions<T>(
-        collection,
-        clientOpts,
-        schema,
-        cacheOptions,
-        schemaType
-      );
-    }
-
-    // Server-side pagination - cursor-based
-    const cursorCache = cursorCacheRef.current;
-    const lastFetchedPage = lastFetchedPageRef.current;
-    const { page, pageSize } = pagination;
-
-    let startAfter: string | undefined;
-    let itemsToFetch: number;
-
-    if (cursorCache.has(page)) {
-      startAfter = cursorCache.get(page) ?? undefined;
-      itemsToFetch = pageSize;
-    } else if (page > lastFetchedPage && cursorCache.has(lastFetchedPage)) {
-      const pagesToFetch = page - lastFetchedPage;
-      startAfter = cursorCache.get(lastFetchedPage) ?? undefined;
-      itemsToFetch = pagesToFetch * pageSize;
-    } else {
-      startAfter = undefined;
-      itemsToFetch = page * pageSize;
-    }
-
+    // Paged: in the browser (up to AUTO_CLIENT_LIMIT in auto mode) or by cursor (server)
+    const read = listRead(scopedQueryOptions, pagination, effectiveMode, cursorCacheRef.current);
+    readFromPageRef.current = read.fromPage;
     return service.getListQueryOptions<T>(
       collection,
-      { ...scopedQueryOptions, limit: itemsToFetch, startAfter },
+      read.options,
       schema,
       cacheOptions,
       schemaType
@@ -228,15 +183,9 @@ export function useBaseCrudList<T extends { id: string } = { id: string }>(
   useServerPrefetch(queryOptions, enabled, scope);
   const onServer = !isClient();
 
-  // 7b. Auto-switch: if auto mode and total exceeds what we fetched, flip to server
+  // 7b. Auto-switch: if auto mode and the read stopped short of the matching rows, flip to server
   useEffect(() => {
-    if (
-      pagination?.mode === 'auto' &&
-      !autoSwitchedToServer &&
-      queryData &&
-      queryData.total != null &&
-      queryData.total > queryData.items.length
-    ) {
+    if (pagination && outgrowsClientRead(pagination.mode, autoSwitchedToServer, queryData)) {
       setAutoSwitchedToServer(true);
     }
   }, [queryData, pagination?.mode, autoSwitchedToServer]);
@@ -251,36 +200,15 @@ export function useBaseCrudList<T extends { id: string } = { id: string }>(
 
     // Server-side pagination: extract current page and update cursor cache
     if (effectiveMode === 'server' && pagination && items.length > 0) {
-      const cursorCache = cursorCacheRef.current;
-      const lastFetchedPage = lastFetchedPageRef.current;
-      const { page, pageSize } = pagination;
-
-      const totalItemsFetched = items.length;
-      const pagesFetched = Math.ceil(totalItemsFetched / pageSize);
-
-      if (pagesFetched > 1 || page > lastFetchedPage) {
-        const startPage = cursorCache.has(page) ? page : lastFetchedPage + 1;
-
-        for (let p = startPage; p <= page; p++) {
-          const endIndex = (p - startPage + 1) * pageSize - 1;
-          if (endIndex < items.length) {
-            const lastItemOfPage = items[endIndex] as { id: string };
-            cursorCache.set(p + 1, lastItemOfPage.id);
-          }
-        }
-      }
-
-      if (queryData.lastVisible) {
-        cursorCache.set(page + 1, queryData.lastVisible);
-      }
-
-      lastFetchedPageRef.current = Math.max(lastFetchedPage, page);
-
-      const startIndex = cursorCache.has(page)
-        ? 0
-        : (page - lastFetchedPage - 1) * pageSize;
-      const endIndex = startIndex + pageSize;
-      items = items.slice(startIndex, endIndex);
+      items = pageOf(
+        items,
+        queryData.lastVisible,
+        cursorCacheRef.current,
+        readFromPageRef.current,
+        pagination.page,
+        pagination.pageSize,
+        (item) => item.id
+      );
     }
 
     // Merge with optimistic updates
@@ -302,12 +230,12 @@ export function useBaseCrudList<T extends { id: string } = { id: string }>(
       }
     }
 
+    // Server pages read the count (`count: true`); in the browser the rows read are all
     const baseTotal = queryData.total ?? items.length;
     const adjustedTotal = baseTotal + optimisticAdditions - optimisticDeletions;
 
     return {
       items: mergedItems.map(translateRow),
-      // Always return total so auto-mode can detect when to switch
       total: adjustedTotal,
     };
   }, [
@@ -325,8 +253,7 @@ export function useBaseCrudList<T extends { id: string } = { id: string }>(
     if (!isAvailable) return;
     // Reset cursor cache on refresh for server-side pagination
     if (effectiveMode === 'server') {
-      cursorCacheRef.current = new Map([[1, null]]);
-      lastFetchedPageRef.current = 0;
+      cursorCacheRef.current = newCursorCache();
     }
     await invalidate();
     await refetch();

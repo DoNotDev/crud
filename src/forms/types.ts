@@ -22,6 +22,7 @@ import type {
 import type { FormDraftStateRegistry } from './hooks/useFormDraftState';
 import type {
   AnyEntity,
+  Caller,
   CreateInput,
   EntityExtensions,
   EntityFormDefaultValues,
@@ -37,7 +38,7 @@ import type {
   dndevSchema,
 } from '@donotdev/core';
 
-import type { RenderableField, ViewerRole } from './utils';
+import type { RenderableField } from './utils';
 import type { FormStatus } from '../stores/FormStore';
 
 // Re-export commonly needed types for convenience
@@ -51,7 +52,6 @@ export type {
   ValidationRules,
   dndevSchema,
   RenderableField,
-  ViewerRole,
 };
 
 /**
@@ -166,17 +166,19 @@ export interface UseEntityFormOptions<
    *   never count).
    * - create: create defaults (e.g. `status: 'draft'`, a parent reference).
    * Fields the form does not write (generated, technical, `editable: false`,
-   * role-denied) never enter form state, the local draft or the payload.
+   * denied to the caller) never enter form state, the local draft or the payload.
    */
   defaultValues?: EntityFormDefaultValues<E, Op>;
 
   /**
-   * Viewer role for editability checks.
-   * Determines which fields render as inputs vs read-only.
-   * If not provided, defaults to 'guest' (most restrictive)
-   * @default 'guest'
+   * Who fills the form (`useCaller()` in `@donotdev/ui`: uid, role, tier, memberships):
+   * which fields are shown and which render as inputs (field `visibility` / `editable`,
+   * owner and tenant rules read on the stored row). Default: a guest (most restrictive).
+   * UX only: the server enforces the same rules for every caller. Pass a stable value
+   * (`useCaller()` is memoized).
+   * @since 0.5.0
    */
-  viewerRole?: string;
+  caller?: Caller;
 
   /**
    * When fields validate (React Hook Form `mode`). Default `'onTouched'`: a field shows
@@ -414,10 +416,10 @@ export interface EntityFormReturn<
   t: (key: string, options?: Record<string, unknown>) => string;
 
   /**
-   * Current viewer role.
-   * Always has a value (defaults to 'guest' if not provided).
+   * Who fills the form (`options.caller`; a guest when not given).
+   * @since 0.5.0
    */
-  viewerRole: string;
+  caller: Caller;
 
   /**
    * Form ID for state tracking.

@@ -8,6 +8,7 @@ import * as v from 'valibot';
 import { describe, expect, it } from 'vitest';
 
 import { defineEntity } from '@donotdev/core';
+import type { Caller } from '@donotdev/core';
 
 import { createConditionAwareResolver } from '../conditionAwareResolver';
 import { translateFieldErrors } from '../fieldErrorMessages';
@@ -45,10 +46,12 @@ const t = (key: string, options: Record<string, unknown> = {}) =>
   );
 
 const written = new Set(Object.keys(entity.fields));
+/** The entity's default write audience (admin): every required field is demanded (rule 9). */
+const admin: Caller = { uid: 'a1', role: 'admin', tier: 'free', memberships: [] };
 const valid = { name: 'Ann', phone: null, email: null, siret: null, code: null, status: 'available' };
 
 async function messages(values: Record<string, unknown>) {
-  const resolve = createConditionAwareResolver(entity, 'create', written, t);
+  const resolve = createConditionAwareResolver(entity, 'create', written, { caller: admin, rules: entity }, t);
   const result = await resolve(values, undefined, { fields: {}, shouldUseNativeValidation: false });
   return Object.fromEntries(
     Object.entries(result.errors).map(([name, error]) => [name, (error as { message?: string }).message])

@@ -83,6 +83,13 @@ export {
   type ComponentRegistration,
 } from './fieldTypeRegistry';
 
+// Lazy form editors - load them ahead of the form (on intent, when idle)
+export {
+  preloadFieldEditors,
+  preloadFieldEditorsOnIntent,
+  useIdleAppFieldEditors,
+} from './lazyFieldEditors';
+
 // Form building blocks - for custom forms
 export {
   // Hooks
@@ -104,7 +111,6 @@ export {
 
 // Form types
 export type {
-  ViewerRole,
   RenderableField,
   GetFieldsForOperationOptions,
   EntityFieldsInput,
@@ -133,7 +139,11 @@ export type {
 } from './forms';
 
 // Upload context and hooks - for custom upload components
-export { UploadProvider, useUploadContext } from './contexts';
+export {
+  UploadProvider,
+  useUploadContext,
+  useUploadFolder,
+} from './contexts';
 export type { UploadProviderProps } from './contexts';
 export {
   useFileUpload,
@@ -201,10 +211,13 @@ export type {
 export { formatValue } from './components/DisplayFieldRenderer';
 
 // Reference utilities
-export { buildReferenceLabel } from './components/controlled/select/ControlledReferenceField';
+export { buildReferenceLabel } from './utils/referenceLabel';
 
 // Filter matching utility - standalone for non-React contexts
 export { matchesFilter } from './utils/matchesFilter';
+
+// Entity operations the UI offers a caller (UX only: the server enforces)
+export { callerMay } from './utils/callerMay';
 
 // Sort options of the filters bar
 export {

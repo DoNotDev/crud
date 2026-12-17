@@ -17,9 +17,9 @@ import { useMemo } from 'react';
 import { describeEntity } from '@donotdev/core';
 import type { AnyEntity } from '@donotdev/core';
 
-import { buildReferenceLabel } from '../components/controlled/select/ControlledReferenceField';
 import { useCrudList } from '../useCrudList';
 import { resolveReferenceEntity } from '../utils/referenceEntity';
+import { buildReferenceLabel } from '../utils/referenceLabel';
 
 /** Lookup map: collection → { id → displayLabel } */
 export type ReferenceData = Record<string, Record<string, string>>;

@@ -50,12 +50,13 @@ import {
   rateLimitKey,
   shouldShowSuccessToast,
 } from './CrudService.internal';
-import { entitySchemasOf, storedRowsFor, writtenOf } from './CrudService.writeRules';
+import { callerSchemasOf, entitySchemasOf, storedRowsFor, writeCallerOf, writtenOf } from './CrudService.writeRules';
 import type { CrudServiceInternal, MutationOptions } from './types';
 
 /**
  * Schemas a caller may pass with a bulk (0.2 API). The CRUD rules run on the entity's
- * own schemas (`entitySchemasOf(collection)`), whatever is passed here.
+ * own schemas (`callerSchemasOf(collection, …)`, rule 9 for the write's caller), whatever is passed
+ * here.
  *
  * @version 0.4.0
  * @since 0.2.0
@@ -155,7 +156,9 @@ export async function bulkImpl<T extends Record<string, unknown>>(
   // -------------------------------------------------------------------------
   // 4. CRUD rules (core/schemas crud/, as on the server) on each row: inserts by
   //    `prepareCreate`, updates by `prepareUpdate` on their stored row (cache,
-  //    else read). Then the access gate with each row's schema.
+  //    else read), each with its own schemas (rule 9: the caller read once for the
+  //    whole bulk, `writeCallerOf`, then `callerSchemasOf` per row).
+  //    Then the access gate with each row's schema.
   // -------------------------------------------------------------------------
   const schemas = entitySchemasOf(collection);
   const touchedIds = [...updates.map((u) => u.id), ...deletes];
@@ -169,15 +172,23 @@ export async function bulkImpl<T extends Record<string, unknown>>(
     patch: patch as Record<string, unknown>,
   }));
   const storedRows = await storedRowsFor(self, collection, updateRows, schemas.get);
-  const preparedInserts = inserts.map((row) =>
-    prepareCreate(schemas, row as Record<string, unknown>)
+  const caller = await writeCallerOf(self);
+  const insertSchemas = inserts.map((row) =>
+    callerSchemasOf(collection, { op: 'create', values: row as Record<string, unknown>, caller })
   );
-  const preparedUpdates = updateRows.map(({ id, patch }) =>
-    prepareUpdate(schemas, { id, patch, stored: storedRows.get(id) })
+  const updateSchemas = updateRows.map(({ id, patch }) =>
+    callerSchemasOf(collection, { op: 'update', values: patch, stored: storedRows.get(id), caller })
   );
-  const accessSchemas = new Set<dndevSchema<unknown>>(
-    [...preparedInserts, ...preparedUpdates].map((prepared) => schemas[prepared.schemaKey])
+  const preparedInserts = inserts.map((row, index) =>
+    prepareCreate(insertSchemas[index]!, row as Record<string, unknown>)
   );
+  const preparedUpdates = updateRows.map(({ id, patch }, index) =>
+    prepareUpdate(updateSchemas[index]!, { id, patch, stored: storedRows.get(id) })
+  );
+  // The schema each row is written with.
+  const insertSchemaOf = preparedInserts.map((prepared, index) => insertSchemas[index]![prepared.schemaKey]);
+  const updateSchemaOf = preparedUpdates.map((prepared, index) => updateSchemas[index]![prepared.schemaKey]);
+  const accessSchemas = new Set<dndevSchema<unknown>>([...insertSchemaOf, ...updateSchemaOf]);
   // Deletes only: any schema of the entity carries its visibility metadata.
   if (accessSchemas.size === 0) accessSchemas.add(schemas.update);
   for (const schema of accessSchemas) assertCanAccess(self.adapter, collection, schema);
@@ -199,9 +210,8 @@ export async function bulkImpl<T extends Record<string, unknown>>(
     const clientId = (inserts[index] as Record<string, unknown>).id;
     return typeof clientId === 'string' ? { ...written, id: clientId } : written;
   });
-  const encryptedInserts: CrudCreateInput<T>[] = preparedInserts.map((prepared, index) => {
-    const row = writtenInserts[index]!;
-    const insertPiiFields = getPiiFields(schemas[prepared.schemaKey]);
+  const encryptedInserts: CrudCreateInput<T>[] = writtenInserts.map((row, index) => {
+    const insertPiiFields = getPiiFields(insertSchemaOf[index]!);
     return (
       insertPiiFields.length > 0 && self.security
         ? self.security.encryptPii(row, insertPiiFields)
@@ -212,9 +222,8 @@ export async function bulkImpl<T extends Record<string, unknown>>(
   const writtenUpdates = preparedUpdates.map((prepared) =>
     writtenOf(prepared, collection, 'bulk.update')
   );
-  const encryptedUpdates = preparedUpdates.map((prepared, index) => {
-    const patchRecord = writtenUpdates[index]!;
-    const updatePiiFields = getPiiFields(schemas[prepared.schemaKey]);
+  const encryptedUpdates = writtenUpdates.map((patchRecord, index) => {
+    const updatePiiFields = getPiiFields(updateSchemaOf[index]!);
     const encrypted = (
       updatePiiFields.length > 0 && self.security
         ? self.security.encryptPii(patchRecord, updatePiiFields)
@@ -236,8 +245,8 @@ export async function bulkImpl<T extends Record<string, unknown>>(
     previous: previousSnapshot,
     writtenInserts,
     writtenUpdates,
-    insertSchemas: preparedInserts.map((prepared) => schemas[prepared.schemaKey]),
-    updateSchemas: preparedUpdates.map((prepared) => schemas[prepared.schemaKey]),
+    insertSchemas: insertSchemaOf,
+    updateSchemas: updateSchemaOf,
   });
   let startedWrite: Promise<BulkResult> | undefined;
   let committedResult: BulkResult | undefined;

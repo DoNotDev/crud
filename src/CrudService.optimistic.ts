@@ -40,7 +40,7 @@ import {
   withResilience,
 } from './CrudService.internal';
 import { CRUD_OPERATION } from './types';
-import { entitySchemasOf, storedRowsFor, writtenOf } from './CrudService.writeRules';
+import { entitySchemasOf, storedRowsFor, writeSchemasOf, writtenOf } from './CrudService.writeRules';
 import type { CrudServiceInternal, MutationOptions } from './types';
 
 export async function addOptimisticImpl<T extends { id?: string }>(
@@ -50,9 +50,11 @@ export async function addOptimisticImpl<T extends { id?: string }>(
   _schema: dndevSchema<T>,
   options?: MutationOptions
 ): Promise<T & { id: string }> {
-  // CRUD create rules (core/schemas crud/create) on the entity's schemas, as every writer.
-  const schemas = entitySchemasOf(collection);
-  const prepared = prepareCreate(schemas, input as Record<string, unknown>);
+  // CRUD create rules (core/schemas crud/create) on the entity's schemas (rule 9: the
+  // write's caller, `writeSchemasOf`), as every writer.
+  const values = input as Record<string, unknown>;
+  const schemas = await writeSchemasOf(self, collection, { op: 'create', values });
+  const prepared = prepareCreate(schemas, values);
   // why: the entity's schemas are built at runtime (dndevSchema<unknown>); the adapter API carries the caller's row type T
   const schema = schemas[prepared.schemaKey] as dndevSchema<T>;
   const data = writtenOf(prepared, collection, 'addOptimistic') as T;
@@ -166,12 +168,13 @@ export async function updateOptimisticImpl<T>(
   // Auto-initialize with Firestore if not already initialized
   await ensureAdapter(self);
 
-  // CRUD update rules (core/schemas crud/update) on the entity's schemas and the stored
-  // row (cache, else read).
-  const schemas = entitySchemasOf(collection);
+  // CRUD update rules (core/schemas crud/update) on the entity's schemas (rule 9: the
+  // write's caller, `writeSchemasOf`) and the stored row (cache, else read).
   const patchRecord = patch as Record<string, unknown>;
-  const storedRows = await storedRowsFor(self, collection, [{ id, patch: patchRecord }], schemas.get);
-  const prepared = prepareUpdate(schemas, { id, patch: patchRecord, stored: storedRows.get(id) });
+  const storedRows = await storedRowsFor(self, collection, [{ id, patch: patchRecord }], entitySchemasOf(collection).get);
+  const storedRow = storedRows.get(id);
+  const schemas = await writeSchemasOf(self, collection, { op: 'update', values: patchRecord, stored: storedRow });
+  const prepared = prepareUpdate(schemas, { id, patch: patchRecord, stored: storedRow });
   // why: the entity's schemas are built at runtime (dndevSchema<unknown>); the adapter API carries the caller's row type T
   const schema = schemas[prepared.schemaKey] as dndevSchema<T>;
   const data = writtenOf(prepared, collection, 'updateOptimistic') as Partial<T>;

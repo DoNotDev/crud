@@ -12,6 +12,7 @@ import { useFormStore } from '../../../stores';
 import { useUploadStore } from '../../../stores/UploadStore';
 import { useEntityForm } from '../useEntityForm';
 import { draftAcknowledgementEntity as entity } from '@dndev/test-entities';
+import { callerAs } from '../../../__tests__/fixtures/callers';
 
 const gate = vi.hoisted(() => ({ hold: undefined as (() => Promise<void>) | undefined }));
 vi.mock('@donotdev/components', async (importOriginal) => ({
@@ -37,7 +38,7 @@ const defaults = { title: 'Caller title', address: { street: 'Caller street', ci
 const formId = 'draft-acknowledgement';
 const draftKey = 'draftacknowledgement-form-draft-draft-acknowledgement';
 function mount(options: { loading?: boolean; operation?: 'create' | 'edit' } = {}) {
-  return renderHook(() => useEntityForm(entity, { viewerRole: 'user',
+  return renderHook(() => useEntityForm(entity, { caller: callerAs('user'),
     operation: 'create', formId,
     defaultValues: options.operation === 'edit' ? { ...defaults, id: 'record-1' } : defaults,
     ...options,
@@ -91,7 +92,7 @@ describe('entity form local drafts and submitted editor baselines', () => {
 
   it.each([false, true])('waits for loading before initializing create defaults (saved draft: %s)', (saved) => {
     if (saved) useFormStore.getState().saveDraft(draftKey, { title: 'Restored' }, entity.name);
-    const { result, rerender } = renderHook(({ loading }) => useEntityForm(entity, { viewerRole: 'user',
+    const { result, rerender } = renderHook(({ loading }) => useEntityForm(entity, { caller: callerAs('user'),
       operation: 'create', formId, defaultValues: defaults, loading,
     }), { initialProps: { loading: true } });
     expect(result.current.getValues('title')).toBeUndefined();
@@ -119,7 +120,7 @@ describe('entity form local drafts and submitted editor baselines', () => {
     const uploadFn = vi.fn(async () => stored);
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
     const { result } = renderHook(() => {
-      const form = useEntityForm(entity, { viewerRole: 'user', operation: 'create', formId, defaultValues: defaults });
+      const form = useEntityForm(entity, { caller: callerAs('user'), operation: 'create', formId, defaultValues: defaults });
       const { field } = useController({ control: form.control, name: 'image' });
       const upload = useFileUpload({ name: 'image', value: field.value, onChange: field.onChange, uploadFn });
       return { form, field, upload };
@@ -189,7 +190,7 @@ describe('entity form local drafts and submitted editor baselines', () => {
   it('flags a draft edited from an older version of the stored row as a conflict', async () => {
     const older = { ...defaults, id: 'record-1', updatedAt: '2026-01-01T00:00:00.000Z' };
     useFormStore.getState().saveDraft(`${draftKey}-record-1`, { title: 'Draft title' }, entity.name, 'record-1', { '@record': older });
-    const { result } = renderHook(() => useEntityForm(entity, { viewerRole: 'user', operation: 'edit', formId,
+    const { result } = renderHook(() => useEntityForm(entity, { caller: callerAs('user'), operation: 'edit', formId,
       defaultValues: { ...defaults, id: 'record-1', updatedAt: '2026-02-01T00:00:00.000Z' },
     }));
     await waitFor(() => expect(toast).toHaveBeenCalledOnce());

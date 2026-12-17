@@ -15,6 +15,9 @@
  *   comparisons fail on it, as in Firestore and SQL (`NULL`). A `null` field is a value
  *   the backends treat differently under `!=` / `not-in` and in sort order: cannot tell.
  * - Nested field paths (`a.b`), object / date values, mixed types: cannot tell.
+ * - `contains` (any case): exact when the text holds the value as is, or when both are
+ *   ASCII (lower-cased alike everywhere); other letters fold by the database's collation:
+ *   cannot tell.
  *
  * @version 0.1.0
  * @since 0.3.12
@@ -51,6 +54,19 @@ function inList(value: Scalar, list: readonly Scalar[]): boolean | undefined {
  * Order of two field values, or undefined when the backends could order them
  * differently (null, mixed types, objects).
  */
+/** Printable ASCII and controls only: lower-cased the same by JS and every SQL collation. */
+const ASCII = /^[\x00-\x7f]*$/;
+
+/**
+ * Whether `text` holds `part`, any case (SQL `ILIKE '%part%'`): true / false when exact,
+ * undefined when other letters leave the case folding to the database's collation.
+ */
+function containsAnyCase(text: string, part: string): boolean | undefined {
+  if (text.includes(part)) return true;
+  if (!ASCII.test(text) || !ASCII.test(part)) return undefined;
+  return text.toLowerCase().includes(part.toLowerCase());
+}
+
 function compareValues(a: unknown, b: unknown): number | undefined {
   if (typeof a === 'number' && typeof b === 'number') return a - b;
   if (typeof a === 'string' && typeof b === 'string') {
@@ -121,6 +137,12 @@ function matchesClause(
       if (value === undefined || value === null) return false;
       if (!Array.isArray(value)) return undefined;
       return value.some((item) => isScalar(item) && wanted.includes(item));
+    }
+    case 'contains': {
+      if (typeof expected !== 'string') return undefined;
+      if (value === undefined || value === null) return false;
+      if (typeof value !== 'string') return undefined;
+      return containsAnyCase(value, expected);
     }
     default:
       return undefined;

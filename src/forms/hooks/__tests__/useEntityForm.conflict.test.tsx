@@ -29,6 +29,7 @@ import type { QueryClient } from '@donotdev/core';
 import { useFormStore } from '../../../stores';
 import { useCrudDoc } from '../../../useCrudDoc';
 import { useEntityForm } from '../useEntityForm';
+import { callerAs } from '../../../__tests__/fixtures/callers';
 
 type Row = Record<string, unknown> & { id: string; updatedAt: string };
 type Ops = {
@@ -100,7 +101,7 @@ function mountTab() {
     () => {
       const doc = useCrudDoc(entity, 'record-1');
       const form = useEntityForm(entity, {
-        viewerRole: 'user',
+        caller: callerAs('user'),
         operation: 'edit',
         formId: 'conflict',
         defaultValues: doc.data ?? undefined,

@@ -251,6 +251,18 @@ export class CrudService implements CrudServiceInternal {
   }
 
   /**
+   * Whether the configured adapter runs `contains` where clauses (a part of a text, any
+   * case) in its database (`ICrudAdapter.supportsContains`: Supabase). Search UIs offer a
+   * server text search only when true. False until the adapter is initialized.
+   *
+   * @returns Whether `contains` is supported
+   * @since 0.5.0
+   */
+  supportsContains(): boolean {
+    return this.adapter?.supportsContains === true;
+  }
+
+  /**
    * Query options of a report: a read-only view read with `report: true` (rows as the
    * view gives them, no `id` / `status` added, no default order), key
    * `reportQueryKey` (`['report', view, <schema field names>, JSON(queryOptions)]`), never

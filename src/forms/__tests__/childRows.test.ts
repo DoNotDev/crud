@@ -30,6 +30,7 @@ import {
 } from '../childRows';
 import type { ChildBulkWrite } from '../childRows';
 import { extensionFields, resolveExtensions } from '../extend';
+import { callerAs } from '../../__tests__/fixtures/callers';
 
 const saved = [
   { id: 'l1', orderId: 'o1', productId: 'p1', quantity: 1 },
@@ -121,7 +122,7 @@ describe('child rows from a draft (untrusted)', () => {
       changes: { l1: { quantity: 3, note: 'x', id: 'hack', unknown: 1 }, l2: { quantity: 'many' } },
       added: [{ id: 'n1', orderId: 'other', productId: 'p3', quantity: 2, note: 'y' }],
       removed: ['l2', 'n1'],
-    }, 'admin');
+    }, callerAs('admin'));
     expect(edits).toEqual({
       changes: { l1: { quantity: 3 } },
       added: [{ id: 'n1', orderId: 'o1', productId: 'p3', quantity: 2 }],
@@ -130,8 +131,8 @@ describe('child rows from a draft (untrusted)', () => {
   });
 
   it('rejects a foreign shape and ids that are not record ids', () => {
-    expect(() => parseChildEdits({ entity: lineEntity, parent }, { rows: [] }, 'admin')).toThrow();
-    expect(() => parseChildEdits({ entity: lineEntity, parent }, { changes: {}, added: [], removed: ['a b'] }, 'admin')).toThrow();
+    expect(() => parseChildEdits({ entity: lineEntity, parent }, { rows: [] }, callerAs('admin'))).toThrow();
+    expect(() => parseChildEdits({ entity: lineEntity, parent }, { changes: {}, added: [], removed: ['a b'] }, callerAs('admin'))).toThrow();
   });
 
   it('drops what the viewer may not do (entity access)', () => {
@@ -139,7 +140,7 @@ describe('child rows from a draft (untrusted)', () => {
       changes: { l1: { quantity: 3 } },
       added: [{ id: 'n1', productId: 'p3', quantity: 2 }],
       removed: ['l2'],
-    }, 'user')).toBe(EMPTY_CHILD_EDITS);
+    }, callerAs('user'))).toBe(EMPTY_CHILD_EDITS);
   });
 });
 
@@ -151,14 +152,14 @@ describe('child rows validation and writes', () => {
       changes: { l1: { quantity: 'many' }, l2: { quantity: null } },
       added: [{ id: 'n1', orderId: 'o1', quantity: 2, status: 'available' }],
       removed: [],
-    }, 'admin');
+    }, callerAs('admin'));
     expect(errors).toEqual({
       n1: { productId: 'required' },
       l1: { quantity: 'invalid' },
       // available row: a required field cleared is flagged
       l2: { quantity: 'required' },
     });
-    expect(childEditsErrors({ entity: lineEntity, savedRows: stored }, { changes: { l1: { quantity: 4 } }, added: [], removed: [] }, 'admin')).toEqual({});
+    expect(childEditsErrors({ entity: lineEntity, savedRows: stored }, { changes: { l1: { quantity: 4 } }, added: [], removed: [] }, callerAs('admin'))).toEqual({});
   });
 
   it('an edit keeping the status is an update: only the changed fields are checked', () => {
@@ -168,12 +169,12 @@ describe('child rows validation and writes', () => {
       changes: { l1: { quantity: 3 } },
       added: [],
       removed: [],
-    }, 'admin')).toEqual({});
+    }, callerAs('admin'))).toEqual({});
     expect(childEditsErrors({ entity: lineEntity, savedRows: legacy }, {
       changes: { l1: { quantity: null } },
       added: [],
       removed: [],
-    }, 'admin')).toEqual({ l1: { quantity: 'required' } });
+    }, callerAs('admin'))).toEqual({ l1: { quantity: 'required' } });
   });
 
   it('a draft row is checked leniently (draft schema)', () => {
@@ -182,7 +183,7 @@ describe('child rows validation and writes', () => {
       changes: { l1: { quantity: null, productId: null } },
       added: [{ id: 'n1', orderId: 'o1', status: 'draft' }],
       removed: [],
-    }, 'admin')).toEqual({});
+    }, callerAs('admin'))).toEqual({});
   });
 
   it('an edit that publishes is checked with the full schema', () => {
@@ -191,7 +192,7 @@ describe('child rows validation and writes', () => {
       changes: { l1: { status: 'available' } },
       added: [],
       removed: [],
-    }, 'admin')).toEqual({ l1: { productId: 'required' } });
+    }, callerAs('admin'))).toEqual({ l1: { productId: 'required' } });
   });
 
   // Regression: a soft delete of a draft (→ deleted) checked the merged draft row
@@ -203,7 +204,7 @@ describe('child rows validation and writes', () => {
       changes: { l1: { status: 'deleted' } },
       added: [],
       removed: [],
-    }, 'admin')).toEqual({});
+    }, callerAs('admin'))).toEqual({});
   });
 
   // CRUD rules 2 and 5: only leaving a status that may hold an incomplete row (draft,
@@ -216,12 +217,12 @@ describe('child rows validation and writes', () => {
       changes: { l1: { status: 'sold' } },
       added: [],
       removed: [],
-    }, 'admin')).toEqual({});
+    }, callerAs('admin'))).toEqual({});
     expect(childEditsErrors({ entity: sold, savedRows: legacy }, {
       changes: { l1: { status: 'deleted' } },
       added: [],
       removed: [],
-    }, 'admin')).toEqual({});
+    }, callerAs('admin'))).toEqual({});
   });
 
   it('writes the rows with one bulk: inserts without id (server ids), removed rows not updated', async () => {
@@ -230,7 +231,7 @@ describe('child rows validation and writes', () => {
       changes: { l1: { quantity: 4 }, n1: { quantity: 9 }, l2: { quantity: 1 } },
       added: [{ id: 'n1', productId: 'p3', quantity: 2 }],
       removed: ['l2'],
-    }, 'admin', write);
+    }, callerAs('admin'), write);
     expect(calls).toHaveLength(1);
     const [collection, ops, schemas] = calls[0]!;
     expect(collection).toBe('order_lines');
@@ -248,7 +249,7 @@ describe('child rows validation and writes', () => {
   it('reports the app rule code of a refused row (never its raw text)', async () => {
     const { write } = server({ order_lines: [{ op: 'update', id: 'l1', reason: 'publish_blocked' }] });
     const edits = { changes: { l1: { quantity: 4 } }, added: [], removed: [] };
-    const result = await writeChildEdits({ entity: lineEntity, parent }, edits, 'admin', write);
+    const result = await writeChildEdits({ entity: lineEntity, parent }, edits, callerAs('admin'), write);
     expect(result.refused['l1']).toEqual({ quantity: { reason: 'publish_blocked' } });
     expect(JSON.stringify(result.refused)).not.toContain('raw backend text');
   });
@@ -260,7 +261,7 @@ describe('child rows validation and writes', () => {
       added: [{ id: 'n1', orderId: 'o1', productId: 'p3', quantity: 2 }],
       removed: [],
     };
-    const result = await writeChildEdits({ entity: lineEntity, parent }, edits, 'admin', write);
+    const result = await writeChildEdits({ entity: lineEntity, parent }, edits, callerAs('admin'), write);
     expect(result.refused['l1']).toEqual({ quantity: { i18nKey: 'crud:checks.min' } });
     expect(Object.keys(result.refused['n1']!)).toEqual(expect.arrayContaining(['productId', 'quantity']));
     expect(JSON.stringify(result)).not.toContain('raw backend text');
@@ -277,14 +278,15 @@ describe('child rows with a 1:1 extension', () => {
   const extensions = resolveExtensions(
     productEntity,
     { offer: { entity: offerEntity, field: 'productId' }, secret: { entity: secretEntity, field: 'productId' } },
-    'admin'
+    callerAs('admin')
   );
   const context = { entity: productEntity, extensions, extensionIds: { p1: { offer: 'o1' } } };
 
   it('resolves extensions for the viewer and rejects bad specs', () => {
     expect(extensions.map((ext) => [ext.key, ext.readable])).toEqual([['offer', true], ['secret', false]]);
-    expect(() => resolveExtensions(productEntity, { name: { entity: offerEntity, field: 'productId' } }, 'admin')).toThrow(/must not/);
-    expect(() => resolveExtensions(productEntity, { offer: { entity: offerEntity, field: 'price' } }, 'admin')).toThrow(/not a reference/);
+    expect(() => resolveExtensions(productEntity, { name: { entity: offerEntity, field: 'productId' } }, callerAs('admin'))).toThrow(/must not/);
+    expect(() => resolveExtensions(productEntity, { offer: { entity: offerEntity, field: 'price' } }, callerAs('admin'))).toThrow(/not a reference/);
+    expect(() => resolveExtensions(productEntity, { offer: { entity: offerEntity, field: 'productId', required: true } }, callerAs('admin'))).toThrow(/"required" is for the AI entity verbs/);
   });
 
   it('writes the rows, then each extension linked to the rows\' server ids', async () => {
@@ -293,7 +295,7 @@ describe('child rows with a 1:1 extension', () => {
       changes: { p1: { 'offer.price': 12, name: 'Renamed' }, p2: { 'offer.price': 8 } },
       added: [{ id: 'n1', name: 'New', 'offer.price': 5 }],
       removed: [],
-    }, 'admin', write);
+    }, callerAs('admin'), write);
     expect(calls.map(([collection]) => collection)).toEqual(['products', 'product_offers']);
     expect(calls[0]![1]).toMatchObject({
       inserts: [{ name: 'New' }],
@@ -309,7 +311,7 @@ describe('child rows with a 1:1 extension', () => {
       ],
     });
     expect(calls[1]![1].inserts!.every((row) => !('id' in row))).toBe(true);
-    await expect(writeChildEdits(context, { changes: { p1: { 'nope.x': 1 } }, added: [], removed: [] }, 'admin', write)).rejects.toThrow(/no extension/);
+    await expect(writeChildEdits(context, { changes: { p1: { 'nope.x': 1 } }, added: [], removed: [] }, callerAs('admin'), write)).rejects.toThrow(/no extension/);
   });
 
   it('extend.where: one row among several, checked, inserted with its values, never a field', async () => {
@@ -317,22 +319,22 @@ describe('child rows with a 1:1 extension', () => {
       ...offerEntity,
       fields: { ...offerEntity.fields, isDefault: { name: 'isDefault', label: 'isDefault', type: 'switch', visibility: 'admin' } },
     } as typeof offerEntity;
-    const [offer] = resolveExtensions(productEntity, { offer: { entity: defaultOffer, field: 'productId', where: { isDefault: true } } }, 'admin');
+    const [offer] = resolveExtensions(productEntity, { offer: { entity: defaultOffer, field: 'productId', where: { isDefault: true } } }, callerAs('admin'));
     expect(offer!.where).toEqual({ isDefault: true });
-    expect(extensionFields(offer!, 'admin', 'create').map((field) => field.name)).not.toContain('offer.isDefault');
-    expect(() => resolveExtensions(productEntity, { offer: { entity: defaultOffer, field: 'productId', where: { nope: true } } }, 'admin')).toThrow(/where/);
-    expect(() => resolveExtensions(productEntity, { offer: { entity: defaultOffer, field: 'productId', where: { productId: 'p1' } } }, 'admin')).toThrow(/where/);
+    expect(extensionFields(offer!, callerAs('admin'), 'create').map((field) => field.name)).not.toContain('offer.isDefault');
+    expect(() => resolveExtensions(productEntity, { offer: { entity: defaultOffer, field: 'productId', where: { nope: true } } }, callerAs('admin'))).toThrow(/where/);
+    expect(() => resolveExtensions(productEntity, { offer: { entity: defaultOffer, field: 'productId', where: { productId: 'p1' } } }, callerAs('admin'))).toThrow(/where/);
     const { calls, write } = server();
     await writeChildEdits({ entity: productEntity, extensions: [offer!], extensionIds: {} }, {
       changes: { p2: { 'offer.price': 8 } }, added: [], removed: [],
-    }, 'admin', write);
+    }, callerAs('admin'), write);
     expect(calls.find(([collection]) => collection === 'product_offers')![1]).toMatchObject({ inserts: [{ productId: 'p2', price: 8, isDefault: true }] });
   });
 
   it('a new row written whose extension was refused becomes a saved row with the extension still pending', async () => {
     const { write } = server({ product_offers: [{ op: 'insert', index: 0 }] });
     const edits = { changes: {}, added: [{ id: 'n1', name: 'New', 'offer.price': 5 }], removed: [] };
-    const result = await writeChildEdits(context, edits, 'admin', write);
+    const result = await writeChildEdits(context, edits, callerAs('admin'), write);
     expect(result.insertedIds).toEqual({ n1: 'products-srv-1' });
     expect(result.refused).toEqual({ 'products-srv-1': { 'offer.price': {} } });
     expect(settleChildEdits(edits, result)).toEqual({
@@ -348,7 +350,7 @@ describe('child rows with a 1:1 extension', () => {
       changes: {},
       added: [{ id: 'n1', name: 'New', 'offer.price': 5 }],
       removed: [],
-    }, 'admin', write);
+    }, callerAs('admin'), write);
     expect(calls.map(([collection]) => collection)).toEqual(['products']);
     expect(result.insertedIds).toEqual({});
     expect(result.refused['n1']).toBeDefined();
@@ -364,12 +366,12 @@ describe('child rows with a 1:1 extension', () => {
       changes: { p1: { 'offer.price': null }, p2: { name: 'Renamed' } },
       added: [{ id: 'n1', name: 'New', status: 'available' }],
       removed: [],
-    }, 'admin')).toEqual({
+    }, callerAs('admin'))).toEqual({
       n1: { 'offer.price': 'required' },
       p1: { 'offer.price': 'required' },
     });
     // The stored extension supplies the untouched required values.
-    expect(childEditsErrors(merged, { changes: { p1: { name: 'Renamed' } }, added: [], removed: [] }, 'admin')).toEqual({});
+    expect(childEditsErrors(merged, { changes: { p1: { name: 'Renamed' } }, added: [], removed: [] }, callerAs('admin'))).toEqual({});
   });
 
   // REGRESSION (shopkb 2026-12-07): an extension mirroring its link field (offer.productStatus
@@ -380,13 +382,13 @@ describe('child rows with a 1:1 extension', () => {
       ...offerEntity,
       fields: { ...offerEntity.fields, productStatus: { name: 'productStatus', label: 'productStatus', type: 'text', visibility: 'user', mirror: { of: 'productId', field: 'status' } } },
     } as typeof offerEntity;
-    const [offer] = resolveExtensions(productEntity, { offer: { entity: mirrored, field: 'productId' } }, 'admin');
+    const [offer] = resolveExtensions(productEntity, { offer: { entity: mirrored, field: 'productId' } }, callerAs('admin'));
     const storedProducts = new Map<string, Record<string, unknown> & { id: string }>([
       ['p1', { id: 'p1', name: 'Toner', status: 'available', offer: { id: 'o1', productId: 'p1', price: 10, status: 'available', productStatus: 'available' } }],
     ]);
     const mirroredContext = { ...context, extensions: [offer!], savedRows: storedProducts };
-    expect(childEditsErrors(mirroredContext, { changes: { p1: { 'offer.price': 11.5 } }, added: [], removed: [] }, 'admin')).toEqual({});
-    expect(childEditsErrors(mirroredContext, { changes: { p1: { 'offer.price': null } }, added: [], removed: [] }, 'admin')).toEqual({ p1: { 'offer.price': 'required' } });
+    expect(childEditsErrors(mirroredContext, { changes: { p1: { 'offer.price': 11.5 } }, added: [], removed: [] }, callerAs('admin'))).toEqual({});
+    expect(childEditsErrors(mirroredContext, { changes: { p1: { 'offer.price': null } }, added: [], removed: [] }, callerAs('admin'))).toEqual({ p1: { 'offer.price': 'required' } });
   });
 
   it('keeps extension fields of drafts only where the viewer may write them', () => {
@@ -394,7 +396,7 @@ describe('child rows with a 1:1 extension', () => {
       changes: { p1: { 'offer.price': 3, 'offer.productId': 'x', 'secret.cost': 1, 'offer.price2': 1 } },
       added: [],
       removed: [],
-    }, 'admin').changes).toEqual({ p1: { 'offer.price': 3 } });
+    }, callerAs('admin')).changes).toEqual({ p1: { 'offer.price': 3 } });
   });
 });
 
@@ -402,7 +404,7 @@ describe('child rows with a 1:1 extension', () => {
 // from the entity descriptor.
 describe('child rows from the entity descriptor', () => {
   it('writes computed fields and i18n companions, never editable: false or generated ones', () => {
-    const fields = writableFields(editableModesEntity, 'admin', 'edit');
+    const fields = writableFields(editableModesEntity, callerAs('admin'), 'edit');
     expect(fields.has('total')).toBe(true);
     expect(fields.has('titleI18n')).toBe(true);
     expect(fields.has('code')).toBe(false);
@@ -422,7 +424,7 @@ describe('child rows from the entity descriptor', () => {
       changes: { l1: { quantity: 'many' } },
       added: [],
       removed: [],
-    }, 'admin')).toEqual({ l1: { quantity: 'invalid' } });
+    }, callerAs('admin'))).toEqual({ l1: { quantity: 'invalid' } });
   });
 });
 

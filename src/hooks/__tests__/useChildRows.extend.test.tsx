@@ -10,6 +10,7 @@ import { productCostEntity as secretEntity, productEntity, productOfferEntity as
 import { useEntityForm } from '../../forms/hooks/useEntityForm';
 import { useFormStore } from '../../stores';
 import { useChildRows } from '../useChildRows';
+import { callerAs } from '../../__tests__/fixtures/callers';
 
 // 1:1 extensions (`extend`): a record split across two tables read, edited and
 // saved as one, in useChildRows and useEntityForm.
@@ -94,7 +95,7 @@ afterEach(() => {
 
 describe('useChildRows extend', () => {
   it('lists every record without a parent and merges extensions (one batched read)', async () => {
-    const { result } = renderHook(() => useChildRows(productEntity, undefined, { viewerRole: 'admin', extend }), { wrapper });
+    const { result } = renderHook(() => useChildRows(productEntity, undefined, { caller: callerAs('admin'), extend }), { wrapper });
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(listOptions[0]).toBeUndefined(); // no parent: no where
     expect(result.current.joined).toBe(false);
@@ -112,13 +113,13 @@ describe('useChildRows extend', () => {
 
   it('chunks the extension read where the adapter limits `in`', async () => {
     list.items = Array.from({ length: 35 }, (_, i) => ({ id: `p${i}`, name: `P${i}` }));
-    const { result } = renderHook(() => useChildRows(productEntity, undefined, { viewerRole: 'admin', extend }), { wrapper });
+    const { result } = renderHook(() => useChildRows(productEntity, undefined, { caller: callerAs('admin'), extend }), { wrapper });
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(service.query.mock.calls.map((call) => (call[1] as { where: Array<{ value: string[] }> }).where[0]!.value.length)).toEqual([30, 5]);
   });
 
   it('edits extension fields as key.field and writes update or insert on save', async () => {
-    const { result } = renderHook(() => useChildRows(productEntity, undefined, { viewerRole: 'admin', extend }), { wrapper });
+    const { result } = renderHook(() => useChildRows(productEntity, undefined, { caller: callerAs('admin'), extend }), { wrapper });
     await waitFor(() => expect(result.current.loading).toBe(false));
     act(() => {
       result.current.update('p1', { 'offer.price': 12 });
@@ -145,7 +146,7 @@ describe('useChildRows extend', () => {
       deletedIds: [],
       failed: [{ op: 'update', id: 'o1', error: 'raw backend text' }],
     }));
-    const { result } = renderHook(() => useChildRows(productEntity, undefined, { viewerRole: 'admin', extend }), { wrapper });
+    const { result } = renderHook(() => useChildRows(productEntity, undefined, { caller: callerAs('admin'), extend }), { wrapper });
     await waitFor(() => expect(result.current.loading).toBe(false));
     act(() => {
       result.current.update('p1', { 'offer.price': 12 });
@@ -166,7 +167,7 @@ describe('useEntityForm extend', () => {
       formId: 'product',
       operation: record ? 'edit' : 'create',
       ...(record && { defaultValues: record }),
-      viewerRole: 'admin',
+      caller: callerAs('admin'),
       successPath: null,
       extend,
     }), { wrapper });
@@ -246,7 +247,7 @@ describe('create retried after a refused extension', () => {
     const { result } = renderHook(() => useEntityForm(productEntity, {
       formId: 'product',
       operation: 'create',
-      viewerRole: 'admin',
+      caller: callerAs('admin'),
       successPath: null,
       extend,
     }), { wrapper });

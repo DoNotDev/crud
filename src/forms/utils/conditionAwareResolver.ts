@@ -3,13 +3,16 @@ import type { FieldErrors, FieldValues, Resolver } from 'react-hook-form';
 
 import {
   createSchemas,
+  describeEntity,
   evaluateFieldConditions,
   i18nFieldName,
   createStatus,
+  requiredByConditions,
   statusCan,
   updateCheck,
+  writeSchemasFor,
 } from '@donotdev/core';
-import type { AnyEntity } from '@donotdev/core';
+import type { AnyEntity, Caller } from '@donotdev/core';
 
 import { translateFieldErrors, type ErrorTranslate } from './fieldErrorMessages';
 
@@ -37,7 +40,10 @@ export function getFormConditionStates(entity: AnyEntity, values: Record<string,
  * Create: the whole form (`draft` or `create` schema, `createStatus`). Edit
  * (`updateCheck` on the base row): a draft, or leaving draft for a visible status,
  * checks the whole form; any other edit checks only the fields that differ from the
- * base row (rule 2: an update validates what changes).
+ * base row and those the edit makes required (rule 2: an update validates what changes;
+ * `requiredByConditions`). A required field is demanded
+ * only when the caller may write it (rule 9: `writeSchemasFor` with the form's caller, on
+ * the current values on create, on the stored row on edit), as the writers demand it.
  * Error messages are translated (`translateFieldErrors`: required, format, the
  * entity's own message keys), never the schemas' English or valibot's raw text.
  *
@@ -46,12 +52,14 @@ export function getFormConditionStates(entity: AnyEntity, values: Record<string,
  * @param entity - Entity from `defineEntity()`
  * @param operation - Form operation
  * @param written - Field names the form writes (companions included)
+ * @param writer - Who writes (`caller`) and the entity whose rules apply (`rules`: the
+ *   form's entity, or the whole extension entity when `entity` is one without its link field)
  * @param t - Form translation function (entity namespace + `crud`) for error messages
  * @param base - The row the form starts from: the stored row on edit, the caller's
  *   defaults on create (its status is read when form state has none)
  * @returns React Hook Form resolver
  *
- * @version 0.5.0
+ * @version 0.6.0
  * @since 0.2.4
  * @author AMBROISE PARK Consulting
  */
@@ -62,6 +70,7 @@ export function createConditionAwareResolver<
   entity: AnyEntity,
   operation: 'create' | 'edit',
   written: ReadonlySet<string>,
+  writer: { caller: Caller; rules: AnyEntity },
   t: ErrorTranslate,
   base?: Readonly<Record<string, unknown>> | null
 ): Resolver<T, unknown, TOutput> {
@@ -73,8 +82,11 @@ export function createConditionAwareResolver<
     ),
   };
   const writeSchemas = createSchemas(formEntity);
+  const descriptor = describeEntity(writer.rules);
   // Keep only the latest projection, rather than caching every condition combination.
   let previousKey: string | undefined;
+  let projection: (typeof writeSchemas)[keyof typeof writeSchemas];
+  let validated: typeof projection | undefined;
   let resolver: Resolver<T, unknown, TOutput>;
   let retainedNames: string[] = [];
   return async (values, context, options) => {
@@ -92,6 +104,8 @@ export function createConditionAwareResolver<
             (key) => JSON.stringify(values[key]) !== JSON.stringify(base?.[key])
           )
         );
+        const demanded = requiredByConditions(descriptor, { op: 'update', caller: writer.caller, values: withStatus, stored: base });
+        changed.push(...demanded.filter((name) => written.has(name) && !changed?.includes(name)));
       }
     } else {
       schemaOperation = statusCan(createStatus(withStatus), 'saveIncomplete') ? 'draft' : 'create';
@@ -125,12 +139,25 @@ export function createConditionAwareResolver<
           };
         }
       }
-      const schema = createSchemas({ ...formEntity, fields })[schemaOperation];
+      projection = createSchemas({ ...formEntity, fields })[schemaOperation];
+      previousKey = key;
+    }
+    // Rule 9: the required fields this caller may write (drafts demand none).
+    const schema = schemaOperation === 'draft'
+      ? projection
+      : writeSchemasFor(
+          { [schemaOperation]: projection },
+          descriptor,
+          schemaOperation === 'create'
+            ? { op: 'create', caller: writer.caller, values: withStatus }
+            : { op: 'update', caller: writer.caller, values: withStatus, stored: base }
+        )[schemaOperation]!;
+    if (schema !== validated) {
       // createSchemas erases the entity output to unknown; this projection still
       // describes TOutput, with intentionally unparsed inactive values restored below.
       type FormSchema = Parameters<typeof valibotResolver<T, unknown, TOutput>>[0];
       resolver = valibotResolver(schema as FormSchema);
-      previousKey = key;
+      validated = schema;
     }
     // Snapshot before yielding: another validation may replace the projection.
     const retained = Object.fromEntries(retainedNames

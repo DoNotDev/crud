@@ -195,18 +195,21 @@ export function assertCanAccess(
       `[dndev] Direct adapter cannot access "${collection}": entity has restricted field visibility ` +
         `(a field with a visibility other than 'guest'; the base fields id, status, createdAt, updatedAt, ` +
         `createdById, updatedById at their default visibility do not count). ` +
-        `Use a server-side adapter (FunctionsAdapter for Firebase, or SupabaseCrudAdapter with RLS enabled) ` +
-        `to enforce field-level security (serverSideOnly = true | dbLevelSecurity = true).`
+        `Use a server-side adapter (FunctionsAdapter for Firebase, or SupabaseCrudAdapter: database rules ` +
+        `generated from the entities by dn deploy) to enforce field-level security ` +
+        `(serverSideOnly = true | dbLevelSecurity = true).`
     );
   }
-  // Read conditions and mirror fields are enforced by row security (Supabase) only: on a
-  // direct adapter no database rule filters the rows (Firestore rules are not generated from
-  // entities yet, audit item S4), so the registered entity is refused rather than half read.
+  // Read conditions and mirror fields are enforced by the database rules generated from the
+  // entities (Supabase) only: on a direct adapter no database rule filters the rows (the
+  // Firebase enforcement lists them as unenforceable, `dn deploy` refuses the entity), so the
+  // registered entity is refused rather than half read.
   const entity = adapter.serverSideOnly || adapter.dbLevelSecurity ? undefined : getEntityByCollection(collection);
   if (entity && hasReadRules(entity)) {
     throw new Error(
       `[dndev] Direct adapter cannot access "${collection}": entity declares access.readWhen or a mirror field, ` +
-        `which only row security enforces today (Supabase). On Firebase they wait for rules generated from entities (S4).`
+        `which only the database rules generated from entities enforce (Supabase). Firebase cannot enforce them ` +
+        `(dn deploy refuses the entity).`
     );
   }
 }
@@ -238,7 +241,7 @@ export async function initializeImpl(self: CrudServiceInternal): Promise<void> {
         '\n' +
         '  configureProviders({ crud: new FirestoreAdapter() })       // Firebase direct\n' +
         '  configureProviders({ crud: new FunctionsAdapter() })       // via callable functions\n' +
-        '  configureProviders({ crud: new SupabaseCrudAdapter(sb) })  // Supabase direct (RLS)'
+        '  configureProviders({ crud: new SupabaseCrudAdapter(sb) })  // Supabase (generated database rules; writes via the CRUD service)'
     );
   }
 }

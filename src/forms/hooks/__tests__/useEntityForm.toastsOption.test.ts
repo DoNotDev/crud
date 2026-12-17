@@ -8,6 +8,7 @@ import { toast } from '@donotdev/components';
 import { useFormStore } from '../../../stores';
 import { useEntityForm } from '../useEntityForm';
 import { draftAcknowledgementEntity, leaveOnSaveEntity as entity } from '@dndev/test-entities';
+import { callerAs } from '../../../__tests__/fixtures/callers';
 
 vi.mock('@donotdev/components', async (importOriginal) => ({
   ...await importOriginal<typeof import('@donotdev/components')>(),
@@ -18,7 +19,7 @@ vi.mock('@donotdev/components', async (importOriginal) => ({
 async function submitInvalid(toasts?: boolean) {
   const { result } = renderHook(() =>
     useEntityForm(entity, {
-      viewerRole: 'user',
+      caller: callerAs('user'),
       operation: 'create',
       formId: 'toasts-option',
       successPath: null,
@@ -48,7 +49,7 @@ function mountWithDraft(toasts?: boolean) {
   useFormStore.getState().saveDraft(draftKey, { title: 'Draft title' }, draftAcknowledgementEntity.name);
   return renderHook(() =>
     useEntityForm(draftAcknowledgementEntity, {
-      viewerRole: 'user',
+      caller: callerAs('user'),
       operation: 'create',
       formId: 'toasts-option',
       ...(toasts === undefined ? {} : { toasts }),

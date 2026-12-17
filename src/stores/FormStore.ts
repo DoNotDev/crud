@@ -18,8 +18,8 @@
  * @author AMBROISE PARK Consulting
  */
 
-import { createDoNotDevStore, onQueryCacheIdentityChange } from '@donotdev/core';
-import type { AnyEntity } from '@donotdev/core';
+import { createDoNotDevStore, guestCaller, onQueryCacheIdentityChange } from '@donotdev/core';
+import type { AnyEntity, Caller } from '@donotdev/core';
 
 import { hasChildEdits, isRecord } from '../forms/childRows';
 import type { ChildRowsWriteResult } from '../forms/childRows';
@@ -83,8 +83,8 @@ export interface OpenRecordForm {
   collection: string;
   /** Id of the edited record; {@link NEW_RECORD_ID} for a create form */
   recordId: string;
-  /** The form's viewer role (joined rows follow the same entity rules) */
-  viewerRole: string;
+  /** Who fills the form (joined rows follow the same entity rules) */
+  caller: Caller;
   /** True while the form's submit is in flight (joined rows are not reconciled meanwhile) */
   submitting: boolean;
   /** Schedules the form's draft autosave (joined edits live in its draft) */
@@ -170,8 +170,8 @@ export interface FormEditorCommit {
   recordId: string | undefined;
   /** Collection of the edited record */
   collection: string;
-  /** The form's viewer role (joined rows follow the same entity rules) */
-  viewerRole: string;
+  /** Who fills the form (joined rows follow the same entity rules) */
+  caller: Caller;
   /** Entity name saved with the draft */
   entityName: string;
   /** Edit: the form follows its stored row (merge); create: it does not */
@@ -186,13 +186,26 @@ export interface FormEditorCommit {
   dirty: () => boolean;
 }
 
+/** A page-state value the user set (`useFormDraftState`). */
+export interface PageStateEdit {
+  /** The value (JSON by contract) */
+  value: unknown;
+  /**
+   * Saved by a submit: no longer an edit. The live `initial` (as JSON) it was saved over:
+   * the value stays shown until that one changes, then the slot follows it again.
+   */
+  savedOver?: string;
+}
+
 /** A mounted entity form's editor (transient), keyed by its form key: the last commit, plus its session. */
 export interface FormEditor extends FormEditorCommit {
   /** Merges in back-to-back commits (the merge loop guard) */
   merges: number;
-  /** Page-state slots (useFormDraftState) by name */
+  /** Page-state slots (useFormDraftState) mounted, by name */
   slots: Record<string, FormDraftSlot>;
-  /** Extras of the restored draft: a slot registering later gets its value */
+  /** What the user changed in the page state, by slot name (no entry: the slot shows its live `initial`) */
+  pageState: Record<string, PageStateEdit>;
+  /** Extras of the restored draft not applied yet: a slot registering later gets its value */
   restored?: Record<string, unknown>;
   /** The stored row a restored draft was edited from: its base version, saved with it again */
   draftBase?: Record<string, unknown>;
@@ -241,8 +254,28 @@ export interface FormStoreState {
   childRefused: Record<string, ChildRefusedCells>;
   /** Joined edits read back from a draft, not parsed yet (`useChildRows` validates them), keyed by `childRowsKey()` */
   childDrafts: Record<string, unknown>;
+  /** Mounted entity forms' upload targets, keyed by formId (transient) */
+  uploadTargets: Record<string, FormUploadTarget>;
   /** Mounted entity forms' editors, keyed by form key (transient) */
   editors: Record<string, FormEditor>;
+}
+
+/**
+ * What an entity form's upload fields store their files under (`useUploadFolder`): the form's
+ * entity, its 1:1 extensions' entities by key (fields `key.field`), the form's values (the
+ * owner folder is the row owner's id, the entity's first owner field) and the caller (the
+ * owner when that field has no value yet, a create). Registered by `useEntityForm` under its
+ * `formId`.
+ */
+export interface FormUploadTarget {
+  /** The form's entity */
+  entity: AnyEntity;
+  /** Entities of the form's extensions, by extension key */
+  extensions: Readonly<Record<string, AnyEntity>>;
+  /** Who fills the form */
+  caller: Caller;
+  /** The form's current value at a field path (`createdById`, `offer.createdById`) */
+  getValue: (path: string) => unknown;
 }
 
 /**
@@ -309,7 +342,7 @@ export interface FormStoreActions {
   /** Update a registered form (no-op when it is not registered). */
   updateOpenRecord: (
     formKey: string,
-    patch: Partial<Pick<OpenRecordForm, 'viewerRole' | 'submitting'>>
+    patch: Partial<Pick<OpenRecordForm, 'caller' | 'submitting'>>
   ) => void;
   /** Unregister a form and drop its joined edits (its draft keeps them). */
   closeRecord: (formKey: string) => void;
@@ -323,6 +356,13 @@ export interface FormStoreActions {
   setChildRefused: (key: string, cells: ChildRefusedCells | null) => void;
   /** Keep (or clear with `null`) one joined child list's raw draft edits. */
   setChildDraft: (key: string, raw: unknown) => void;
+
+  // Upload targets (transient, keyed by formId)
+  /**
+   * Register a form's upload target, or clear it with `null`; `expected` clears it only when it
+   * is still that one (another form of the same formId took it over).
+   */
+  setUploadTarget: (formId: string, target: FormUploadTarget | null, expected?: FormUploadTarget) => void;
 
   // Entity form editors (transient, keyed by the form key of useEntityForm)
   /** A form's editor (a closed one when it has none yet). */
@@ -344,6 +384,8 @@ export interface FormStoreActions {
   discardEdits: (formKey: string) => void;
   /** Register a page-state slot (it gets its restored value); returns its unregister function. */
   registerSlot: (formKey: string, key: string, slot: FormDraftSlot) => () => void;
+  /** The user set a page-state value: an edit, autosaved; the slot's `initial` again: none. */
+  setPageState: (formKey: string, key: string, value: unknown) => void;
   /** Debounced draft write (nothing while the form is closed). */
   scheduleSave: (formKey: string) => void;
   /** The form's joined child lists with edits, with the writer their useChildRows registered. */
@@ -411,7 +453,7 @@ const CLOSED_EDITOR: FormEditor = {
   draftKey: null,
   recordId: undefined,
   collection: '',
-  viewerRole: 'guest',
+  caller: guestCaller(),
   entityName: '',
   follows: false,
   values: undefined,
@@ -420,11 +462,15 @@ const CLOSED_EDITOR: FormEditor = {
   dirty: () => false,
   merges: 0,
   slots: {},
+  pageState: {},
 };
 
 /** An object, or undefined when it is empty. */
 const orNone = <T extends object>(value: T): T | undefined =>
   Object.keys(value).length > 0 ? value : undefined;
+
+/** Page-state values are JSON by contract: compared as JSON. */
+const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 /** A stored row's version: its `updatedAt` (technical field of every entity). */
 export function baseVersion(row: unknown): unknown {
@@ -571,9 +617,32 @@ export const useFormStore = createDoNotDevStore<
       }
     };
 
-    /** Page-state slot values by name. */
-    const slotValues = (e: FormEditor): Record<string, unknown> =>
-      Object.fromEntries(Object.entries(e.slots).map(([key, slot]) => [key, slot.get()]));
+    /** The page-state values that are edits: set by the user, not saved, not the live `initial`. */
+    const pageEdits = (e: FormEditor): Record<string, unknown> =>
+      Object.fromEntries(
+        Object.entries(e.pageState).flatMap(([key, { value, savedOver }]) => {
+          const slot = e.slots[key];
+          const edited = savedOver === undefined && !(slot && sameJson(value, slot.initial()));
+          return edited ? [[key, value]] : [];
+        })
+      );
+
+    /** Apply the restored draft's value to a mounted slot, once (untrusted: parsed by the page). */
+    const restoreSlot = (formKey: string, key: string, slot: FormDraftSlot) => {
+      const e = get().editor(formKey);
+      if (!e.restored || !(key in e.restored)) return;
+      const { [key]: raw, ...restored } = e.restored;
+      patch(formKey, { restored });
+      let value: unknown;
+      try {
+        value = slot.parse(raw);
+      } catch (error) {
+        // Not this page's shape (older version, edited storage): keep initial.
+        console.warn(`[useFormDraftState] ${key}: draft value rejected`, error);
+        return;
+      }
+      patch(formKey, { pageState: { ...e.pageState, [key]: { value } } });
+    };
 
     /**
      * The one draft rule: the page holds an edit when a field is dirty, a page-state slot
@@ -583,17 +652,17 @@ export const useFormStore = createDoNotDevStore<
       const e = get().editor(formKey);
       return (
         e.dirty() ||
-        Object.values(e.slots).some((slot) => slot.edited()) ||
+        orNone(pageEdits(e)) !== undefined ||
         childRowsExtras(formKey) !== undefined
       );
     };
 
-    /** Write the form's draft: values, page-state slots, joined rows and (`withBase`, edit) the base row. */
+    /** Write the form's draft: values, page-state edits, joined rows and (`withBase`, edit) the base row. */
     const writeDraft = (formKey: string, withBase: boolean) => {
       const e = get().editor(formKey);
       if (!e.draftKey) return;
       const base = withBase && e.follows ? (e.draftBase ?? e.reflected.record) : undefined;
-      const extras = { ...slotValues(e), ...childRowsExtras(formKey), ...(base ? { [RECORD_EXTRA]: base } : {}) };
+      const extras = { ...pageEdits(e), ...childRowsExtras(formKey), ...(base ? { [RECORD_EXTRA]: base } : {}) };
       get().saveDraft(e.draftKey, e.read(), e.entityName, e.follows ? e.recordId : undefined, orNone(extras));
     };
 
@@ -642,6 +711,7 @@ export const useFormStore = createDoNotDevStore<
       childLists: {},
       childRefused: {},
       childDrafts: {},
+      uploadTargets: {},
       editors: {},
 
       // ===================================================================
@@ -936,7 +1006,7 @@ export const useFormStore = createDoNotDevStore<
           if (!current) return state;
           const next = { ...current, ...patch };
           if (
-            next.viewerRole === current.viewerRole &&
+            next.caller === current.caller &&
             next.submitting === current.submitting
           ) {
             return state;
@@ -975,6 +1045,16 @@ export const useFormStore = createDoNotDevStore<
           if (!(key in state.childEdits)) return state;
           const { [key]: _, ...childEdits } = state.childEdits;
           return { childEdits };
+        });
+      },
+
+      setUploadTarget: (formId: string, target: FormUploadTarget | null, expected?: FormUploadTarget) => {
+        set((state) => {
+          if (target) return { uploadTargets: { ...state.uploadTargets, [formId]: target } };
+          const current = state.uploadTargets[formId];
+          if (!current || (expected !== undefined && current !== expected)) return state;
+          const { [formId]: _, ...uploadTargets } = state.uploadTargets;
+          return { uploadTargets };
         });
       },
 
@@ -1040,13 +1120,13 @@ export const useFormStore = createDoNotDevStore<
               formKey,
               collection: commit.collection,
               recordId: commit.recordId,
-              viewerRole: commit.viewerRole,
+              caller: commit.caller,
               submitting: false,
               changed: () => get().scheduleSave(formKey),
             });
           }
         } else {
-          get().updateOpenRecord(formKey, { viewerRole: commit.viewerRole });
+          get().updateOpenRecord(formKey, { caller: commit.caller });
         }
         // A merge is a change of the stored values (a new object with the same values is none).
         const changed =
@@ -1067,7 +1147,7 @@ export const useFormStore = createDoNotDevStore<
         patch(formKey, {
           ...commit,
           merges,
-          ...(decision === 'open' && { restored: undefined, draftBase: undefined, check: undefined }),
+          ...(decision === 'open' && { pageState: {}, restored: undefined, draftBase: undefined, check: undefined }),
         });
         return decision;
       },
@@ -1092,9 +1172,7 @@ export const useFormStore = createDoNotDevStore<
               e.follows && raw !== undefined && baseVersion(raw) !== baseVersion(e.reflected.record),
           },
         });
-        for (const [key, slot] of Object.entries(e.slots)) {
-          if (extras && key in extras) slot.restore(extras[key]);
-        }
+        for (const [key, slot] of Object.entries(e.slots)) restoreSlot(formKey, key, slot);
         if (extras) restoreChildRows(formKey, extras);
         return draft.data;
       },
@@ -1110,8 +1188,7 @@ export const useFormStore = createDoNotDevStore<
       discardEdits: (formKey) => {
         const e = get().editor(formKey);
         if (e.draftKey) get().clearDraft(e.draftKey);
-        patch(formKey, { restored: undefined, draftBase: undefined });
-        for (const slot of Object.values(e.slots)) slot.reset();
+        patch(formKey, { pageState: {}, restored: undefined, draftBase: undefined });
         for (const [key] of ownKeys(formKey, get().childEdits)) get().setChildEdits(key, null);
         for (const [key] of ownKeys(formKey, get().childDrafts)) get().setChildDraft(key, null);
       },
@@ -1119,13 +1196,24 @@ export const useFormStore = createDoNotDevStore<
       registerSlot: (formKey, key, slot) => {
         const e = get().editor(formKey);
         patch(formKey, { slots: { ...e.slots, [key]: slot } });
-        if (e.restored && key in e.restored) slot.restore(e.restored[key]);
+        restoreSlot(formKey, key, slot);
         return () => {
           const current = get().editors[formKey];
           if (current?.slots[key] !== slot) return;
           const { [key]: _, ...slots } = current.slots;
           patch(formKey, { slots });
         };
+      },
+
+      setPageState: (formKey, key, value) => {
+        const e = get().editors[formKey];
+        if (!e) return;
+        const { [key]: _, ...others } = e.pageState;
+        const slot = e.slots[key];
+        // While a submit writes another value, the stored one is an edit again: kept.
+        const none = !e.submit && slot !== undefined && sameJson(value, slot.initial());
+        patch(formKey, { pageState: none ? others : { ...others, [key]: { value } } });
+        get().scheduleSave(formKey);
       },
 
       scheduleSave: (formKey) => {
@@ -1163,7 +1251,7 @@ export const useFormStore = createDoNotDevStore<
         persist(formKey);
         const e = get().editor(formKey);
         const slots = Object.fromEntries(
-          Object.entries(slotValues(e)).map(([key, value]) => [key, JSON.stringify(value)])
+          Object.entries(e.pageState).map(([key, { value }]) => [key, JSON.stringify(value)])
         );
         patch(formKey, { submit: e.submit && { ...e.submit, data, slots } });
         get().updateOpenRecord(formKey, { submitting: true });
@@ -1174,13 +1262,19 @@ export const useFormStore = createDoNotDevStore<
         cancelSave(formKey);
         const e = get().editor(formKey);
         const submitted = e.submit?.slots ?? {};
+        // Page state as submitted is saved; changed since: still an edit.
+        const pageState = Object.fromEntries(
+          Object.entries(e.pageState).map(([key, edit]) => [
+            key,
+            submitted[key] === JSON.stringify(edit.value)
+              ? { ...edit, savedOver: JSON.stringify(e.slots[key]?.initial()) ?? '' }
+              : edit,
+          ])
+        );
+        patch(formKey, { pageState });
         const later =
           e.dirty() ||
-          // A slot still mounted that changed since submit. A slot that unregistered
-          // (the page left on save) took its submitted value with it: not an edit.
-          Object.entries(slotValues(e)).some(
-            ([key, value]) => submitted[key] !== JSON.stringify(value)
-          ) ||
+          Object.values(pageState).some(({ savedOver }) => savedOver === undefined) ||
           // Joined edits were settled by writePending (edits made meanwhile stay).
           (e.submit?.rows ?? []).some(({ key }) => {
             const current = get().childEdits[key];

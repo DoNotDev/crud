@@ -7,6 +7,7 @@ import { conditionalAccountEntity as entity } from '@dndev/test-entities';
 
 import { useFormStore } from '../../../stores';
 import { useEntityForm } from '../useEntityForm';
+import { callerAs } from '../../../__tests__/fixtures/callers';
 
 const validationGate = vi.hoisted(() => ({
   hold: undefined as (() => Promise<void>) | undefined,
@@ -39,7 +40,7 @@ afterEach(() => {
 });
 
 function mount() {
-  return renderHook(() => useEntityForm(entity, { viewerRole: 'user', operation: 'create', formId: 'conditions', defaultValues: valid }));
+  return renderHook(() => useEntityForm(entity, { caller: callerAs('user'), operation: 'create', formId: 'conditions', defaultValues: valid }));
 }
 
 describe('condition-aware entity forms', () => {
@@ -60,7 +61,7 @@ describe('condition-aware entity forms', () => {
       createdAt: 'backend', translatedNote: 'retained', translatedNoteI18n: { de: 'Behalten' },
       companyNameI18n: { de: 'undeclared' },
     };
-    const { result } = renderHook(() => useEntityForm(entity, { viewerRole: 'user', operation, defaultValues: raw }));
+    const { result } = renderHook(() => useEntityForm(entity, { caller: callerAs('user'), operation, defaultValues: raw }));
     // id makes the CGV field visible; keep it valid while other conditions stay inactive.
     const submit = vi.fn();
     await act(async () => { await result.current.handleSubmit(submit)(); });
@@ -73,7 +74,7 @@ describe('condition-aware entity forms', () => {
   });
 
   it.each(['FR', 'DE'])('leaves retained identities available for domain normalization (%s)', async (billingCountry) => {
-    const { result } = renderHook(() => useEntityForm(entity, { viewerRole: 'user',
+    const { result } = renderHook(() => useEntityForm(entity, { caller: callerAs('user'),
       operation: 'create', defaultValues: { ...valid, billingCountry, companyId: 'DE123', optionalOverride: 'yes' },
     }));
     const persist = vi.fn();
@@ -95,7 +96,7 @@ describe('condition-aware entity forms', () => {
 
   it('restores inactive invalid values from a saved draft without blocking submission', async () => {
     useFormStore.getState().saveDraft(draftKey, { ...valid, status: 'available' }, entity.name);
-    const { result } = renderHook(() => useEntityForm(entity, { viewerRole: 'user',
+    const { result } = renderHook(() => useEntityForm(entity, { caller: callerAs('user'),
       operation: 'create', formId: 'conditions',
     }));
     expect(result.current.getValues('companyId')).toBe('x');
@@ -230,7 +231,7 @@ describe('condition-aware entity forms', () => {
       defaultValues: Record<string, unknown>,
       edits: Record<string, unknown> = {}
     ) => {
-      const form = renderHook(() => useEntityForm(entity, { viewerRole: 'user', operation, defaultValues }));
+      const form = renderHook(() => useEntityForm(entity, { caller: callerAs('user'), operation, defaultValues }));
       await act(async () => {
         for (const [name, value] of Object.entries(edits)) form.result.current.setValue(name as never, value as never);
       });

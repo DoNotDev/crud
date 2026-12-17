@@ -35,6 +35,7 @@ import { toast, ToastAction } from '@donotdev/components';
 import { statusOf, useAppConfig, useTranslation } from '@donotdev/core';
 import type {
   AnyEntity,
+  Caller,
   EntityExtensions,
   FieldOperation,
   FormValues,
@@ -48,8 +49,10 @@ import {
   useFormStatus,
   useUploadProgress,
 } from '../../stores';
+import { preloadFieldEditors } from '../../lazyFieldEditors';
 import { baseVersion } from '../../stores/FormStore';
-import type { JoinedRows } from '../../stores/FormStore';
+import type { FormUploadTarget, JoinedRows } from '../../stores/FormStore';
+import { useCallerOption } from '../../hooks/useCallerOption';
 import { useExtensionRows } from '../../hooks/useExtensionRows';
 import { getCrudServiceInstance } from '../../useCrud';
 import {
@@ -99,9 +102,10 @@ const unprefixed = (names: ReadonlySet<string>): Set<string> =>
 /** Field names the form writes for an extension (unprefixed: its values live under its key). */
 const extensionStateFields = (
   ext: ResolvedExtension,
-  viewerRole: string,
-  operation: 'create' | 'edit'
-): Set<string> => unprefixed(extensionWritable(ext, viewerRole, operation));
+  caller: Caller,
+  operation: 'create' | 'edit',
+  row?: Readonly<Record<string, unknown>>
+): Set<string> => unprefixed(extensionWritable(ext, caller, operation, row));
 
 /**
  * Optimistic locking of an update (`BulkOperations.updates[].expectedUpdatedAt`): the
@@ -169,7 +173,8 @@ function stripBlobUrls(data: unknown): unknown {
  * own translator. It replaces the default translator, rather than extending it.
  * Pass the returned `form.t` to every FormFieldRenderer / DisplayFieldRenderer,
  * including nested field-array fields. Do not duplicate entity labels in page locales.
- * The viewer role is not inferred: pass the actual `viewerRole` (default: guest).
+ * The caller is not inferred: pass `caller` (`useCaller()` from `@donotdev/ui`; default:
+ * a guest). Visibility and editability are UX only: the server enforces them.
  * Prefer EntityFormRenderer from @donotdev/ui when no custom layout is needed.
  *
  * Simple, predictable behavior:
@@ -225,11 +230,11 @@ function stripBlobUrls(data: unknown): unknown {
  *
  * @example
  * ```tsx
- * const viewerRole = useAuth('userRole');
+ * const caller = useCaller();
  * const form = useEntityForm(productEntity, {
  *   formId: 'product-create',
  *   operation: 'create',
- *   viewerRole,
+ *   caller,
  * });
  * // In the custom layout, for each editable field from form.fields:
  * // <FormFieldRenderer name={field.name} config={field.config}
@@ -252,7 +257,7 @@ export function useEntityForm<
     formId,
     operation: operationProp,
     defaultValues,
-    viewerRole: viewerRoleProp,
+    caller: callerProp,
     mode = 'onTouched',
     t: tProp,
     loading: loadingProp = false,
@@ -264,15 +269,15 @@ export function useEntityForm<
   // This form's key in FormStore (its editor, open record and joined rows).
   const formKey = useId();
 
-  // Default viewerRole to 'guest' if not provided (most restrictive)
-  const viewerRole = viewerRoleProp ?? 'guest';
+  // A guest when not given (most restrictive); stable across renders
+  const caller = useCallerOption(callerProp);
 
   // 1:1 extensions (`extend`): fields prefixed `key.`, read and written with the record.
   const extendSignature = extensionsSignature(extend);
   const extensions = useMemo(
-    () => resolveExtensions(entity, extend, viewerRole).filter((ext) => ext.readable),
+    () => resolveExtensions(entity, extend, caller).filter((ext) => ext.readable),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- why: `extend` is usually an object literal; its signature identifies it
-    [entity, extendSignature, viewerRole]
+    [entity, extendSignature, caller]
   );
 
   // The app's own database errors (`publish_blocked`) in the form's message.
@@ -319,9 +324,12 @@ export function useEntityForm<
   // and the default writer both read it (same write schema).
   const baseStatus = statusOf(recordDefaults);
   // Fields the form writes (form state, local draft, default writer payload).
+  // Owner / tenant rules read the stored row; one set per list of names (a refetch of
+  // the same row keeps it).
+  const ownWrittenNames = [...writableFields(entity, caller, operation, recordDefaults)].join('|');
   const ownWritten = useMemo(
-    () => writableFields(entity, viewerRole, operation),
-    [entity, viewerRole, operation]
+    () => new Set(ownWrittenNames === '' ? [] : ownWrittenNames.split('|')),
+    [ownWrittenNames]
   );
 
   // Error messages read the latest translator; the resolver stays stable across renders.
@@ -333,6 +341,7 @@ export function useEntityForm<
       entity,
       operation,
       ownWritten,
+      { caller, rules: entity },
       errorT,
       recordDefaults
     );
@@ -349,7 +358,8 @@ export function useEntityForm<
       resolve: createConditionAwareResolver<Record<string, unknown>>(
         withoutLinkField(ext),
         extensionOperation(ext.key),
-        extensionStateFields(ext, viewerRole, extensionOperation(ext.key)),
+        extensionStateFields(ext, caller, extensionOperation(ext.key), extensionRowOf(ext.key)),
+        { caller, rules: ext.entity },
         errorT
       ),
     }));
@@ -376,7 +386,7 @@ export function useEntityForm<
         : { values: merged, errors: {} }) as Awaited<ReturnType<Resolver<State, unknown, Values>>>;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- why: extensionOperation is derived from extensionState, listed
-  }, [entity, operation, ownWritten, recordDefaults, extensions, extensionState, viewerRole]);
+  }, [entity, operation, ownWritten, recordDefaults, extensions, extensionState, caller]);
   // Initial values builders: schema-only for create, schema+record for edit,
   // projected onto the fields the form writes.
   const schemaDefaults = useMemo(
@@ -413,14 +423,14 @@ export function useEntityForm<
     const withExtensions: Record<string, unknown> = { ...own };
     extensions.forEach((ext, index) => {
       const extRow = extensionRowList[index];
-      const extFields = extensionStateFields(ext, viewerRole, extRow ? 'edit' : 'create');
+      const extFields = extensionStateFields(ext, caller, extRow ? 'edit' : 'create', extRow);
       withExtensions[ext.key] = extRow
         ? buildInitialFromRecord(ext.entity, extRow, { fields: extFields, keepId: true })
         : buildSchemaDefaults(ext.entity, extFields);
     });
     return withExtensions;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- why: extensionRowList holds the extension rows (stable references)
-  }, [loading, operation, schemaDefaults, entity, recordDefaults, ownWritten, viewerRole, extensions, ...extensionRowList]);
+  }, [loading, operation, schemaDefaults, entity, recordDefaults, ownWritten, caller, extensions, ...extensionRowList]);
 
   // form.record: the current stored row (the record and its extension rows under their
   // key, optimistic overlay applied: both reads merge it).
@@ -449,7 +459,7 @@ export function useEntityForm<
       const raw = values[ext.key];
       if (!isRecord(raw)) continue;
       const extOperation = extensionOperation(ext.key);
-      const extValues = pickFields(raw, extensionStateFields(ext, viewerRole, extOperation));
+      const extValues = pickFields(raw, extensionStateFields(ext, caller, extOperation, extensionRowOf(ext.key)));
       // An existing extension row is validated as an update (its id included).
       if (extOperation === 'edit' && Object.hasOwn(raw, 'id')) extValues.id = raw.id;
       projected[ext.key] = extValues;
@@ -472,6 +482,31 @@ export function useEntityForm<
     // ref on a focusable element, which composite fields (address, price, files) lack.
     shouldFocusError: false,
   });
+
+  // The upload fields inside `UploadProvider formId` store their files under this form's
+  // entity (an extension's for its `key.field` fields), its row owner (the owner field's
+  // value, read at upload time) and caller (useUploadFolder)
+  const { getValues } = formMethods;
+  useEffect(() => {
+    if (!formId) return;
+    const target: FormUploadTarget = {
+      entity,
+      caller,
+      extensions: Object.fromEntries(extensions.map((ext) => [ext.key, ext.entity])),
+      // The form's value (an admin may set the owner), else the stored row's (an owner field
+      // the form does not write, `createdById`); `key.field` for an extension
+      getValue: (path) => {
+        // why: a dotted path into form state, RHF's own lookup
+        const value: unknown = getValues(path as never);
+        if (value !== undefined && value !== null && value !== '') return value;
+        return path
+          .split('.')
+          .reduce<unknown>((at, key) => (at !== null && typeof at === 'object' ? (at as Record<string, unknown>)[key] : undefined), storedRecord);
+      },
+    };
+    useFormStore.getState().setUploadTarget(formId, target);
+    return () => useFormStore.getState().setUploadTarget(formId, null, target);
+  }, [formId, entity, caller, extensions, getValues, storedRecord]);
 
   // Watch without rendering or validating the entire form on every keystroke.
   // Only a visibility/requiredness transition revalidates the affected control, and only
@@ -548,6 +583,16 @@ export function useEntityForm<
   // server assigned.
   const openRecordId = operation === 'edit' ? documentId : NEW_RECORD_ID;
 
+  // A changed field, for the page (`isDirty`) and the draft alike. Not `formState.isDirty`: it
+  // compares whole value objects, where the `undefined` key a displayed empty control adds
+  // (`nameI18n.en`) counts as a change.
+  const hasDirtyField = () =>
+    Object.keys(formMethods.getValues()).some(
+      (name) => formMethods.getFieldState(name as Path<State>).isDirty
+    );
+  // Read in render: React Hook Form renders again only for the state a component reads.
+  void formMethods.formState.dirtyFields;
+
   /**
    * Open the draft key: reset to the base, then its draft as edits on top, each value set
    * dirty (equal to the base: stays clean). Deep merge: a partial nested draft keeps the
@@ -580,16 +625,13 @@ export function useEntityForm<
       draftKey: initialValues ? draftKey : null,
       recordId: openRecordId,
       collection: entity.collection,
-      viewerRole,
+      caller,
       entityName: entity.name,
       follows: operation === 'edit',
       values: initialValues,
       reflected: { record: storedRecord, extensions: extensionRowList },
       read: () => stripBlobUrls(projectState(formMethods.getValues())) as Record<string, unknown>,
-      dirty: () =>
-        Object.keys(formMethods.getValues()).some(
-          (name) => formMethods.getFieldState(name as Path<State>).isDirty
-        ),
+      dirty: hasDirtyField,
     });
     // why: a decision is only taken on ready initial values (draftKey null otherwise)
     if (decision === 'open') open(initialValues as Record<string, unknown>);
@@ -631,10 +673,7 @@ export function useEntityForm<
 
   // Page state saved in this form's draft (useFormDraftState slots).
   const draftState = useMemo<FormDraftStateRegistry>(
-    () => ({
-      register: (key, slot) => useFormStore.getState().registerSlot(formKey, key, slot),
-      changed: () => useFormStore.getState().scheduleSave(formKey),
-    }),
+    () => ({ formKey }),
     [formKey]
   );
 
@@ -812,7 +851,7 @@ export function useEntityForm<
     for (const ext of writableExtensions()) {
       const extOperation = extensionOperation(ext.key);
       const allowed = new Set(
-        [...extensionWritable(ext, viewerRole, extOperation)].map(
+        [...extensionWritable(ext, caller, extOperation, extensionRowOf(ext.key))].map(
           (name) => splitExtensionField(name)?.[1] ?? name
         )
       );
@@ -1243,7 +1282,8 @@ export function useEntityForm<
   // removed from DB or null still appear with type defaults.
   const ownFields = getFieldsForOperation(entity, {
     operation,
-    viewerRole,
+    caller,
+    row: recordDefaults,
     availableFields: undefined,
   });
   // Extension fields, prefixed `key.` (update when the extension exists, else insert).
@@ -1253,9 +1293,16 @@ export function useEntityForm<
       : [
           ...ownFields,
           ...extensions.flatMap((ext) =>
-            extensionFields(ext, viewerRole, extensionOperation(ext.key))
+            extensionFields(ext, caller, extensionOperation(ext.key), extensionRowOf(ext.key))
           ),
         ];
+
+  // The form's lazy editors start loading now, not when each field first renders
+  // (fields in a hidden step, a tab or behind a condition are in `fields` too).
+  const editorTypes = fields.map((field) => field.config.type).join(',');
+  useEffect(() => {
+    preloadFieldEditors(editorTypes.split(','));
+  }, [editorTypes]);
 
   // Track whether the user has interacted with the form (touched or submitted)
   const hasUserInteracted =
@@ -1272,14 +1319,14 @@ export function useEntityForm<
     record: storedRecord,
     entity,
     t,
-    viewerRole,
+    caller,
     formId,
     formStatus: formId ? formStatus : 'idle',
     uploadProgress: formId ? uploadProgress : 0,
     cleanup,
     cancel,
     // Form state helpers
-    isDirty: formMethods.formState.isDirty,
+    isDirty: hasDirtyField(),
     hasUserInteracted,
     resetForm,
     // why: initial values are the form state (FormValues projection), built field by field

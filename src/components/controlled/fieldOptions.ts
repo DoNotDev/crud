@@ -47,8 +47,9 @@ export function fieldInfo(
 }
 
 /**
- * Upload fields' `options.fieldSpecific` (`maxSize`, `storagePath`, `private` for file and
- * document fields, plus `image` processing options for image fields).
+ * Upload fields' `options.fieldSpecific` (`maxSize`, `storagePath` — a sub-folder under the
+ * entity's `<collection>/[<tenant>/][<owner>/]` —, `private` for file and document fields, plus
+ * `image` processing options for image fields).
  *
  * @param fieldConfig - Entity field of an upload type (file, image, document, ...)
  * @returns The field-specific options, `undefined` when absent

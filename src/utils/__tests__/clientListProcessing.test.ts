@@ -28,8 +28,8 @@ import {
   getSearchableFields,
 } from '../clientListProcessing';
 
-// Mock fieldTypeRegistry.store — controls getFilterType for matchesFilter and isFilterable for clientListProcessing
-vi.mock('../../fieldTypeRegistry.store', () => ({
+// Mock fieldTypeRegistry — controls getFilterType for matchesFilter and isFilterable for clientListProcessing
+vi.mock('../../fieldTypeRegistry', () => ({
   getFilterType: vi.fn((type: string) => {
     const map: Record<string, string> = {
       text: 'text',

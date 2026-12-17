@@ -100,6 +100,9 @@ vi.mock('@donotdev/core', async () => ({
   ...await import('../../../../core/schemas/src/common/crud/create'),
   ...await import('../../../../core/schemas/src/common/crud/update'),
   ...await import('../../../../core/schemas/src/common/crud/prepared'),
+  ...await import('../../../../core/schemas/src/common/crud/writer'),
+  describeEntity: (await import('../../../../core/schemas/src/common/fieldSemantics')).describeEntity,
+  guestCaller: (await import('../../../../core/utils/src/common/audience')).guestCaller,
   // The entities the rules resolve by collection (shared test entities).
   ...await import('../../../../core/schemas/src/common/entityRegistry'),
   createSchemas: (await import('../../../../core/schemas/src/common/createSchema')).createSchemas,

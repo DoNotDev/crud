@@ -58,7 +58,7 @@ import {
   Text,
 } from '@donotdev/components';
 import type { GridCols } from '@donotdev/components';
-import type { AnyEntity, EntityField } from '@donotdev/core';
+import type { AnyEntity, Caller, EntityField } from '@donotdev/core';
 import {
   useTranslation,
   handleError,
@@ -70,6 +70,7 @@ import { DateFilter, type DateFilterValue } from './DateFilter';
 import { YearFilter } from './YearFilter';
 import { getFilterType, isFilterable } from '../fieldTypeRegistry';
 import { translateFieldLabel, translateLabel } from '../forms/utils';
+import { useCallerOption } from '../hooks/useCallerOption';
 import { useCrudFilters } from '../hooks/useCrudFilters';
 import { useCrudSort } from '../hooks/useCrudSort';
 import { useReferenceResolver } from '../hooks/useReferenceResolver';
@@ -80,7 +81,11 @@ import {
   getSortOptions,
   sortOptionId,
 } from '../utils/entitySortOptions';
-import { matchesFilter } from '../utils/matchesFilter';
+import {
+  coversEveryOption,
+  matchesFilter,
+  storedOptionsOf,
+} from '../utils/matchesFilter';
 
 // Re-export for backward compatibility
 export { matchesFilter } from '../utils/matchesFilter';
@@ -131,6 +136,9 @@ const COUNT_IN_GAP_STYLE = {
   insetBlockStart: 'calc(var(--gap-sm) / 2)',
 } as const;
 
+/** Nothing to clear: the button keeps its place, not visible, focusable or announced. */
+const RESERVED_STYLE = { visibility: 'hidden' } as const;
+
 /** Debounce of typed filters (contains text, min / max) before they apply. */
 const TYPED_FILTER_DELAY_MS = 250;
 
@@ -154,20 +162,6 @@ function declaredOptionsOf(fieldConfig: EntityField): FieldOption[] {
   return raw.map((opt) =>
     typeof opt === 'string' ? { value: opt, label: opt } : opt
   );
-}
-
-/**
- * Stored values a row's field contributes to option counts (select, multiselect,
- * reference): each item of an array value, else the value itself.
- */
-function filterValuesOf(value: unknown): string[] {
-  if (value === null || value === undefined) return [];
-  if (Array.isArray(value)) {
-    return value
-      .filter((item) => item !== null && item !== undefined)
-      .map(String);
-  }
-  return [String(value)];
 }
 
 /** Props for {@link EntityFilters}, auto-generates filter UI based on entity field types. */
@@ -196,8 +190,12 @@ export interface EntityFiltersProps<
 
   /** Optional: Data array to extract unique values and min/max from (if not provided, fetches automatically) */
   data?: T[];
-  /** Current viewer role — defaults to 'guest'. Fields with visibility above this role are hidden. */
-  viewerRole?: string;
+  /**
+   * Who filters (`useCaller()` in `@donotdev/ui`); default: a guest. Fields whose
+   * visibility does not admit them on any row (role, tier rules) are not offered.
+   * @since 0.5.0
+   */
+  caller?: Caller;
   /**
    * Key of the filter state in CrudStore (read it with `useCrudFilters({ collection: filterKey })`).
    * Default: the entity's collection, shared with the lists of that collection.
@@ -263,7 +261,7 @@ export interface EntityFiltersProps<
 
  * - Select/radio/multiselect/reference fields: multi-select Combobox (exact match,
  *   OR within the field; reference options labelled like list cells; a field's
- *   `filter.wildcard` value is never offered and matches every option)
+ *   `filter.wildcard` value is never offered; a row holding it, or empty, matches every option)
  * - Text / address fields: a "contains" text input (case-insensitive substring),
  *   applied 250ms after typing stops
 
@@ -293,7 +291,7 @@ export function EntityFilters<
   fieldsToFilter,
   variant = 'inline',
   cols,
-  viewerRole = 'guest',
+  caller: callerProp,
   filterKey,
   urlSync,
   hideCount = false,
@@ -302,6 +300,7 @@ export function EntityFilters<
   collapseOnPhone = false,
 }: EntityFiltersProps<T>) {
   const isSidebar = variant === 'sidebar';
+  const caller = useCallerOption(callerProp);
 
   const { t: tCrud, i18n } = useTranslation('crud');
 
@@ -410,11 +409,10 @@ export function EntityFilters<
       const fieldType = fieldConfig?.type || 'text';
 
       if (!isFilterable(fieldType)) return false;
-      if (!isFieldVisible(fieldConfig?.visibility ?? 'guest', viewerRole))
-        return false;
+      if (!isFieldVisible(fieldConfig?.visibility, caller)) return false;
       return true;
     });
-  }, [fieldsToFilter, entity.listFields, entity.fields, viewerRole]);
+  }, [fieldsToFilter, entity.listFields, entity.fields, caller]);
 
   // Reference filters: labels of the referenced documents (same lookup as list cells)
   const hasReferenceFilter = fieldsToShow.some(
@@ -945,7 +943,7 @@ export function EntityFilters<
           : [];
 
       // Faceted counts from the rows matching the other filters, per stored value
-      // (array values: per item). A row holding the wildcard counts for every option.
+      // (array values: per item). A row covering every option (wildcard) counts for each.
 
       const filteredDataExcludingField =
         filteredDataPerField[fieldName] || data;
@@ -955,12 +953,12 @@ export function EntityFilters<
       let wildcardCount = 0;
 
       filteredDataExcludingField.forEach((item) => {
-        const values = new Set(filterValuesOf(item[fieldName]));
-        if (wildcard !== undefined && values.has(wildcard)) {
+        const stored = storedOptionsOf(item[fieldName]);
+        if (coversEveryOption(stored, wildcard)) {
           wildcardCount += 1;
           return;
         }
-        values.forEach((value) =>
+        new Set(stored).forEach((value) =>
           valueCounts.set(value, (valueCounts.get(value) ?? 0) + 1)
         );
       });
@@ -1223,15 +1221,18 @@ export function EntityFilters<
 
   const renderContent = (gridCols: GridCols, withSort: boolean) => (
     <Stack direction="column" gap="tight">
-      {/* "Clear all filters" as a small link, then the active filter tags */}
-      {filterPills && (
-        <Stack direction="row" gap="tight" align="center" wrap="wrap">
-          <Button variant="link" onClick={handleClearFilters}>
-            {tCrud('filter.clearAll')}
-          </Button>
-          {filterPills}
-        </Stack>
-      )}
+      {/* "Clear all filters" as a small link, then the active filter tags. Always in the layout:
+          the first active filter does not push the fields and the results down. */}
+      <Stack direction="row" gap="tight" align="center" wrap="wrap">
+        <Button
+          variant="link"
+          onClick={handleClearFilters}
+          style={filterPills ? undefined : RESERVED_STYLE}
+        >
+          {tCrud('filter.clearAll')}
+        </Button>
+        {filterPills}
+      </Stack>
 
       <Grid cols={gridCols}>
         {validFilterElements}

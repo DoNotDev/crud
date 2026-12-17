@@ -21,14 +21,15 @@ import {
   createSchemas,
   describeEntity,
   getEntityByCollection,
-  hasRoleAccess,
   isFieldVisible,
   prepareCreate,
   prepareUpdate,
+  writeSchemasFor,
 } from '@donotdev/core';
-import type { AnyEntity, BulkFailure, BulkOperations, BulkResult, dndevSchema } from '@donotdev/core';
+import type { AnyEntity, BulkFailure, BulkOperations, BulkResult, Caller, dndevSchema } from '@donotdev/core';
 
 import type { ChildRowEdits } from '../stores/FormStore';
+import { callerMay } from '../utils/callerMay';
 import { injectScope } from '../utils/scopeUtils';
 import {
   extensionFieldName,
@@ -142,7 +143,7 @@ export function childEntityOf(collection: string): AnyEntity {
   return entity;
 }
 
-/** What the viewer may do on the child entity (`entity.access`). */
+/** What the caller may do on the child entity (`entity.access`). */
 export interface ChildRowsAccess {
   /** Add rows (`access.create`) */
   create: boolean;
@@ -153,19 +154,20 @@ export interface ChildRowsAccess {
 }
 
 /**
- * What the viewer may do on the entity, from its `access` roles.
+ * What the caller may do on the entity, from its `access` audiences (`callerMay`: owner
+ * and tenant rules are the server's, per row).
  *
  * @param entity - The child entity
- * @param viewerRole - The viewer's role
+ * @param caller - Who edits the rows
  */
 export function childRowsAccess(
   entity: AnyEntity,
-  viewerRole: string
+  caller: Caller
 ): ChildRowsAccess {
   return {
-    create: hasRoleAccess(viewerRole, entity.access.create),
-    update: hasRoleAccess(viewerRole, entity.access.update),
-    delete: hasRoleAccess(viewerRole, entity.access.delete),
+    create: callerMay(entity, 'create', caller),
+    update: callerMay(entity, 'update', caller),
+    delete: callerMay(entity, 'delete', caller),
   };
 }
 
@@ -378,7 +380,7 @@ export interface ChildRowsContext {
   entity: AnyEntity;
   /** The child's parent field and the parent record id (none: every record) */
   parent?: { field: string; value: string };
-  /** 1:1 extensions of the rows, resolved for the viewer */
+  /** 1:1 extensions of the rows, resolved for the caller */
   extensions?: readonly ResolvedExtension[];
   /** Existing extension row ids: `extensionIds[rowId][key]` (absent: inserted on Save) */
   extensionIds?: Record<string, Record<string, string>>;
@@ -390,45 +392,45 @@ export interface ChildRowsContext {
 const unprefixed = (names: ReadonlySet<string>): Set<string> =>
   new Set([...names].map((name) => splitExtensionField(name)?.[1] ?? name));
 
-/** Values a new extension row starts from (schema defaults the viewer may set). */
+/** Values a new extension row starts from (schema defaults the caller may set). */
 function extensionDefaults(
   ext: ResolvedExtension,
-  viewerRole: string
+  caller: Caller
 ): Record<string, unknown> {
   return buildSchemaDefaults(
     ext.entity,
-    unprefixed(extensionWritable(ext, viewerRole, 'create'))
+    unprefixed(extensionWritable(ext, caller, 'create'))
   );
 }
 
 /**
  * Edits read back from a form draft (browser storage: untrusted, possibly from
  * an older page version), kept only as far as the entity's rules allow: fields
- * the viewer may write (extension fields `key.field` included), values of the
+ * the caller may write (extension fields `key.field` included), values of the
  * right type, ids of record shape; added rows belong to the parent. Throws when
  * the shape is not an edits object.
  *
  * @param context - The child entity, parent and extensions
  * @param raw - The stored value
- * @param viewerRole - The viewer's role
+ * @param caller - Who edits the rows
  */
 export function parseChildEdits(
   context: ChildRowsContext,
   raw: unknown,
-  viewerRole: string
+  caller: Caller
 ): ChildRowEdits {
   const { entity, parent, extensions = [] } = context;
   const draft = v.parse(CHILD_EDITS_SHAPE, raw);
-  const access = childRowsAccess(entity, viewerRole);
+  const access = childRowsAccess(entity, caller);
   const extCreate = extensions.flatMap((ext) => [
-    ...extensionWritable(ext, viewerRole, 'create'),
+    ...extensionWritable(ext, caller, 'create'),
   ]);
   const extAny = [
     ...extCreate,
-    ...extensions.flatMap((ext) => [...extensionWritable(ext, viewerRole, 'edit')]),
+    ...extensions.flatMap((ext) => [...extensionWritable(ext, caller, 'edit')]),
   ];
-  const editFields = new Set([...writableFields(entity, viewerRole, 'edit'), ...extAny]);
-  const createFields = new Set([...writableFields(entity, viewerRole, 'create'), ...extCreate]);
+  const editFields = new Set([...writableFields(entity, caller, 'edit'), ...extAny]);
+  const createFields = new Set([...writableFields(entity, caller, 'create'), ...extCreate]);
   if (parent) createFields.delete(parent.field);
 
   /** Keys whose values pass the entity's (or extension's) lenient update schema. */
@@ -474,27 +476,29 @@ export function parseChildEdits(
 }
 
 /**
- * The entity reduced to the fields the viewer can see: a row read for the viewer
- * carries only those, so only those can be checked (one stable entity per role).
+ * The entity reduced to the fields the caller sees on any row (role and tier rules): a
+ * row read for the caller carries at least those, so those are checked (one stable entity
+ * per role and tier; a field seen through an owner or tenant rule is left to the server).
  */
 const visibleCache = new WeakMap<AnyEntity, Map<string, AnyEntity>>();
-function visibleProjection(entity: AnyEntity, viewerRole: string): AnyEntity {
-  let byRole = visibleCache.get(entity);
-  if (!byRole) {
-    byRole = new Map();
-    visibleCache.set(entity, byRole);
+function visibleProjection(entity: AnyEntity, caller: Caller): AnyEntity {
+  let byLevel = visibleCache.get(entity);
+  if (!byLevel) {
+    byLevel = new Map();
+    visibleCache.set(entity, byLevel);
   }
-  let projected = byRole.get(viewerRole);
+  const level = `${caller.role}|${caller.tier}`;
+  let projected = byLevel.get(level);
   if (!projected) {
     projected = {
       ...entity,
       fields: Object.fromEntries(
         Object.entries(entity.fields).filter(([, field]) =>
-          isFieldVisible(field.visibility ?? 'guest', viewerRole)
+          isFieldVisible(field.visibility, caller)
         )
       ),
     };
-    byRole.set(viewerRole, projected);
+    byLevel.set(level, projected);
   }
   return projected;
 }
@@ -507,19 +511,20 @@ function visibleProjection(entity: AnyEntity, viewerRole: string): AnyEntity {
  *   edits): `prepareCreate`;
  * - edited stored row: `prepareUpdate` with the changed fields on the stored row (a
  *   draft may leave required fields empty; leaving draft checks the whole record).
- * Extension rows the same way. Only fields the viewer can see are checked (a row
- * read for the viewer carries only those). Only rows with edits are checked.
+ * Extension rows the same way. Only fields the caller sees are checked (a row
+ * read for the caller carries only those), and a required field only when the caller
+ * may write it (CRUD rule 9, `writeSchemasFor`). Only rows with edits are checked.
  * Extension fields are reported prefixed.
  *
  * @param context - The child entity, parent, extensions and stored rows
  * @param edits - The edits
- * @param viewerRole - The viewer's role
+ * @param caller - Who edits the rows
  * @returns `errors[rowId][field]` = kind (empty when all are valid)
  */
 export function childEditsErrors(
   context: ChildRowsContext,
   edits: ChildRowEdits,
-  viewerRole = 'guest'
+  caller: Caller
 ): ChildRowErrorKinds {
   const { entity, extensions = [], savedRows } = context;
   if (!hasChildEdits(edits)) return {};
@@ -529,17 +534,25 @@ export function childEditsErrors(
   /**
    * Check a row: `values` = the resulting row; `stored` + `changed` for an edited
    * stored row (only the changed fields unless it is a draft or enters a visible status).
+   * `target` is what is validated (an extension without its link field), `rules` the
+   * entity whose rules apply (CRUD rule 9: the required fields the caller may write).
    */
   const check = (
     target: AnyEntity,
+    rules: AnyEntity,
     rowId: string,
     values: Record<string, unknown>,
     prefix: string,
     stored?: Record<string, unknown>,
     changed?: Record<string, unknown>
   ) => {
-    const schemas = schemasOf(visibleProjection(target, viewerRole));
-    // The CRUD rules (core/schemas crud/), as the writers and the server apply them.
+    // The CRUD rules (core/schemas crud/), as the writers and the server apply them;
+    // rule 9 with the caller editing the rows.
+    const schemas = writeSchemasFor(
+      schemasOf(visibleProjection(target, caller)),
+      describeEntity(rules),
+      stored === undefined ? { op: 'create', caller, values } : { op: 'update', caller, values: changed ?? {}, stored }
+    );
     const result = stored === undefined
       ? prepareCreate(schemas, values)
       : prepareUpdate(schemas, { id: String(stored.id ?? rowId), patch: changed ?? {}, stored });
@@ -564,12 +577,13 @@ export function childEditsErrors(
       const values = byKey[ext.key];
       const storedExt = isAdded ? undefined : stored?.[ext.key];
       if (isRecord(storedExt)) {
-        if (values) check(withoutLinkField(ext), rowId, { ...storedExt, ...values }, ext.key, storedExt, values);
+        if (values) check(withoutLinkField(ext), ext.entity, rowId, { ...storedExt, ...values }, ext.key, storedExt, values);
       } else if ((isAdded && ext.create) || values) {
         check(
           withoutLinkField(ext),
+          ext.entity,
           rowId,
-          { ...extensionDefaults(ext, viewerRole), ...values },
+          { ...extensionDefaults(ext, caller), ...values },
           ext.key
         );
       }
@@ -578,7 +592,7 @@ export function childEditsErrors(
   for (const row of edits.added) {
     const { id, ...values } = { ...row, ...edits.changes[row.id] };
     const { own, byKey } = splitPatch(values, extensions);
-    check(entity, id, own, '');
+    check(entity, entity, id, own, '');
     checkExtensions(id, undefined, byKey, true);
   }
   for (const [id, patch] of Object.entries(edits.changes)) {
@@ -587,7 +601,7 @@ export function childEditsErrors(
     const stored = savedRows?.get(id);
     if (!stored) continue;
     const { own, byKey } = splitPatch(patch, extensions);
-    if (Object.keys(own).length > 0) check(entity, id, ownValues(stored, own), '', stored, own);
+    if (Object.keys(own).length > 0) check(entity, entity, id, ownValues(stored, own), '', stored, own);
     checkExtensions(id, stored, byKey, false);
   }
   return errors;
@@ -644,13 +658,13 @@ export interface ChildRowsWriteResult {
  *
  * @param context - The child entity, parent, extensions and extension ids
  * @param edits - The edits to write
- * @param viewerRole - The viewer's role (extension defaults)
+ * @param caller - Who writes (extension defaults)
  * @param write - One collection's write (`bulk`)
  */
 export async function writeChildEdits(
   context: ChildRowsContext,
   edits: ChildRowEdits,
-  viewerRole: string,
+  caller: Caller,
   write: ChildBulkWrite
 ): Promise<ChildRowsWriteResult> {
   const { entity, parent, extensions = [], extensionIds = {}, savedRows } = context;
@@ -737,14 +751,14 @@ export async function writeChildEdits(
       const existing = isAdded ? undefined : extensionIds[rowId]?.[ext.key];
       if (existing) {
         if (!values) return;
-        if (!ext.update) throw new Error(`extend.${ext.key}: the viewer may not edit it.`);
+        if (!ext.update) throw new Error(`extend.${ext.key}: the caller may not edit it.`);
         extUpdates.push({ id: existing, patch: values, ...versionOf(savedRows?.get(rowId)?.[ext.key]) });
         updateRows.set(existing, rowId);
       } else if ((isAdded && ext.create) || values) {
-        if (!ext.create) throw new Error(`extend.${ext.key}: the viewer may not create it.`);
+        if (!ext.create) throw new Error(`extend.${ext.key}: the caller may not create it.`);
         inserts.push(
           injectScope(
-            { ...extensionDefaults(ext, viewerRole), ...values, ...ext.where, [ext.field]: recordId },
+            { ...extensionDefaults(ext, caller), ...values, ...ext.where, [ext.field]: recordId },
             ext.entity.scope
           )
         );

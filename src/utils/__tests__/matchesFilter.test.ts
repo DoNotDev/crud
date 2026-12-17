@@ -15,11 +15,11 @@ import type { FilterType } from '../../fieldTypeRegistry.types';
 import { matchesFilter } from '../matchesFilter';
 
 // Mock the registry - we control what getFilterType returns per test
-vi.mock('../../fieldTypeRegistry.store', () => ({
+vi.mock('../../fieldTypeRegistry', () => ({
   getFilterType: vi.fn(),
 }));
 
-import { getFilterType } from '../../fieldTypeRegistry.store';
+import { getFilterType } from '../../fieldTypeRegistry';
 
 const mockGetFilterType = vi.mocked(getFilterType);
 
@@ -682,6 +682,14 @@ describe('matchesFilter', () => {
         matchesFilter(['all'], ['dry', 'oily'], 'multiselect', config)
       ).toBe(true);
       expect(matchesFilter(['oily'], 'dry', 'multiselect', config)).toBe(false);
+    });
+
+    it('with a wildcard, a value not filled in matches any selection', () => {
+      const config = { wildcard: 'all' };
+      for (const empty of [null, undefined, '', []]) {
+        expect(matchesFilter(empty, 'dry', 'multiselect', config)).toBe(true);
+        expect(matchesFilter(empty, ['dry'], 'multiselect', config)).toBe(true);
+      }
     });
 
     it('returns false when no item matches', () => {

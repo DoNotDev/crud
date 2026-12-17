@@ -18,7 +18,7 @@
 
 import type { AnyEntity } from '@donotdev/core';
 
-import { getFilterType } from '../fieldTypeRegistry.store';
+import { getFilterType } from '../fieldTypeRegistry';
 import type { FilterState } from '../types';
 
 /** Filter types holding option codes / ids: decoded as arrays (any-of). */

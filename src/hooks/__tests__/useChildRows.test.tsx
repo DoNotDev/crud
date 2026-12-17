@@ -12,6 +12,7 @@ import { FormNavigationProvider, type FormNavigation } from '../../forms/FormNav
 import { useEntityForm } from '../../forms/hooks/useEntityForm';
 import { useFormStore } from '../../stores';
 import { useChildRows, useJoinedForm } from '../useChildRows';
+import { callerAs } from '../../__tests__/fixtures/callers';
 
 // Child rows of a record: joined to the edit form open on it, saved by its Save.
 
@@ -84,7 +85,7 @@ function usePage(formId = 'order') {
     formId,
     operation: 'edit',
     defaultValues: { id: 'o1', title: 'Order' },
-    viewerRole: 'admin',
+    caller: callerAs('admin'),
     successPath: null,
   });
   const rows = useChildRows(lineEntity, parent);
@@ -117,7 +118,7 @@ afterEach(() => {
 
 describe('useChildRows join', () => {
   it('stays standalone without a form open on the parent: edits in memory only', () => {
-    const { result } = renderHook(() => useChildRows(lineEntity, parent, { viewerRole: 'admin' }));
+    const { result } = renderHook(() => useChildRows(lineEntity, parent, { caller: callerAs('admin') }));
     expect(result.current.joined).toBe(false);
     act(() => { result.current.update('l1', { quantity: 5 }); });
     expect(result.current.items[0]).toMatchObject({ quantity: 5 });
@@ -186,7 +187,7 @@ describe('useEntityForm save with joined rows', () => {
       createElement(FormNavigationProvider, { value }, children);
     const { result } = renderHook(() => {
       const form = useEntityForm(orderEntity, {
-        formId: 'order', operation: 'edit', defaultValues: { id: 'o1', title: 'Order' }, viewerRole: 'admin',
+        formId: 'order', operation: 'edit', defaultValues: { id: 'o1', title: 'Order' }, caller: callerAs('admin'),
       });
       return { form, rows: useChildRows(lineEntity, parent) };
     }, { wrapper });
@@ -278,7 +279,7 @@ describe('useEntityForm save with joined rows', () => {
       createElement(FormNavigationProvider, { value }, children);
     const useLeavingPage = () => {
       const form = useEntityForm(orderEntity, {
-        formId: 'order', operation: 'edit', defaultValues: { id: 'o1', title: 'Order' }, viewerRole: 'admin',
+        formId: 'order', operation: 'edit', defaultValues: { id: 'o1', title: 'Order' }, caller: callerAs('admin'),
       });
       return { form, rows: useChildRows(lineEntity, parent) };
     };
@@ -319,7 +320,7 @@ describe('useEntityForm save with joined rows', () => {
 describe('child rows on a create form', () => {
   const newParent = { field: 'orderId', value: null };
   function useCreatePage() {
-    const form = useEntityForm(orderEntity, { formId: 'order-new', operation: 'create', viewerRole: 'admin', successPath: null });
+    const form = useEntityForm(orderEntity, { formId: 'order-new', operation: 'create', caller: callerAs('admin'), successPath: null });
     const rows = useChildRows(lineEntity, newParent);
     return { form, rows };
   }
@@ -353,7 +354,7 @@ describe('child rows on a create form', () => {
   });
 
   it('without a create form open: nothing can be added', () => {
-    const { result } = renderHook(() => useChildRows(lineEntity, newParent, { viewerRole: 'admin' }));
+    const { result } = renderHook(() => useChildRows(lineEntity, newParent, { caller: callerAs('admin') }));
     expect(result.current.joined).toBe(false);
     expect(() => result.current.add([{ productId: 'p3', quantity: 3 }])).toThrow(/not created yet/);
   });
@@ -415,7 +416,7 @@ describe('useChildRows standalone save', () => {
       deletedIds: [],
       failed: [{ op: 'insert', index: 0, error: 'denied', i18nKey: 'crud:childRows.invalidValue' }],
     });
-    const { result } = renderHook(() => useChildRows(lineEntity, parent, { viewerRole: 'admin' }));
+    const { result } = renderHook(() => useChildRows(lineEntity, parent, { caller: callerAs('admin') }));
     act(() => { result.current.update('l1', { quantity: 5 }); });
     let id = '';
     act(() => { [id] = result.current.add([{ productId: 'p3', quantity: 3 }]); });
@@ -454,7 +455,7 @@ describe('useChildRows app rule refusals', () => {
     });
     const wrapper = ({ children }: { children: ReactNode }) =>
       createElement(AppConfigContext.Provider, { value: { crud: { errorsNamespace: 'shopErrors' } } }, children);
-    const { result } = renderHook(() => useChildRows(lineEntity, parent, { viewerRole: 'admin' }), { wrapper });
+    const { result } = renderHook(() => useChildRows(lineEntity, parent, { caller: callerAs('admin') }), { wrapper });
     act(() => { result.current.update('l1', { quantity: 5 }); });
     await act(async () => { await result.current.save(); });
     expect(result.current.errors['l1']!['quantity']).toBe('Cannot publish');
@@ -464,7 +465,7 @@ describe('useChildRows app rule refusals', () => {
 
 describe('useChildRows reactive validation', () => {
   it('marks invalid fields on every change and clears them once fixed', () => {
-    const { result } = renderHook(() => useChildRows(lineEntity, parent, { viewerRole: 'admin' }));
+    const { result } = renderHook(() => useChildRows(lineEntity, parent, { caller: callerAs('admin') }));
     let id = '';
     act(() => { [id] = result.current.add([{ quantity: 2 }]); });
     expect(Object.keys(result.current.errors[id] ?? {})).toEqual(['productId']);
@@ -493,7 +494,7 @@ describe('useChildRows reactive validation', () => {
   it('standalone save() skips invalid rows and saves the others, one message', async () => {
     const { toast } = await import('@donotdev/components');
     vi.mocked(toast).mockClear();
-    const { result } = renderHook(() => useChildRows(lineEntity, parent, { viewerRole: 'admin' }));
+    const { result } = renderHook(() => useChildRows(lineEntity, parent, { caller: callerAs('admin') }));
     act(() => { result.current.add([{ quantity: 2 }]); });
     act(() => { result.current.update('l1', { quantity: 5 }); });
     let outcome: unknown;
@@ -511,7 +512,7 @@ describe('useChildRows standalone save reconciliation', () => {
   it('clears exactly what it sent at once; edits made during the save stay pending', async () => {
     let resolve!: (value: Result) => void;
     bulkSpy.mockImplementationOnce(() => new Promise((yes) => { resolve = yes; }));
-    const { result } = renderHook(() => useChildRows(lineEntity, parent, { viewerRole: 'admin' }));
+    const { result } = renderHook(() => useChildRows(lineEntity, parent, { caller: callerAs('admin') }));
     act(() => { result.current.update('l1', { quantity: 5 }); });
     let saving!: Promise<unknown>;
     act(() => { saving = result.current.save(); });
@@ -526,7 +527,7 @@ describe('useChildRows standalone save reconciliation', () => {
 
   it('keeps everything when the write fails', async () => {
     bulkSpy.mockRejectedValueOnce(new Error('offline'));
-    const { result } = renderHook(() => useChildRows(lineEntity, parent, { viewerRole: 'admin' }));
+    const { result } = renderHook(() => useChildRows(lineEntity, parent, { caller: callerAs('admin') }));
     act(() => { result.current.update('l1', { quantity: 5 }); });
     await act(async () => { await expect(result.current.save()).rejects.toThrow('offline'); });
     expect(result.current.edits.changes).toEqual({ l1: { quantity: 5 } });

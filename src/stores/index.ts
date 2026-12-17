@@ -27,6 +27,7 @@ export {
   type JoinedChildList,
   type OpenRecordForm,
   type FormStatus,
+  type FormUploadTarget,
   type FormStoreState,
   type FormStoreActions,
 } from './FormStore';

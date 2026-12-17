@@ -40,7 +40,7 @@ import {
   shouldShowSuccessToast,
   withResilience,
 } from './CrudService.internal';
-import { entitySchemasOf, storedRowsFor, writtenOf } from './CrudService.writeRules';
+import { entitySchemasOf, storedRowsFor, writeSchemasOf, writtenOf } from './CrudService.writeRules';
 import { CRUD_OPERATION } from './types';
 import type { CrudServiceInternal, MutationOptions } from './types';
 
@@ -52,10 +52,12 @@ export async function setImpl<T>(
   _schema: dndevSchema<T>,
   options?: MutationOptions
 ): Promise<Record<string, unknown>> {
-  // CRUD create rules (core/schemas crud/create) on the entity's schemas: a full write is
-  // validated like a create. The caller's schema is not used: the rules pick it.
-  const schemas = entitySchemasOf(collection);
-  const prepared = prepareCreate(schemas, input as Record<string, unknown>);
+  // CRUD create rules (core/schemas crud/create) on the entity's schemas (rule 9: the
+  // write's caller, `writeSchemasOf`): a full write is validated like a create. The caller's
+  // schema is not used: the rules pick it.
+  const values = input as Record<string, unknown>;
+  const schemas = await writeSchemasOf(self, collection, { op: 'create', values });
+  const prepared = prepareCreate(schemas, values);
   // why: the entity's schemas are built at runtime (dndevSchema<unknown>); the adapter API carries the caller's row type T
   const schema = schemas[prepared.schemaKey] as dndevSchema<T>;
   const data = writtenOf(prepared, collection, 'set') as T;
@@ -189,12 +191,14 @@ export async function updateImpl<T>(
   // Auto-initialize with Firestore if not already initialized
   await ensureAdapter(self);
 
-  // CRUD update rules (core/schemas crud/update) on the entity's schemas and the stored
-  // row (cache, else read). The caller's schema is not used: the rules pick it.
-  const schemas = entitySchemasOf(collection);
+  // CRUD update rules (core/schemas crud/update) on the entity's schemas (rule 9: the
+  // write's caller, `writeSchemasOf`) and the stored row (cache, else read). The caller's schema
+  // is not used: the rules pick it.
   const patchRecord = patch as Record<string, unknown>;
-  const storedRows = await storedRowsFor(self, collection, [{ id, patch: patchRecord }], schemas.get);
-  const prepared = prepareUpdate(schemas, { id, patch: patchRecord, stored: storedRows.get(id) });
+  const storedRows = await storedRowsFor(self, collection, [{ id, patch: patchRecord }], entitySchemasOf(collection).get);
+  const storedRow = storedRows.get(id);
+  const schemas = await writeSchemasOf(self, collection, { op: 'update', values: patchRecord, stored: storedRow });
+  const prepared = prepareUpdate(schemas, { id, patch: patchRecord, stored: storedRow });
   // why: the entity's schemas are built at runtime (dndevSchema<unknown>); the adapter API carries the caller's row type T
   const schema = schemas[prepared.schemaKey] as dndevSchema<T>;
   const data = writtenOf(prepared, collection, 'update') as Partial<T>;
@@ -433,10 +437,12 @@ export async function addImpl<T extends Record<string, unknown>>(
   _schema: dndevSchema<T>,
   options?: MutationOptions
 ): Promise<string> {
-  // CRUD create rules (core/schemas crud/create) on the entity's schemas: status (default
-  // `available`), schema, parse. The caller's schema is not used: the rules pick it.
-  const schemas = entitySchemasOf(collection);
-  const prepared = prepareCreate(schemas, input as Record<string, unknown>);
+  // CRUD create rules (core/schemas crud/create) on the entity's schemas (rule 9: the
+  // write's caller, `writeSchemasOf`): status (default `available`), schema, parse. The caller's
+  // schema is not used: the rules pick it.
+  const values = input as Record<string, unknown>;
+  const schemas = await writeSchemasOf(self, collection, { op: 'create', values });
+  const prepared = prepareCreate(schemas, values);
   // why: the entity's schemas are built at runtime (dndevSchema<unknown>); the adapter API carries the caller's row type T
   const schema = schemas[prepared.schemaKey] as dndevSchema<T>;
   const data = writtenOf(prepared, collection, 'add') as CrudCreateInput<T>;

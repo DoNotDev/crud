@@ -15,11 +15,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { useFormStore } from '../../../stores';
 import { useEntityForm } from '../useEntityForm';
 import { draftAcknowledgementEntity as entity } from '@dndev/test-entities';
+import { callerAs } from '../../../__tests__/fixtures/callers';
 
 const record = { id: 'record-1', title: 'Stored title', address: { street: 'Stored street', city: 'Stored city' } };
 
 function TitleField({ operation }: { operation: 'create' | 'edit' }) {
-  const form = useEntityForm(entity, { viewerRole: 'user', operation, formId: 'ssr', defaultValues: record });
+  const form = useEntityForm(entity, { caller: callerAs('user'), operation, formId: 'ssr', defaultValues: record });
   const { field } = useController({ name: 'title', control: form.control });
   return createElement('output', null, String(field.value ?? ''));
 }

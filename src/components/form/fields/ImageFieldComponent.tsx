@@ -49,6 +49,7 @@ import {
 import { useTranslation } from '@donotdev/core';
 import type { Picture } from '@donotdev/core';
 
+import { useUploadFolder } from '../../../contexts/UploadContext';
 import { useFileUpload } from '../../../hooks/useFileUpload';
 import type { FileEntry } from '../../../stores/UploadStore';
 import { processImage } from '../../../utils/imageProcessing';
@@ -79,7 +80,12 @@ export interface ImageFieldComponentProps {
   maxFiles?: number;
   /** Maximum file size in bytes (default: 10MB) */
   maxSize?: number;
-  /** Folder path within the storage bucket. Omit to upload to bucket root. */
+  /**
+   * Folder of the uploads: inside an entity form (`UploadProvider formId` of its
+   * `useEntityForm`), a sub-folder of the entity's `<collection>/[<tenant>/][<owner>/]`
+   * (`useUploadFolder`); elsewhere within the bucket. Omit for the entity's folder (or the
+   * bucket root).
+   */
   storagePath?: string;
   /** Bucket of the uploads (field `fieldSpecific.bucket`). Omit for the adapter's default. */
   bucket?: string;
@@ -338,6 +344,9 @@ const ImageFieldComponent = forwardRef<
       })
     );
 
+    // The entity's folder inside an entity form (UploadProvider formId), read at upload time
+    const uploadFolder = useUploadFolder(name, storagePath);
+
     // Upload function
     const uploadFn = useCallback(
       async (
@@ -346,12 +355,12 @@ const ImageFieldComponent = forwardRef<
       ): Promise<Picture> => {
         const { fullBlob, thumbBlob } = await processImage(file, processing);
         return uploadImage(fullBlob, thumbBlob, file.name, {
-          storagePath,
+          storagePath: uploadFolder(),
           bucket,
           onProgress: (p) => onProgress(p.progress),
         });
       },
-      [storagePath, bucket, processing]
+      [uploadFolder, bucket, processing]
     );
 
     const { files, addFiles, removeFile, reorderFiles } = useFileUpload({

@@ -20,6 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useFormStore } from '../../../stores';
 import { useEntityForm } from '../useEntityForm';
 import { draftAcknowledgementEntity as entity } from '@dndev/test-entities';
+import { callerAs } from '../../../__tests__/fixtures/callers';
 
 vi.mock('@donotdev/components', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@donotdev/components')>()),
@@ -48,7 +49,7 @@ function mount(initial: Stored = stored) {
   return renderHook(
     ({ row }: { row: Stored }) => {
       const form = useEntityForm(entity, {
-        viewerRole: 'user',
+        caller: callerAs('user'),
         operation: 'edit',
         formId,
         defaultValues: row,
@@ -285,7 +286,7 @@ describe('useEntityForm merge loop guard', () => {
       ({ phase }: { phase: string }) => {
         renders += 1;
         return useEntityForm(entity, {
-          viewerRole: 'user',
+          caller: callerAs('user'),
           operation: 'edit',
           formId,
           defaultValues: {

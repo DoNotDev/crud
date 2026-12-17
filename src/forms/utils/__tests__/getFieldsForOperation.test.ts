@@ -1,7 +1,7 @@
 /**
  * @fileoverview Unit tests for getFieldsForOperation
- * @description Tests field filtering: visibility, editability, generated exclusion, computed
- * read-only and written, create vs edit.
+ * @description Tests field filtering: visibility (role, tier, owner on the row), editability,
+ * generated exclusion, computed read-only and written, vector fields left out, create vs edit.
  *
  * @version 0.1.0
  * @since 0.1.0
@@ -10,11 +10,12 @@
 
 import { describe, it, expect } from 'vitest';
 
-import { EDITABLE, type EntityField, type FieldType } from '@donotdev/core';
+import { defineEntity, EDITABLE, type EntityField, type FieldType } from '@donotdev/core';
 
 import { requiredTitleEntity } from '@dndev/test-entities';
 
 import { getFieldsForOperation } from '../getFieldsForOperation';
+import { callerAs } from '../../../__tests__/fixtures/callers';
 
 /** Helper to build minimal field config */
 function field(
@@ -53,7 +54,7 @@ describe('getFieldsForOperation', () => {
     it('excludes generated fields from create forms', () => {
       const result = getFieldsForOperation(fields, {
         operation: 'create',
-        viewerRole: 'admin',
+        caller: callerAs('admin'),
       });
       const names = result.map((f) => f.name);
       expect(names).toContain('title');
@@ -64,7 +65,7 @@ describe('getFieldsForOperation', () => {
     it('excludes generated fields from edit forms', () => {
       const result = getFieldsForOperation(fields, {
         operation: 'edit',
-        viewerRole: 'admin',
+        caller: callerAs('admin'),
       });
       const names = result.map((f) => f.name);
       expect(names).toContain('title');
@@ -79,7 +80,7 @@ describe('getFieldsForOperation', () => {
       (operation) => {
         const result = getFieldsForOperation(fields, {
           operation,
-          viewerRole: 'super',
+          caller: callerAs('super'),
         });
         expect(result.find((f) => f.name === 'derived')).toMatchObject({
           editable: false,
@@ -94,7 +95,7 @@ describe('getFieldsForOperation', () => {
           ...fields,
           locked: field({ name: 'locked', label: 'Locked', editable: false }),
         },
-        { operation: 'edit', viewerRole: 'admin' }
+        { operation: 'edit', caller: callerAs('admin') }
       );
       expect(result.find((f) => f.name === 'title')).toMatchObject({
         editable: true,
@@ -134,11 +135,11 @@ describe('getFieldsForOperation', () => {
     it('hides hidden fields from all operations', () => {
       const create = getFieldsForOperation(fields, {
         operation: 'create',
-        viewerRole: 'super',
+        caller: callerAs('super'),
       });
       const edit = getFieldsForOperation(fields, {
         operation: 'edit',
-        viewerRole: 'super',
+        caller: callerAs('super'),
       });
       expect(create.map((f) => f.name)).not.toContain('secret');
       expect(edit.map((f) => f.name)).not.toContain('secret');
@@ -147,7 +148,7 @@ describe('getFieldsForOperation', () => {
     it('hides technical fields from create forms', () => {
       const result = getFieldsForOperation(fields, {
         operation: 'create',
-        viewerRole: 'super',
+        caller: callerAs('super'),
       });
       expect(result.map((f) => f.name)).not.toContain('system');
     });
@@ -155,7 +156,7 @@ describe('getFieldsForOperation', () => {
     it('shows technical fields as read-only in edit forms for admins', () => {
       const result = getFieldsForOperation(fields, {
         operation: 'edit',
-        viewerRole: 'admin',
+        caller: callerAs('admin'),
       });
       const systemField = result.find((f) => f.name === 'system');
       expect(systemField).toBeDefined();
@@ -165,7 +166,7 @@ describe('getFieldsForOperation', () => {
     it('hides admin fields from guest viewers', () => {
       const result = getFieldsForOperation(fields, {
         operation: 'edit',
-        viewerRole: 'guest',
+        caller: callerAs('guest'),
       });
       expect(result.map((f) => f.name)).not.toContain('adminOnly');
     });
@@ -173,7 +174,7 @@ describe('getFieldsForOperation', () => {
     it('shows admin fields to admin viewers', () => {
       const result = getFieldsForOperation(fields, {
         operation: 'edit',
-        viewerRole: 'admin',
+        caller: callerAs('admin'),
       });
       expect(result.map((f) => f.name)).toContain('adminOnly');
     });
@@ -206,7 +207,7 @@ describe('getFieldsForOperation', () => {
     it('marks admin-only fields as non-editable for users', () => {
       const result = getFieldsForOperation(fields, {
         operation: 'edit',
-        viewerRole: 'user',
+        caller: callerAs('user'),
       });
       const adminField = result.find((f) => f.name === 'adminField');
       expect(adminField).toBeDefined();
@@ -216,7 +217,7 @@ describe('getFieldsForOperation', () => {
     it('marks admin-only fields as editable for admins', () => {
       const result = getFieldsForOperation(fields, {
         operation: 'edit',
-        viewerRole: 'admin',
+        caller: callerAs('admin'),
       });
       const adminField = result.find((f) => f.name === 'adminField');
       expect(adminField!.editable).toBe(true);
@@ -225,11 +226,11 @@ describe('getFieldsForOperation', () => {
     it('marks create-only fields as editable on create, read-only on edit', () => {
       const create = getFieldsForOperation(fields, {
         operation: 'create',
-        viewerRole: 'user',
+        caller: callerAs('user'),
       });
       const edit = getFieldsForOperation(fields, {
         operation: 'edit',
-        viewerRole: 'user',
+        caller: callerAs('user'),
       });
       expect(create.find((f) => f.name === 'createOnly')!.editable).toBe(true);
       expect(edit.find((f) => f.name === 'createOnly')!.editable).toBe(false);
@@ -238,7 +239,7 @@ describe('getFieldsForOperation', () => {
     it('marks false-editable fields as non-editable', () => {
       const result = getFieldsForOperation(fields, {
         operation: 'edit',
-        viewerRole: 'super',
+        caller: callerAs('super'),
       });
       expect(result.find((f) => f.name === 'readOnly')!.editable).toBe(false);
     });
@@ -258,7 +259,7 @@ describe('getFieldsForOperation', () => {
     it('filters to only available fields in edit mode', () => {
       const result = getFieldsForOperation(fields, {
         operation: 'edit',
-        viewerRole: 'user',
+        caller: callerAs('user'),
         availableFields: ['title', 'notes'],
       });
       const names = result.map((f) => f.name);
@@ -268,7 +269,7 @@ describe('getFieldsForOperation', () => {
     it('ignores availableFields in create mode', () => {
       const result = getFieldsForOperation(fields, {
         operation: 'create',
-        viewerRole: 'user',
+        caller: callerAs('user'),
         availableFields: ['title'],
       });
       // Create mode doesn't filter by availableFields (no backend data)
@@ -286,7 +287,7 @@ describe('getFieldsForOperation', () => {
       // requiredTitleEntity: one consumer field (`title`) next to the framework fields.
       const result = getFieldsForOperation(requiredTitleEntity, {
         operation: 'create',
-        viewerRole: 'user',
+        caller: callerAs('user'),
       });
       expect(result).toHaveLength(1);
       expect(result[0].name).toBe('title');
@@ -294,11 +295,11 @@ describe('getFieldsForOperation', () => {
   });
 
   // -------------------------------------------------------------------------
-  // Default viewerRole
+  // Default caller
   // -------------------------------------------------------------------------
 
   describe('defaults', () => {
-    it('defaults viewerRole to guest when not provided', () => {
+    it('defaults the caller to a guest when not provided', () => {
       const fields: Record<string, EntityField<FieldType>> = {
         adminOnly: field({
           name: 'adminOnly',
@@ -311,6 +312,42 @@ describe('getFieldsForOperation', () => {
       const names = result.map((f) => f.name);
       expect(names).toContain('public');
       expect(names).not.toContain('adminOnly');
+    });
+  });
+  // -------------------------------------------------------------------------
+  // Audience rules and vector fields
+  // -------------------------------------------------------------------------
+
+  describe('audience rules', () => {
+    const notes = defineEntity({
+      name: 'AudienceNote',
+      collection: 'audience_notes',
+      ownership: { ownerFields: ['ownerId'] },
+      fields: {
+        ownerId: { name: 'ownerId', label: 'ownerId', type: 'text', visibility: 'guest', editable: false },
+        body: { name: 'body', label: 'body', type: 'text', visibility: 'guest' },
+        proTip: { name: 'proTip', label: 'proTip', type: 'text', visibility: { tier: 'pro' } },
+        privateNote: { name: 'privateNote', label: 'privateNote', type: 'text', visibility: 'owner', editable: 'owner' },
+        embedding: { name: 'embedding', label: 'embedding', type: 'vector', visibility: 'guest', options: { fieldSpecific: { dimensions: 3 } } },
+      },
+    });
+    const names = (caller: ReturnType<typeof callerAs>, row?: Record<string, unknown>) =>
+      getFieldsForOperation(notes, { operation: 'edit', caller, row }).map((f) => f.name);
+
+    it('a tier visibility shows the field to that tier and above', () => {
+      expect(names(callerAs('user'))).not.toContain('proTip');
+      expect(names(callerAs('user', { tier: 'pro' }))).toContain('proTip');
+    });
+
+    it('an owner visibility reads the row: shown and editable to its owner only', () => {
+      expect(names(callerAs('user'))).not.toContain('privateNote');
+      expect(names(callerAs('user'), { ownerId: 'someone' })).not.toContain('privateNote');
+      const own = getFieldsForOperation(notes, { operation: 'edit', caller: callerAs('user'), row: { ownerId: 'u-user' } });
+      expect(own.find((f) => f.name === 'privateNote')?.editable).toBe(true);
+    });
+
+    it('a vector field is never in a form', () => {
+      expect(names(callerAs('super'))).not.toContain('embedding');
     });
   });
 });

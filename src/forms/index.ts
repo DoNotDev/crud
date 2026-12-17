@@ -65,7 +65,6 @@ export {
 // Types
 export type {
   // Utility types
-  ViewerRole,
   RenderableField,
   GetFieldsForOperationOptions,
   EntityFieldsInput,

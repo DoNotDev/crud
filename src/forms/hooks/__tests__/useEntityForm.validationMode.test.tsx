@@ -24,6 +24,7 @@ import { ControlledTextField } from '../../../components/controlled/input/Contro
 import { useFormStore } from '../../../stores';
 import type { UseEntityFormOptions } from '../../types';
 import { useEntityForm } from '../useEntityForm';
+import { callerAs } from '../../../__tests__/fixtures/callers';
 
 afterEach(() => {
   cleanup();
@@ -37,7 +38,7 @@ function TitleForm({
   mode?: UseEntityFormOptions<typeof entity>['mode'];
 }) {
   const form = useEntityForm(entity, {
-    viewerRole: 'user',
+    caller: callerAs('user'),
     operation: 'create',
     formId: 'validation-mode',
     successPath: null,

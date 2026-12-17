@@ -14,7 +14,7 @@ import { describeEntity } from '@donotdev/core';
 import type { AnyEntity } from '@donotdev/core';
 
 import { matchesFilter } from './matchesFilter';
-import { isFilterable } from '../fieldTypeRegistry.store';
+import { isFilterable } from '../fieldTypeRegistry';
 import type { FilterState } from '../types';
 
 /**

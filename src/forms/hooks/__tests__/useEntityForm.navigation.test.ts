@@ -9,6 +9,7 @@ import { useFormStore } from '../../../stores';
 import { FormNavigationProvider, type FormNavigation } from '../../FormNavigation';
 import { useEntityForm } from '../useEntityForm';
 import { leaveOnSaveEntity as entity } from '@dndev/test-entities';
+import { callerAs } from '../../../__tests__/fixtures/callers';
 
 vi.mock('@donotdev/components', async (importOriginal) => ({
   ...await importOriginal<typeof import('@donotdev/components')>(),
@@ -30,7 +31,7 @@ function router(path = '/routines/abc') {
 function mount(successPath: string | null | undefined, navigation: FormNavigation | null, operation: 'create' | 'edit' = 'edit') {
   const wrapper = ({ children }: { children: ReactNode }) =>
     navigation ? createElement(FormNavigationProvider, { value: navigation }, children) : children;
-  return renderHook(() => useEntityForm(entity, { viewerRole: 'user',
+  return renderHook(() => useEntityForm(entity, { caller: callerAs('user'),
     operation, formId: 'leave-on-save',
     defaultValues: operation === 'edit' ? { id: 'abc', title: 'Saved' } : {},
     ...(successPath !== undefined ? { successPath } : {}),
