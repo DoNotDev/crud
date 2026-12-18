@@ -26,6 +26,7 @@ import type {
 
 import { useCrudFilters } from './hooks/useCrudFilters';
 import { useCrudSort } from './hooks/useCrudSort';
+import { useGuestRead } from './hooks/useGuestRead';
 import { getListQuerySort, isAppSort } from './utils/entitySortOptions';
 import {
   useBaseCrudList,
@@ -60,6 +61,13 @@ export interface UseCrudCardListOptions<T> extends UseCrudOptions<T> {
    * @since 0.3.11
    */
   barSort?: boolean;
+  /**
+   * Read the rows a signed-out visitor reads, whatever the caller's role (see
+   * `useCrudList` `asGuest`).
+   * @default false
+   * @since 0.5.1
+   */
+  asGuest?: boolean;
 }
 
 /** Return type of the {@link useCrudCardList} hook. */
@@ -151,15 +159,16 @@ export function useCrudCardList<
     hasQueryOrderBy: Boolean(options.queryOptions?.orderBy),
     barSort: options.barSort,
   });
+  const ownQuery = useGuestRead(entityOrCollection, options.asGuest, options.queryOptions);
   const queryOptions = useMemo(
     () =>
       querySort
         ? {
-            ...options.queryOptions,
+            ...ownQuery,
             orderBy: [{ field: querySort.field, direction: querySort.direction }],
           }
-        : options.queryOptions,
-    [querySort?.field, querySort?.direction, options.queryOptions]
+        : ownQuery,
+    [querySort?.field, querySort?.direction, ownQuery]
   );
 
   const baseOptions: UseBaseCrudListOptions<T> = {

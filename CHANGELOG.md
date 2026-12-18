@@ -1,5 +1,11 @@
 # @donotdev/crud
 
+## Unreleased
+
+### Minor Changes
+
+- **`useCrudList` / `useCrudCardList` `asGuest`**: read the rows a signed-out visitor reads whatever the caller's role. The entity's visitor filter (hidden statuses, `access.readWhen`, time operands resolved when the list mounts) is added to the query, so an admin signed in on a public page sees what visitors see. Entity form only.
+
 ## 0.5.0
 
 ### Breaking Changes

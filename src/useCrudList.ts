@@ -17,6 +17,7 @@ import type { QueryOptions } from '@donotdev/core';
 
 import { useCrudFilters } from './hooks/useCrudFilters';
 import { useCrudSort } from './hooks/useCrudSort';
+import { useGuestRead } from './hooks/useGuestRead';
 import { getListQuerySort, isAppSort } from './utils/entitySortOptions';
 import {
   useBaseCrudList,
@@ -63,6 +64,17 @@ export interface UseCrudListOptions<T> extends UseCrudOptions<T> {
    * @since 0.3.11
    */
   barSort?: boolean;
+  /**
+   * Read the rows a signed-out visitor reads, whatever the caller's role: the entity's
+   * hidden statuses and read conditions (`access.readWhen`, time operands resolved when the
+   * list mounts) are added to the query. For public UI that a signed-in admin must see as
+   * visitors do (a shop's current notices), since an admin's own read skips those rules.
+   * The database still applies the caller's access. Entity form only: it needs the
+   * definition.
+   * @default false
+   * @since 0.5.1
+   */
+  asGuest?: boolean;
 }
 
 /** Return type of the {@link useCrudList} hook. */
@@ -170,15 +182,16 @@ export function useCrudList<
     hasQueryOrderBy: Boolean(options.queryOptions?.orderBy),
     barSort: options.barSort,
   });
+  const ownQuery = useGuestRead(entityOrCollection, options.asGuest, options.queryOptions);
   const queryOptions = useMemo(
     () =>
       querySort
         ? {
-            ...options.queryOptions,
+            ...ownQuery,
             orderBy: [{ field: querySort.field, direction: querySort.direction }],
           }
-        : options.queryOptions,
-    [querySort?.field, querySort?.direction, options.queryOptions]
+        : ownQuery,
+    [querySort?.field, querySort?.direction, ownQuery]
   );
 
   const baseOptions: UseBaseCrudListOptions<T> = {

@@ -423,7 +423,7 @@ rateLimit: { create: { max: 5, windowSeconds: 600 } }, // at most 5 rows per cal
 ```
 
 - **Supabase:** `add()` and insert-only `bulk()` work without a session; the database decides (only `access.create: 'guest'` entities accept them, only the writable fields). The row is not read back: `add()` returns the minted id and the written values. Updates and deletes still need a session.
-- **Rate limit:** per signed-in user, else per client IP; over it the write fails with `code: 'rate-limit-exceeded'` (`ERROR_CODES.RATE_LIMIT_EXCEEDED`; bulk: each failed row's `code`). A refused guest write is `permission-denied`. Check the code, never the message. Needs the framework's rate-limit migrations (functions-supabase templates). `max` and `windowSeconds`: positive integers.
+- **Rate limit:** per signed-in user, else per client IP; over it the write fails with `code: 'rate-limit-exceeded'` (`ERROR_CODES.RATE_LIMIT_EXCEEDED`; bulk: each failed row's `code`). A refused guest write is `permission-denied`. Check the code, never the message. Needs the framework's rate-limit SQL (`dn deploy` applies it from `@donotdev/functions`). `max` and `windowSeconds`: positive integers.
 - **Firestore:** not enforced (no generated rules).
 
 ### Ownership
@@ -641,6 +641,8 @@ There is no cross-collection write call: write the record first (`add` / `update
 The row of "Clear all filters" and the active filter tags is always in the layout: the first active filter does not move the fields or the results. Tags that do not fit wrap onto another row.
 
 **Sort (default on, `hideSort` opts out).** The bar ends with a sort select; its default is `entity.defaultSort`, else newest first (`createdAt`), and the same value orders `useCrudList` / `useCrudCardList` from the first render (query `orderBy`). Options: newest, name A to Z / Z to A, each `entity.sortFields` field ascending / descending; an `entity.defaultSort` that is none of these comes first as "Recommended" (`crud:filters.sort.recommended`). `extraSorts` (`CrudExtraSort[]`: `{ field, direction, label }` on a field the entity does not have, e.g. a price from another table) adds the app's own sorts after them: the list hooks never send those to the database nor apply them (`isAppSort`); the app reads the choice (`useCrudSort`) and orders its loaded list. A list with its own order (table column sort, picker) pairs `hideSort` on its bar with `barSort: false` on its list. Own fetch: `useCrudSort({ collection, entity })`. Details and examples: `guidelines/COMPONENTS.md` (EntityFilters).
+
+**Read as a visitor (`asGuest`, `useCrudList` / `useCrudCardList`).** An admin's read skips the entity's hidden statuses and `access.readWhen`. Public UI that must show what visitors see whoever is signed in (a shop's current notices) passes `asGuest: true`: the visitor filter (`readFilterOf` for `guestCaller()`) is added to the query, its time operands resolved when the list mounts. Entity form only. The database still applies the caller's own access.
 
 **Matching per filter type** (`getFilterType(field.type)`, `matchesFilter`):
 
