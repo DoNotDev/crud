@@ -6,7 +6,6 @@ import { describe, expect, it, vi } from 'vitest';
 describe('uploadStoreRef', () => {
   it(
     'is empty until the upload store module is loaded, then holds it',
-    { timeout: 30000 },
     async () => {
       vi.resetModules();
       const { getLoadedUploadStore } = await import('../uploadStoreRef');

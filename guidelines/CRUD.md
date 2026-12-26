@@ -423,7 +423,7 @@ rateLimit: { create: { max: 5, windowSeconds: 600 } }, // at most 5 rows per cal
 ```
 
 - **Supabase:** `add()` and insert-only `bulk()` work without a session; the database decides (only `access.create: 'guest'` entities accept them, only the writable fields). The row is not read back: `add()` returns the minted id and the written values. Updates and deletes still need a session.
-- **Rate limit:** per signed-in user, else per client IP; over it the write fails with `code: 'rate-limit-exceeded'` (`ERROR_CODES.RATE_LIMIT_EXCEEDED`; bulk: each failed row's `code`). A refused guest write is `permission-denied`. Check the code, never the message. Needs the framework's rate-limit SQL (`dn deploy` applies it from `@donotdev/functions`). `max` and `windowSeconds`: positive integers.
+- **Rate limit:** per signed-in user, else per client IP; over it the write fails with `code: 'rate-limit-exceeded'` (`ERROR_CODES.RATE_LIMIT_EXCEEDED`; bulk: each failed row's `code`). A refused guest write is `permission-denied`. Check the code, never the message. Needs the framework's rate-limit SQL (`dndev deploy` applies it from `@donotdev/functions`). `max` and `windowSeconds`: positive integers.
 - **Firestore:** not enforced (no generated rules).
 
 ### Ownership
@@ -749,7 +749,7 @@ A view column used only to filter is declared `visibility: 'hidden'` in its `vie
 
 | Hook | One-liner |
 |------|-----------|
-| `useCrud` | CRUD actions: `add`, `update`, `delete`, `get`, `set`, `query`, `bulk` |
+| `useCrud` | To do something, loads nothing by itself: `add`, `update`, `delete`, `set`, `bulk`, and one-off `get` / `query` in a handler |
 | `useCrudDoc` | One document, reactive to every edit/delete (detail pages) |
 | `useCrudList` | Real-time list with search, filters, sort applied |
 | `useCrudCardList` | Same as `useCrudList`, optimized for public card views |

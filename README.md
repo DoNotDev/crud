@@ -58,42 +58,33 @@ Backend SDK (Firebase Functions | Firestore SDK)
 - **Form Components** (`@donotdev/components/form/fields`) - Pure UI components without react-hook-form
 - **Controlled Components** (`@donotdev/core/crud`) - React Hook Form wrappers
 - **Form Renderers** (`@donotdev/crud`) - High-level form components (EntityFormRenderer, FormFieldRenderer)
-- **Data Layer** (`@donotdev/crud`) - useCrud hook, CrudService, CrudStore
+- **Data Layer** (`@donotdev/crud`) - read hooks (`useCrudDoc`, `useCrudList`, `useCrudCardList`), `useCrud` (actions), CrudService, CrudStore
 
 ## Usage
 
-### useCrud Hook
+### Hooks: show with a read hook, act with `useCrud`
 
-```typescript
-const {
-  data,
-  loading,
-  error,
-  get,
-  set,
-  update,
-  delete: deleteDoc,
-  add,
-  query,
-} = useCrud('users', {
-  schema: UserSchema,
-});
+| To | Hook |
+|----|------|
+| Show one record | `useCrudDoc(entity, id)` |
+| Show a list | `useCrudList(entity, options)` |
+| Show a public list (cards) | `useCrudCardList(entity, options)` |
+| Do something (add, update, delete, export) | `useCrud(entity)` |
 
-// Get single document
-const user = await get('user123');
+```tsx
+// Show: loads by itself, cached, up to date after every edit, server-rendered on Next
+const { data: user, loading, notFound } = useCrudDoc(userEntity, id);
+const { items } = useCrudList(userEntity);
 
-// Create document
+// Act: loads nothing, call it from a handler
+const { add, update, delete: remove, query } = useCrud(userEntity);
 await add({ name: 'John', email: 'john@example.com' });
-
-// Update document
 await update('user123', { name: 'Jane' });
-
-// Delete document
-await deleteDoc('user123');
-
-// Query collection
-const users = await query({ limit: 10, orderBy: 'createdAt' });
+await remove('user123');
+const rows = await query({ limit: 10 }); // a one-off read on click, e.g. an export
 ```
+
+Never `get` / `query` in a `useEffect` to show data: see [CRUD.md](./guidelines/CRUD.md#reading-data-to-render-csr--ssr).
 
 ### EntityFormRenderer
 

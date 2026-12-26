@@ -7,10 +7,10 @@
 ## Hooks
 
 ### useCrud
-CRUD actions (add, update, delete, get, subscribe). Holds no document: read with `useCrudDoc` or `get()`.
+To do something: add, update, delete, or a one-off `get` / `query` in a handler (export on click). It loads nothing: to show data use `useCrudDoc`, `useCrudList` or `useCrudCardList`, never `get` / `query` in a `useEffect`.
 
 ```tsx
-const { add, update, delete: remove, get, loading, error } = useCrud(carEntity);
+const { add, update, delete: remove } = useCrud(carEntity);
 await add({ name: 'Tesla', year: 2024 });
 await remove('doc-id');
 ```

@@ -156,28 +156,31 @@ export interface UseCrudReturn<
 // =============================================================================
 
 /**
- * React hook for CRUD Actions & Single Documents
+ * React hook for CRUD actions. It loads nothing by itself.
  *
  * Use this hook for:
  * - Checking feature status: `const status = useCrud('status');`
- * - Adding, Updating, Deleting items
- * - Fetching a single document
+ * - Adding, updating, deleting items
+ * - A one-off read in a handler (`get` / `query`, e.g. an export on click)
+ *
+ * To show data use `useCrudDoc`, `useCrudList` or `useCrudCardList`, never `get` / `query` in a
+ * `useEffect`: effects do not run on the server and their result does not follow later edits.
  *
  * **IMPORTANT: Always destructure the return value.**
  * The returned object is a new reference every render (same pattern as
  * TanStack Query). Individual methods (`get`, `query`, `add`, `update`,
- * `delete`) are `useCallback`-stable and safe as useEffect dependencies.
- * Putting the whole object in a dependency array causes an infinite loop.
+ * `delete`) are `useCallback`-stable and safe in dependency arrays.
+ * The whole object in a dependency array re-runs it every render.
  *
  * @example
  * ```tsx
  * // Correct — destructure, use stable methods in deps
  * const { query, add } = useCrud<Car>(carEntity);
- * useEffect(() => { query({ limit: 50 }).then(setRows); }, [query]);
+ * const onExport = useCallback(() => query({ limit: 50 }).then(download), [query]);
  *
- * // WRONG — infinite loop (new object every render)
+ * // WRONG — new object, so a new callback, every render
  * const crud = useCrud<Car>(carEntity);
- * useEffect(() => { crud.query(...); }, [crud]); // loop!
+ * const onExport = useCallback(() => crud.query(...), [crud]);
  * ```
  *
  * @template T - Document type for this collection
