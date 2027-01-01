@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/form/fields/DropdownComponent.tsx
-
 /**
  * @fileoverview Dropdown Component
  * @description Renders a select input using Radix UI components. Form field component for dropdown/select inputs in CRUD forms.
@@ -64,8 +62,6 @@ const DropdownComponent: ComponentType<DropdownComponentProps> = ({
   const { t } = useTranslation('crud');
   const id = useId();
 
-  // Convert value to string - preserve undefined to maintain form state
-  // Only convert to empty string if value is explicitly null or empty
   const displayValue =
     value !== undefined && value !== null ? String(value) : '';
 

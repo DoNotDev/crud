@@ -1,13 +1,13 @@
+import { conditionalAccountEntity as entity } from '@dndev/test-entities';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import * as v from 'valibot';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createSchemas } from '@donotdev/core';
-import { conditionalAccountEntity as entity } from '@dndev/test-entities';
 
+import { callerAs } from '../../../__tests__/fixtures/callers';
 import { useFormStore } from '../../../stores';
 import { useEntityForm } from '../useEntityForm';
-import { callerAs } from '../../../__tests__/fixtures/callers';
 
 const validationGate = vi.hoisted(() => ({
   hold: undefined as (() => Promise<void>) | undefined,
@@ -62,7 +62,6 @@ describe('condition-aware entity forms', () => {
       companyNameI18n: { de: 'undeclared' },
     };
     const { result } = renderHook(() => useEntityForm(entity, { caller: callerAs('user'), operation, defaultValues: raw }));
-    // id makes the CGV field visible; keep it valid while other conditions stay inactive.
     const submit = vi.fn();
     await act(async () => { await result.current.handleSubmit(submit)(); });
     expect(submit).toHaveBeenCalledOnce();
@@ -194,7 +193,6 @@ describe('condition-aware entity forms', () => {
     });
     expect(submit).not.toHaveBeenCalled();
     expect(result.current.getFieldState('optionalOverride').error).toBeDefined();
-    // Sent once: a later requiredness change is checked at once.
     await act(async () => { result.current.setValue('billingCountry', 'FR'); });
     await waitFor(() => expect(result.current.getFieldState('optionalOverride').error).toBeUndefined());
   });
@@ -242,9 +240,6 @@ describe('condition-aware entity forms', () => {
     const emptied = { ...valid, siret: null, companyName: null };
     expect((await submit('create', { ...emptied, status: 'draft' })).called).toBe(true);
     expect((await submit('edit', { ...emptied, id: 'record-1', status: 'draft' })).called).toBe(true);
-    // Edit = update (CRUD rule 2): what changes is validated, so emptying a required
-    // field is rejected; required fields already empty in the stored row and left
-    // untouched are not (conditionAwareResolver: a plain edit checks the changed fields).
     const edit = await submit('edit', { ...valid, id: 'record-1', status: 'available' }, { siret: null, companyName: null });
     expect(edit.called).toBe(false);
     expect(Object.keys(edit.errors).sort()).toEqual(['companyName', 'siret']);
@@ -296,7 +291,6 @@ describe('condition-aware entity forms', () => {
     expect(clear).not.toHaveBeenCalled();
     expect(success).not.toHaveBeenCalled();
     expect(result.current.isDirty).toBe(true);
-    // Submit persists the editor, so the kept draft holds the rejected edit.
     expect(useFormStore.getState().loadDraft(draftKey)?.data).toMatchObject({ ...valid, companyName: 'Changed' });
     expect(failure).toHaveBeenCalledWith('conditions', 'Rejected', expect.objectContaining({ message: 'Rejected' }));
     expect(useFormStore.getState().forms.conditions).toMatchObject({ status: 'error', error: 'Rejected' });

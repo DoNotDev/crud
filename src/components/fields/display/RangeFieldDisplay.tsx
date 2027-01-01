@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/fields/display/RangeFieldDisplay.tsx
-
 /**
  * @fileoverview RangeFieldDisplay component
  * @description Displays range values in read-only mode
@@ -20,8 +18,7 @@ export interface RangeFieldDisplayProps {
   /** Value to display */
   value: number;
   /** Translation function */
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: t prop signature shared by field components; narrowing it is a breaking change for callers
-  t: (key: string, options?: Record<string, any>) => string;
+  t: (key: string, options?: Record<string, unknown>) => string;
   /** Additional CSS classes */
   className?: string;
 }
@@ -34,9 +31,7 @@ export interface RangeFieldDisplayProps {
  * @author AMBROISE PARK Consulting
  */
 export const RangeFieldDisplay: ComponentType<RangeFieldDisplayProps> = ({
-  config,
   value,
-  t,
   className,
 }) => {
   if (value === null || value === undefined) {

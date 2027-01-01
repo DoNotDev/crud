@@ -1,5 +1,3 @@
-// packages/features/crud/src/workflows/defineWorkflow.ts
-
 /**
  * @fileoverview defineWorkflow utility
  * @description Creates a type-safe workflow configuration for multi-step entity forms.

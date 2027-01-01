@@ -1,5 +1,3 @@
-// packages/features/crud/src/utils/renderRichText.ts
-
 /**
  * @fileoverview Rich-text rendering for CRUD fields
  * @description Tiptap-tag allowlist over the shared `renderSafeHtml` from
@@ -23,7 +21,6 @@ import { renderSafeHtml } from '@donotdev/components';
  * (script, style, iframe, object, button, select...), removed with its content.
  */
 const ALLOWED_TAGS = [
-  // Block
   'p',
   'h1',
   'h2',
@@ -34,11 +31,9 @@ const ALLOWED_TAGS = [
   'blockquote',
   'pre',
   'hr',
-  // List
   'ul',
   'ol',
   'li',
-  // Inline
   'a',
   'strong',
   'b',
@@ -52,8 +47,6 @@ const ALLOWED_TAGS = [
   'sub',
   'sup',
   'mark',
-  // Table (caption, colgroup, col, tfoot: unwrapped, their content would sit directly
-  // in the table, which the browser re-parses into another tree)
   'table',
   'caption',
   'colgroup',
@@ -64,9 +57,7 @@ const ALLOWED_TAGS = [
   'tr',
   'th',
   'td',
-  // Media (src limited to http(s) URLs; lazy loading)
   'img',
-  // Structure
   'div',
   'figure',
   'figcaption',
@@ -81,14 +72,14 @@ const ALLOWED_TAGS = [
 const ALLOWED_ATTRIBUTES = [
   'href',
   'target',
-  'rel', // links
+  'rel',
   'src',
   'alt',
   'width',
-  'height', // images
-  'class', // marks / styling
+  'height',
+  'class',
   'colspan',
-  'rowspan', // tables
+  'rowspan',
 ];
 
 /**

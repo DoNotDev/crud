@@ -1,5 +1,3 @@
-// packages/features/crud/src/hooks/useCrudSort.ts
-
 /**
  * @fileoverview useCrudSort Hook - Collection sort from CrudStore
  * @description The sort the visitor picked in `EntityFilters`, stored per collection

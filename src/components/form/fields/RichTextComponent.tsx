@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/components/form/fields/RichTextComponent.tsx
 
 /**
  * @fileoverview Rich Text Field Component
@@ -14,19 +13,14 @@
 import { lazy, Suspense, useState, useEffect } from 'react';
 import type { ComponentType } from 'react';
 
-import { Stack } from '@donotdev/components';
-
 import TextAreaComponent from './TextAreaComponent';
 import type { RichTextComponentProps } from './types';
 
-// Lazy load Tiptap editor (CSR-only)
 const TiptapEditor = lazy(() =>
-  typeof window !== 'undefined'
-    ? import('./internal/TiptapEditor').catch(() => {
-        // Fallback if Tiptap is not installed
-        return { default: () => null };
-      })
-    : Promise.resolve({ default: () => null })
+  import('./internal/TiptapEditor').catch((error) => {
+    console.warn('[RichText] Editor did not load, plain text shown:', error);
+    return { default: TextAreaComponent };
+  })
 );
 
 /**
@@ -37,84 +31,20 @@ const TiptapEditor = lazy(() =>
  * @since 0.0.1
  * @author AMBROISE PARK Consulting
  */
-const RichTextComponent: ComponentType<RichTextComponentProps> = ({
-  label,
-  value = '',
-  onChange,
-  error,
-  helperText,
-  required,
-  disabled,
-  placeholder,
-  className,
-}) => {
+const RichTextComponent: ComponentType<RichTextComponentProps> = (props) => {
   const [isClient, setIsClient] = useState(false);
 
   useEffect(() => {
     setIsClient(true);
   }, []);
 
-  // Fallback to textarea if not on client or Tiptap not available
-  if (!isClient) {
-    return (
-      <TextAreaComponent
-        label={label}
-        value={value}
-        onChange={onChange}
-        error={error}
-        helperText={helperText}
-        required={required}
-        disabled={disabled}
-        placeholder={placeholder}
-        className={className}
-      />
-    );
-  }
+  const textArea = <TextAreaComponent {...props} />;
+  if (!isClient) return textArea;
 
   return (
-    <Stack gap="tight">
-      <Suspense
-        fallback={
-          <TextAreaComponent
-            label={label}
-            value={value}
-            onChange={onChange}
-            error={error}
-            helperText={helperText}
-            required={required}
-            disabled={disabled}
-            placeholder={placeholder}
-            className={className}
-          />
-        }
-      >
-        {TiptapEditor ? (
-          <TiptapEditor
-            label={label}
-            value={value}
-            onChange={onChange}
-            error={error}
-            helperText={helperText}
-            required={required}
-            disabled={disabled}
-            placeholder={placeholder}
-            className={className}
-          />
-        ) : (
-          <TextAreaComponent
-            label={label}
-            value={value}
-            onChange={onChange}
-            error={error}
-            helperText={helperText}
-            required={required}
-            disabled={disabled}
-            placeholder={placeholder}
-            className={className}
-          />
-        )}
-      </Suspense>
-    </Stack>
+    <Suspense fallback={textArea}>
+      <TiptapEditor {...props} />
+    </Suspense>
   );
 };
 

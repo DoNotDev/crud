@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/registerBuiltinFieldTypes.tsx
 
 /**
  * @fileoverview Unified Built-in Field Type Registration
@@ -13,10 +12,6 @@
  * @since 0.0.1
  * @author AMBROISE PARK Consulting
  */
-
-// NOTE: Value schemas are NOT defined here - they live in BUILTIN_VALUES
-// (@donotdev/core, core/schemas/src/common/fieldSemantics.ts).
-// This registry only handles UI components + filter/display metadata.
 
 import { Check } from 'lucide-react';
 import type { ReactElement } from 'react';
@@ -42,35 +37,53 @@ import {
   sanitizeHref,
   stripHtmlTags,
 } from '@donotdev/core';
-import type { FieldType } from '@donotdev/core';
-import type { EntityField, Picture } from '@donotdev/core';
-
 import type {
-  ComponentRegistration,
-  FieldTypeMetadata,
-  DisplayFormatter,
-  DisplayFormatterOptions,
-} from './fieldTypeRegistry.types';
+  EntityField,
+  FieldType,
+  Picture,
+  PublicFileAsset,
+} from '@donotdev/core';
+
 import {
   ImagePlaceholder,
   LIST_THUMBNAIL_SIZE,
 } from './components/DisplayThumbnail';
 import { PrivateFileLink } from './components/fields/display/PrivateFileLink';
+import type {
+  ComponentRegistration,
+  FieldTypeMetadata,
+  DisplayFormatter,
+  DisplayFormatterOptions,
+  FilterType,
+} from './fieldTypeRegistry.types';
 import { translateLabel } from './forms/utils/translateFieldLabel';
 import { LAZY_FIELD_EDITORS } from './lazyFieldEditors';
-import { isPrivateFileAsset } from './utils/fileStorage';
+import { formatFileSize, isPrivateFileAsset } from './utils/fileStorage';
 import { renderRichText } from './utils/renderRichText';
 
-// ============================================================================
-// Display Formatters
-// ============================================================================
+const MUTED_STYLE = { color: 'var(--muted-foreground)' } as const;
+const LINK_STYLE = { color: 'var(--primary)' } as const;
+const GROW_STYLE = { flex: 1 } as const;
+const CONTACT_LINK_STYLE = { ...LINK_STYLE, ...GROW_STYLE } as const;
+const SMALL_TEXT_STYLE = { fontSize: 'var(--font-size-sm)' } as const;
+const SWATCH_STYLE = {
+  width: '20px',
+  height: '20px',
+  borderRadius: 'var(--radius-interactive)',
+  border: '1px solid var(--border)',
+} as const;
+const RICH_TEXT_STYLE = {
+  padding: 'var(--gap-sm)',
+  fontSize: 'var(--font-size-sm)',
+  lineHeight: '1.6',
+} as const;
 
 /**
  * Helper to render empty value
  */
 function renderEmpty(compact: boolean): ReactElement {
   return compact ? (
-    <span style={{ color: 'var(--muted-foreground)' }}>—</span>
+    <span style={MUTED_STYLE}>—</span>
   ) : (
     <Text variant="muted">—</Text>
   );
@@ -109,7 +122,6 @@ function textOrEmpty(type: string): DisplayFormatter {
   };
 }
 
-// Module-level styles: no style object per render
 const CHECK_STYLE = {
   width: 'var(--icon-sm)',
   height: 'var(--icon-sm)',
@@ -136,13 +148,14 @@ const FULL_IMAGE_STYLE = {
  * Yes / No (`crud:boolean.*`). A switch with its own checked / unchecked labels shows
  * them as text everywhere.
  */
-function booleanDisplay(type: 'boolean' | 'checkbox' | 'switch'): DisplayFormatter {
+function booleanDisplay(
+  type: 'boolean' | 'checkbox' | 'switch'
+): DisplayFormatter {
   const format = FIELD_TEXT_FORMATTERS[type]!;
   return (value, config, t, options) => {
     const label = format(value, config, t, { locale: options?.locale });
     const fieldSpecific = config.options?.fieldSpecific as
-      | { checkedLabel?: string; uncheckedLabel?: string }
-      | undefined;
+      { checkedLabel?: string; uncheckedLabel?: string } | undefined;
     const ownLabels =
       type === 'switch' &&
       Boolean(fieldSpecific?.checkedLabel || fieldSpecific?.uncheckedLabel);
@@ -175,6 +188,133 @@ function optionDisplay(type: 'select'): DisplayFormatter {
   };
 }
 
+/** The text of a scalar value; '' when it is empty. */
+function textOf(value: unknown): string {
+  return isEmptyFieldValue(value) ? '' : String(value);
+}
+
+/** Contact display: a link that opens the mail or phone app, and a copy button. */
+function contactDisplay(
+  scheme: 'mailto:' | 'tel:',
+  copyLabelKey: string
+): DisplayFormatter {
+  return (value, config, t) => {
+    const contact = textOf(value);
+    return (
+      <Stack direction="row" gap="tight" align="center">
+        <a
+          href={`${scheme}${contact}`}
+          style={CONTACT_LINK_STYLE}
+          onClick={(e) => e.stopPropagation()}
+        >
+          {contact}
+        </a>
+        <CopyToClipboard
+          text={contact}
+          tooltipText={t('crud:copyToClipboard')}
+          ariaLabel={t(copyLabelKey)}
+          onClick={(e) => e.stopPropagation()}
+        />
+      </Stack>
+    );
+  };
+}
+
+/** What the file display reads from a file value: a URL string or a file asset. */
+function fileOf(
+  value: unknown
+): Partial<Pick<PublicFileAsset, 'url' | 'filename' | 'size'>> {
+  if (typeof value === 'string') return { url: value };
+  return typeof value === 'object' && value !== null ? value : {};
+}
+
+const FILE_SIZE_STYLE = {
+  color: 'var(--muted-foreground)',
+  marginInlineStart: 'var(--gap-sm)',
+} as const;
+const FILE_LINK_STYLES = {
+  inline: { color: 'var(--primary)', textDecoration: 'none' },
+  list: {
+    color: 'var(--primary)',
+    textDecoration: 'none',
+    display: 'flex',
+    alignItems: 'center',
+    fontSize: 'var(--font-size-sm)',
+  },
+} as const;
+
+/** Link to a stored file, with its name and size; a private file opens through a signed URL. */
+function FileLink({
+  file,
+  config,
+  fallbackName,
+  layout,
+}: {
+  file: unknown;
+  config: EntityField;
+  /** Text when the file has no name */
+  fallbackName: string;
+  /** `list`: one line of a multi-file value; `inline`: single file value */
+  layout: 'inline' | 'list';
+}): ReactElement {
+  const { url, filename, size } = fileOf(file);
+  const content = (
+    <>
+      {filename || fallbackName}
+      {size ? (
+        <Text as="span" level="caption" style={FILE_SIZE_STYLE}>
+          ({formatFileSize(size)})
+        </Text>
+      ) : null}
+    </>
+  );
+  return isPrivateFileAsset(file) ? (
+    <PrivateFileLink asset={file} bucket={fieldBucket(config)} layout={layout}>
+      {content}
+    </PrivateFileLink>
+  ) : (
+    <a
+      href={sanitizeHref(url ?? '')}
+      target="_blank"
+      rel="noopener noreferrer"
+      style={FILE_LINK_STYLES[layout]}
+    >
+      {content}
+    </a>
+  );
+}
+
+/** File display: a link to the file. */
+const fileDisplay: DisplayFormatter = (value, config, t, options) =>
+  value ? (
+    <FileLink
+      file={value}
+      config={config}
+      fallbackName={t('crud:fields.file')}
+      layout="inline"
+    />
+  ) : (
+    renderEmpty(options?.compact ?? false)
+  );
+
+/** Multi-file display: one link per line. */
+const filesDisplay: DisplayFormatter = (value, config, t, options) =>
+  Array.isArray(value) && value.length > 0 ? (
+    <Stack gap="tight">
+      {value.map((file, i) => (
+        <FileLink
+          key={i}
+          file={file}
+          config={config}
+          fallbackName={`${t('crud:fields.file')} ${i + 1}`}
+          layout="list"
+        />
+      ))}
+    </Stack>
+  ) : (
+    renderEmpty(options?.compact ?? false)
+  );
+
 /** The image pair of an image value: a URL string or a `Picture` ({ fullUrl, thumbUrl }). */
 function pictureOf(value: unknown): Picture | null {
   if (typeof value === 'string') {
@@ -192,8 +332,7 @@ function pictureOf(value: unknown): Picture | null {
 /** Bucket an upload field names (`options.fieldSpecific.bucket`): private files are signed in it. */
 function fieldBucket(config: EntityField): string | undefined {
   const fieldSpecific = config.options?.fieldSpecific as
-    | { bucket?: string }
-    | undefined;
+    { bucket?: string } | undefined;
   return fieldSpecific?.bucket;
 }
 
@@ -201,7 +340,6 @@ function fieldBucket(config: EntityField): string | undefined {
  * Display formatters for each field type
  */
 const displayFormatters: Record<string, DisplayFormatter> = {
-  // Date/time types (text: @donotdev/core FIELD_TEXT_FORMATTERS)
   timestamp: textOrEmpty('timestamp'),
   date: textOrEmpty('date'),
   'datetime-local': textOrEmpty('datetime-local'),
@@ -209,12 +347,10 @@ const displayFormatters: Record<string, DisplayFormatter> = {
   week: textOrEmpty('week'),
   month: textOrEmpty('month'),
 
-  // Boolean types: check icon in compact mode, translated Yes / No elsewhere
   boolean: booleanDisplay('boolean'),
   checkbox: booleanDisplay('checkbox'),
   switch: booleanDisplay('switch'),
 
-  // Numeric types
   year: text('year'),
   number: textOr('—', 'number'),
   currency: textOr('', 'currency'),
@@ -228,7 +364,6 @@ const displayFormatters: Record<string, DisplayFormatter> = {
     const compact = options?.compact ?? false;
     const asString = options?.asString ?? false;
     const locale = options?.locale;
-    // Backward compat: legacy DB may have price as number
     const normalized =
       value != null && typeof value === 'number'
         ? {
@@ -246,13 +381,10 @@ const displayFormatters: Record<string, DisplayFormatter> = {
     }
     const effective = effectivePrice(normalized);
     if (effective === null) return renderEmpty(compact);
-    // Text (VAT label, discount clue): @donotdev/core, the same text cards and SEO use
     if (asString) return text('price')(normalized, config, t, options);
     const currencyCode = normalized.currency || 'EUR';
     const discountPercent = priceDiscountPercent(normalized);
     const amountText = formatCurrency(effective, currencyCode, {}, locale);
-    // List cell: the amount only ("VAT incl." is in the column title,
-    // `fieldColumnTitle`), a discount as a small "-15%" badge
     if (compact) {
       if (discountPercent <= 0) return amountText;
       return (
@@ -266,15 +398,14 @@ const displayFormatters: Record<string, DisplayFormatter> = {
         </Stack>
       );
     }
-    // Detail: the amount with its VAT note, a discount as the struck-through former price
-    if (discountPercent <= 0) return text('price')(normalized, config, t, options);
+    if (discountPercent <= 0)
+      return text('price')(normalized, config, t, options);
     return (
       <Stack direction="row" gap="tight" align="baseline" wrap="wrap">
         <Text as="s" level="small" variant="muted">
           {formatCurrency(Number(normalized.amount), currencyCode, {}, locale)}
         </Text>
         <Text as="span">{amountText}</Text>
-        {/* The value's own VAT basis, else the field's (options.fieldSpecific.vatIncluded) */}
         {priceVatIncluded(normalized, config) && (
           <Text as="span" level="small" variant="muted">
             {t('crud:price.vatIncluded')}
@@ -288,8 +419,7 @@ const displayFormatters: Record<string, DisplayFormatter> = {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: field value type is erased at registry dispatch (FieldType)
     value: any,
     config: EntityField,
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: t prop signature shared by field components; narrowing it is a breaking change for callers
-    t: (key: string, options?: Record<string, any>) => string,
+    t: (key: string, options?: Record<string, unknown>) => string,
     options?: { compact?: boolean }
   ): string | ReactElement => {
     const compact = options?.compact ?? false;
@@ -301,32 +431,28 @@ const displayFormatters: Record<string, DisplayFormatter> = {
       return renderEmpty(compact);
     }
     const max = config.validation?.max ?? 5;
-    // Display mode with fractional rendering
     return (
       <Rating
         value={numValue}
         max={max}
         readonly
-        aria-label={`${numValue} out of ${max} stars`}
+        aria-label={t('crud:rating.value', { value: numValue, max })}
       />
     );
   },
   duration: textOrEmpty('duration'),
   gdprConsent: textOrEmpty('gdprConsent'),
 
-  // Selection types (select: a Badge for values with a colour)
   select: optionDisplay('select'),
   radio: text('radio'),
   combobox: text('combobox'),
   multiselect: text('multiselect'),
 
-  // Image types
   image: (value, config, t, options) => {
     const compact = options?.compact ?? false;
     const picture = pictureOf(value);
     if (!picture) return compact ? <ImagePlaceholder /> : renderEmpty(false);
     const alt = config.label ? translateLabel(config.label, t) : '';
-    // List cell: the 40 px thumbnail rendition only; detail: the full image pair
     return compact ? (
       <ResponsiveImg
         image={{ fullUrl: picture.thumbUrl }}
@@ -335,7 +461,12 @@ const displayFormatters: Record<string, DisplayFormatter> = {
         style={THUMB_STYLE}
       />
     ) : (
-      <ResponsiveImg image={picture} alt={alt} loading="lazy" style={FULL_IMAGE_STYLE} />
+      <ResponsiveImg
+        image={picture}
+        alt={alt}
+        loading="lazy"
+        style={FULL_IMAGE_STYLE}
+      />
     );
   },
   images: (value, config, t, options) => {
@@ -365,219 +496,19 @@ const displayFormatters: Record<string, DisplayFormatter> = {
         </Stack>
       );
     }
-    // Full mode: use ImageGallery with navigation
     return <ImageGallery images={value} altPrefix={config.label || 'Image'} />;
   },
 
-  // File types
-  files: (value, config, t, options) => {
-    const compact = options?.compact ?? false;
-    if (!Array.isArray(value) || value.length === 0) {
-      return renderEmpty(compact);
-    }
-    return (
-      <Stack gap="tight">
-        {/* eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: field value type is erased at registry dispatch (FieldType) */}
-        {value.map((file: any, i) => {
-          const content = (
-            <>
-              {file.filename || `File ${i + 1}`}
-              {file.size && (
-                <Text
-                  level="caption"
-                  variant="muted"
-                  style={{ marginLeft: 'var(--gap-sm)' }}
-                >
-                  ({Math.round(file.size / 1024)} KB)
-                </Text>
-              )}
-            </>
-          );
-          // Private file: signed URL on click, never a permanent link
-          return isPrivateFileAsset(file) ? (
-            <PrivateFileLink
-              key={i}
-              asset={file}
-              bucket={fieldBucket(config)}
-              layout="list"
-            >
-              {content}
-            </PrivateFileLink>
-          ) : (
-            <a
-              key={i}
-              href={sanitizeHref(file.url || file)}
-              target="_blank"
-              rel="noopener noreferrer"
-              style={{
-                color: 'var(--primary)',
-                textDecoration: 'none',
-                display: 'flex',
-                alignItems: 'center',
-                fontSize: 'var(--font-size-sm)',
-              }}
-            >
-              {content}
-            </a>
-          );
-        })}
-      </Stack>
-    );
-  },
-  documents: (value, config, t, options) => {
-    const compact = options?.compact ?? false;
-    if (!Array.isArray(value) || value.length === 0) {
-      return renderEmpty(compact);
-    }
-    return (
-      <Stack gap="tight">
-        {/* eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: field value type is erased at registry dispatch (FieldType) */}
-        {value.map((file: any, i) => {
-          const content = (
-            <>
-              {file.filename || `File ${i + 1}`}
-              {file.size && (
-                <Text
-                  level="caption"
-                  variant="muted"
-                  style={{ marginLeft: 'var(--gap-sm)' }}
-                >
-                  ({Math.round(file.size / 1024)} KB)
-                </Text>
-              )}
-            </>
-          );
-          // Private file: signed URL on click, never a permanent link
-          return isPrivateFileAsset(file) ? (
-            <PrivateFileLink
-              key={i}
-              asset={file}
-              bucket={fieldBucket(config)}
-              layout="list"
-            >
-              {content}
-            </PrivateFileLink>
-          ) : (
-            <a
-              key={i}
-              href={sanitizeHref(file.url || file)}
-              target="_blank"
-              rel="noopener noreferrer"
-              style={{
-                color: 'var(--primary)',
-                textDecoration: 'none',
-                display: 'flex',
-                alignItems: 'center',
-                fontSize: 'var(--font-size-sm)',
-              }}
-            >
-              {content}
-            </a>
-          );
-        })}
-      </Stack>
-    );
-  },
-  file: (value, config, t, options) => {
-    const compact = options?.compact ?? false;
-    if (!value) {
-      return renderEmpty(compact);
-    }
-    const url = typeof value === 'string' ? value : value.url;
-    const name =
-      typeof value === 'string' ? 'View file' : value.filename || 'View file';
-    const content = (
-      <>
-        {name}
-        {typeof value === 'object' && value.size && (
-          <span
-            style={{
-              color: 'var(--muted-foreground)',
-              marginLeft: 'var(--gap-sm)',
-            }}
-          >
-            ({Math.round(value.size / 1024)} KB)
-          </span>
-        )}
-      </>
-    );
-    // Private file: signed URL on click, never a permanent link
-    if (isPrivateFileAsset(value)) {
-      return (
-        <PrivateFileLink
-          asset={value}
-          bucket={fieldBucket(config)}
-          layout="inline"
-        >
-          {content}
-        </PrivateFileLink>
-      );
-    }
-    return (
-      <a
-        href={url}
-        target="_blank"
-        rel="noopener noreferrer"
-        style={{ color: 'var(--primary)', textDecoration: 'none' }}
-      >
-        {content}
-      </a>
-    );
-  },
-  document: (value, config, t, options) => {
-    const compact = options?.compact ?? false;
-    if (!value) {
-      return renderEmpty(compact);
-    }
-    const url = typeof value === 'string' ? value : value.url;
-    const name =
-      typeof value === 'string' ? 'View file' : value.filename || 'View file';
-    const content = (
-      <>
-        {name}
-        {typeof value === 'object' && value.size && (
-          <span
-            style={{
-              color: 'var(--muted-foreground)',
-              marginLeft: 'var(--gap-sm)',
-            }}
-          >
-            ({Math.round(value.size / 1024)} KB)
-          </span>
-        )}
-      </>
-    );
-    // Private file: signed URL on click, never a permanent link
-    if (isPrivateFileAsset(value)) {
-      return (
-        <PrivateFileLink
-          asset={value}
-          bucket={fieldBucket(config)}
-          layout="inline"
-        >
-          {content}
-        </PrivateFileLink>
-      );
-    }
-    return (
-      <a
-        href={url}
-        target="_blank"
-        rel="noopener noreferrer"
-        style={{ color: 'var(--primary)', textDecoration: 'none' }}
-      >
-        {content}
-      </a>
-    );
-  },
+  files: filesDisplay,
+  documents: filesDisplay,
+  file: fileDisplay,
+  document: fileDisplay,
 
-  // Complex types
   reference: (value, config, t, options) => {
     const compact = options?.compact ?? false;
     if (!value) {
       return renderEmpty(compact);
     }
-    // Check pre-resolved reference data first (from useReferenceResolver)
     const refCollection = config.validation?.reference;
     if (options?.referenceData && typeof refCollection === 'string') {
       const resolved = options.referenceData[refCollection]?.[String(value)];
@@ -597,13 +528,15 @@ const displayFormatters: Record<string, DisplayFormatter> = {
       return (
         <Stack direction="column" gap="tight">
           {entries.slice(0, 5).map(([k, v]) => (
-            <Text key={k} style={{ fontSize: 'var(--font-size-sm)' }}>
+            <Text key={k} style={SMALL_TEXT_STYLE}>
               <strong>{k}:</strong>{' '}
-              {typeof v === 'object' && v !== null ? JSON.stringify(v) : String(v)}
+              {typeof v === 'object' && v !== null
+                ? JSON.stringify(v)
+                : String(v)}
             </Text>
           ))}
           {entries.length > 5 && (
-            <Text variant="muted">+{entries.length - 5} more</Text>
+            <Text variant="muted">+{entries.length - 5}</Text>
           )}
         </Stack>
       );
@@ -612,95 +545,49 @@ const displayFormatters: Record<string, DisplayFormatter> = {
   },
   array: textOrEmpty('array'),
   'field-array': textOrEmpty('field-array'),
-  // Text types
   password: text('password'),
-  email: (value, config, t) => {
-    return (
+  email: contactDisplay('mailto:', 'crud:actions.copyEmail'),
+  tel: contactDisplay('tel:', 'crud:actions.copyPhone'),
+  iban: (value, config, t, options) =>
+    value ? (
       <Stack direction="row" gap="tight" align="center">
-        <a
-          href={`mailto:${value}`}
-          style={{ color: 'var(--primary)', flex: 1 }}
-          onClick={(e) => e.stopPropagation()}
-        >
-          {value}
-        </a>
+        <Text style={GROW_STYLE}>{textOf(value)}</Text>
         <CopyToClipboard
-          text={value}
-          tooltipText={t('crud:copyToClipboard')}
-          ariaLabel={t('crud:actions.copyEmail')}
-          onClick={(e) => e.stopPropagation()}
-        />
-      </Stack>
-    );
-  },
-  tel: (value, config, t) => {
-    return (
-      <Stack direction="row" gap="tight" align="center">
-        <a
-          href={`tel:${value}`}
-          style={{ color: 'var(--primary)', flex: 1 }}
-          onClick={(e) => e.stopPropagation()}
-        >
-          {value}
-        </a>
-        <CopyToClipboard
-          text={value}
-          tooltipText={t('crud:copyToClipboard')}
-          ariaLabel={t('crud:actions.copyPhone')}
-          onClick={(e) => e.stopPropagation()}
-        />
-      </Stack>
-    );
-  },
-  iban: (value, config, t, options) => {
-    const compact = options?.compact ?? false;
-    if (!value) {
-      return renderEmpty(compact);
-    }
-    return (
-      <Stack direction="row" gap="tight" align="center">
-        <Text style={{ flex: 1 }}>{value}</Text>
-        <CopyToClipboard
-          text={value}
+          text={textOf(value)}
           tooltipText={t('crud:copyToClipboard')}
           ariaLabel={t('crud:actions.copyIban')}
         />
       </Stack>
-    );
-  },
-  url: (value, config, t) => {
-    const safeHref = sanitizeHref(value);
-    if (!safeHref) return <Text>{value}</Text>;
+    ) : (
+      renderEmpty(options?.compact ?? false)
+    ),
+  url: (value) => {
+    const url = textOf(value);
+    const safeHref = sanitizeHref(url);
+    if (!safeHref) return <Text>{url}</Text>;
     return (
       <a
         href={safeHref}
         target="_blank"
         rel="noopener noreferrer"
-        style={{ color: 'var(--primary)' }}
+        style={LINK_STYLE}
       >
-        {value}
+        {url}
       </a>
     );
   },
-  color: (value, config, t) => {
+  color: (value) => {
+    const color = textOf(value);
     return (
       <Stack direction="row" gap="tight" align="center">
-        <div
-          style={{
-            width: '20px',
-            height: '20px',
-            backgroundColor: value,
-            borderRadius: 'var(--radius-interactive)',
-            border: '1px solid var(--border)',
-          }}
-        />
-        <Text>{value}</Text>
+        <div style={{ ...SWATCH_STYLE, backgroundColor: color }} />
+        <Text>{color}</Text>
       </Stack>
     );
   },
   textarea: text('textarea'),
   text: text('text'),
-  // String values of the special types, shown as text
+  vector: () => '',
   hidden: text('text'),
   avatar: text('text'),
   badge: text('text'),
@@ -708,39 +595,71 @@ const displayFormatters: Record<string, DisplayFormatter> = {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: field value type is erased at registry dispatch (FieldType)
     value: any,
     config: EntityField,
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: t prop signature shared by field components; narrowing it is a breaking change for callers
-    t: (key: string, options?: Record<string, any>) => string,
+    t: (key: string, options?: Record<string, unknown>) => string,
     options?: { compact?: boolean }
   ): string | ReactElement => {
     const compact = options?.compact ?? false;
     if (value && typeof value === 'string') {
       if (compact) {
-        const textOnly = stripHtmlTags(value);
-        return (
-          textOnly || (
-            <span style={{ color: 'var(--muted-foreground)' }}>—</span>
-          )
-        );
+        return stripHtmlTags(value) || renderEmpty(true);
       }
-      return (
-        <div
-          style={{
-            padding: 'var(--gap-sm)',
-            fontSize: 'var(--font-size-sm)',
-            lineHeight: '1.6',
-          }}
-        >
-          {renderRichText(value)}
-        </div>
-      );
+      return <div style={RICH_TEXT_STYLE}>{renderRichText(value)}</div>;
     }
     return renderEmpty(compact);
   },
 };
 
-// ============================================================================
-// Registration
-// ============================================================================
+/** Filter of each built-in type in `EntityFilters`; `none`: not filterable. */
+const BUILTIN_FILTERS: Record<FieldType, FilterType> = {
+  text: 'text',
+  email: 'text',
+  url: 'text',
+  color: 'text',
+  textarea: 'text',
+  richtext: 'text',
+  password: 'none',
+  tel: 'text',
+  iban: 'text',
+  number: 'range',
+  currency: 'range',
+  price: 'range',
+  range: 'range',
+  year: 'range',
+  rating: 'rating',
+  duration: 'range',
+  boolean: 'select',
+  checkbox: 'select',
+  gdprConsent: 'select',
+  switch: 'select',
+  date: 'range',
+  'datetime-local': 'range',
+  time: 'range',
+  week: 'range',
+  month: 'range',
+  timestamp: 'range',
+  file: 'none',
+  files: 'none',
+  document: 'none',
+  documents: 'none',
+  image: 'none',
+  images: 'none',
+  geopoint: 'none',
+  address: 'address',
+  map: 'none',
+  array: 'none',
+  'field-array': 'none',
+  select: 'select',
+  combobox: 'select',
+  multiselect: 'multiselect',
+  radio: 'select',
+  reference: 'reference',
+  hidden: 'none',
+  avatar: 'none',
+  badge: 'none',
+  vector: 'none',
+  submit: 'none',
+  reset: 'none',
+};
 
 /**
  * Register all built-in field types with unified registry.
@@ -764,15 +683,14 @@ export function registerAllBuiltinFieldTypes(
     ) => void;
   }
 ): void {
-  // Local helper — closes over the registries so all call sites stay untouched. The
-  // components come from the lazy table (lazyFieldEditors, SSOT): no editor is imported here.
-  const registerBuiltinFieldType = (
-    metadata: Omit<FieldTypeMetadata, 'components'>
-  ): void => {
-    const editor = LAZY_FIELD_EDITORS[metadata.type];
+  for (const [type, filterType] of Object.entries(BUILTIN_FILTERS) as [
+    FieldType,
+    FilterType,
+  ][]) {
+    const editor = LAZY_FIELD_EDITORS[type];
     if (!editor) {
       throw new Error(
-        `No lazy field editor for field type "${metadata.type}" (add it to LAZY_FIELD_EDITORS)`
+        `No lazy field editor for field type "${type}" (add it to LAZY_FIELD_EDITORS)`
       );
     }
     const components: ComponentRegistration = {
@@ -780,354 +698,16 @@ export function registerAllBuiltinFieldTypes(
       uncontrolled: editor.uncontrolled,
     };
     fieldRegistry.registerComponent(
-      metadata.type,
+      type,
       components.controlled,
       components.uncontrolled
     );
-    metadataRegistry.set(metadata.type, { ...metadata, components });
-  };
-
-  // Text-based
-  registerBuiltinFieldType({
-    type: 'text',
-    filterable: true,
-    filterType: 'text',
-    displayFormatter: displayFormatters.text,
-  });
-
-  registerBuiltinFieldType({
-    type: 'email',
-    filterable: true,
-    filterType: 'text',
-    displayFormatter: displayFormatters.email,
-  });
-
-  registerBuiltinFieldType({
-    type: 'url',
-    filterable: true,
-    filterType: 'text',
-    displayFormatter: displayFormatters.url,
-  });
-
-  registerBuiltinFieldType({
-    type: 'color',
-    filterable: true,
-    filterType: 'text',
-    displayFormatter: displayFormatters.color,
-  });
-
-  registerBuiltinFieldType({
-    type: 'textarea',
-    filterable: true,
-    filterType: 'text',
-    displayFormatter: displayFormatters.textarea,
-  });
-
-  registerBuiltinFieldType({
-    type: 'richtext',
-    filterable: true,
-    filterType: 'text',
-    displayFormatter: displayFormatters.richtext,
-  });
-
-  registerBuiltinFieldType({
-    type: 'password',
-    filterable: false,
-    filterType: 'none',
-    displayFormatter: displayFormatters.password,
-  });
-
-  registerBuiltinFieldType({
-    type: 'tel',
-    filterable: true,
-    filterType: 'text',
-    displayFormatter: displayFormatters.tel,
-  });
-
-  registerBuiltinFieldType({
-    type: 'iban',
-    filterable: true,
-    filterType: 'text',
-    displayFormatter: displayFormatters.iban,
-  });
-
-  // Numeric
-  registerBuiltinFieldType({
-    type: 'number',
-    filterable: true,
-    filterType: 'range',
-    displayFormatter: displayFormatters.number,
-  });
-
-  registerBuiltinFieldType({
-    type: 'currency',
-    filterable: true,
-    filterType: 'range',
-    displayFormatter: displayFormatters.currency,
-  });
-
-  registerBuiltinFieldType({
-    type: 'price',
-    filterable: true,
-    filterType: 'range',
-    displayFormatter: displayFormatters.price,
-  });
-
-  registerBuiltinFieldType({
-    type: 'range',
-    filterable: true,
-    filterType: 'range',
-    displayFormatter: displayFormatters.range,
-  });
-
-  registerBuiltinFieldType({
-    type: 'year',
-    filterable: true,
-    filterType: 'range',
-    displayFormatter: displayFormatters.year,
-  });
-
-  registerBuiltinFieldType({
-    type: 'rating',
-    filterable: true,
-    filterType: 'rating',
-    displayFormatter: displayFormatters.rating,
-  });
-
-  registerBuiltinFieldType({
-    type: 'duration',
-    filterable: true,
-    filterType: 'range',
-    displayFormatter: displayFormatters.duration,
-  });
-
-  // Boolean
-  registerBuiltinFieldType({
-    type: 'boolean',
-    filterable: true,
-    filterType: 'select',
-    displayFormatter: displayFormatters.boolean,
-  });
-
-  registerBuiltinFieldType({
-    type: 'checkbox',
-    filterable: true,
-    filterType: 'select',
-    displayFormatter: displayFormatters.checkbox,
-  });
-
-  registerBuiltinFieldType({
-    type: 'gdprConsent',
-    filterable: true,
-    filterType: 'select',
-    displayFormatter: displayFormatters.gdprConsent,
-  });
-
-  registerBuiltinFieldType({
-    type: 'switch',
-    filterable: true,
-    filterType: 'select',
-    displayFormatter: displayFormatters.switch,
-  });
-
-  // Date/time
-  registerBuiltinFieldType({
-    type: 'date',
-    filterable: true,
-    filterType: 'range',
-    displayFormatter: displayFormatters.date,
-  });
-
-  registerBuiltinFieldType({
-    type: 'datetime-local',
-    filterable: true,
-    filterType: 'range',
-    displayFormatter: displayFormatters['datetime-local'],
-  });
-
-  registerBuiltinFieldType({
-    type: 'time',
-    filterable: true,
-    filterType: 'range',
-    displayFormatter: displayFormatters.time,
-  });
-
-  registerBuiltinFieldType({
-    type: 'week',
-    filterable: true,
-    filterType: 'range',
-    displayFormatter: displayFormatters.week,
-  });
-
-  registerBuiltinFieldType({
-    type: 'month',
-    filterable: true,
-    filterType: 'range',
-    displayFormatter: displayFormatters.month,
-  });
-
-  registerBuiltinFieldType({
-    type: 'timestamp',
-    filterable: true,
-    filterType: 'range',
-    displayFormatter: displayFormatters.timestamp,
-  });
-
-  // File & Document
-  registerBuiltinFieldType({
-    type: 'file',
-    filterable: false,
-    filterType: 'none',
-    displayFormatter: displayFormatters.file,
-  });
-
-  registerBuiltinFieldType({
-    type: 'files',
-    filterable: false,
-    filterType: 'none',
-    displayFormatter: displayFormatters.files,
-  });
-
-  registerBuiltinFieldType({
-    type: 'document',
-    filterable: false,
-    filterType: 'none',
-    displayFormatter: displayFormatters.document,
-  });
-
-  registerBuiltinFieldType({
-    type: 'documents',
-    filterable: false,
-    filterType: 'none',
-    displayFormatter: displayFormatters.documents,
-  });
-
-  registerBuiltinFieldType({
-    type: 'image',
-    filterable: false,
-    filterType: 'none',
-    displayFormatter: displayFormatters.image,
-  });
-
-  registerBuiltinFieldType({
-    type: 'images',
-    filterable: false,
-    filterType: 'none',
-    displayFormatter: displayFormatters.images,
-  });
-
-  // Complex
-  registerBuiltinFieldType({
-    type: 'geopoint',
-    filterable: false,
-    filterType: 'none',
-    displayFormatter: displayFormatters.geopoint,
-  });
-
-  registerBuiltinFieldType({
-    type: 'address',
-    filterable: true,
-    filterType: 'address',
-    displayFormatter: displayFormatters.address,
-  });
-
-  registerBuiltinFieldType({
-    type: 'map',
-    filterable: false,
-    filterType: 'none',
-    displayFormatter: displayFormatters.map,
-  });
-
-  registerBuiltinFieldType({
-    type: 'array',
-    filterable: false,
-    filterType: 'none',
-    displayFormatter: displayFormatters.array,
-  });
-
-  registerBuiltinFieldType({
-    type: 'field-array',
-    filterable: false,
-    filterType: 'none',
-    displayFormatter: displayFormatters['field-array'],
-  });
-
-  // Selection
-  registerBuiltinFieldType({
-    type: 'select',
-    filterable: true,
-    filterType: 'select',
-    displayFormatter: displayFormatters.select,
-  });
-
-  registerBuiltinFieldType({
-    type: 'combobox',
-    filterable: true,
-    filterType: 'select',
-    displayFormatter: displayFormatters.combobox,
-  });
-
-  registerBuiltinFieldType({
-    type: 'multiselect',
-    filterable: true,
-    filterType: 'multiselect',
-    displayFormatter: displayFormatters.multiselect,
-  });
-
-  registerBuiltinFieldType({
-    type: 'radio',
-    filterable: true,
-    filterType: 'select',
-    displayFormatter: displayFormatters.radio,
-  });
-
-  // Reference
-  registerBuiltinFieldType({
-    type: 'reference',
-    filterable: true,
-    filterType: 'reference',
-    displayFormatter: displayFormatters.reference,
-  });
-
-  // Special
-  registerBuiltinFieldType({
-    type: 'hidden',
-    filterable: false,
-    filterType: 'none',
-    displayFormatter: displayFormatters.hidden,
-  });
-
-  registerBuiltinFieldType({
-    type: 'avatar',
-    filterable: false,
-    filterType: 'none',
-    displayFormatter: displayFormatters.avatar,
-  });
-
-  registerBuiltinFieldType({
-    type: 'badge',
-    filterable: false,
-    filterType: 'none',
-    displayFormatter: displayFormatters.badge,
-  });
-
-  // Embeddings (`vector`): written by app code, never a form input nor shown
-  registerBuiltinFieldType({
-    type: 'vector',
-    filterable: false,
-    filterType: 'none',
-    displayFormatter: () => '',
-  });
-
-  registerBuiltinFieldType({
-    type: 'submit',
-    filterable: false,
-    filterType: 'none',
-  });
-
-  registerBuiltinFieldType({
-    type: 'reset',
-    filterable: false,
-    filterType: 'none',
-  });
+    metadataRegistry.set(type, {
+      type,
+      filterable: filterType !== 'none',
+      filterType,
+      displayFormatter: displayFormatters[type],
+      components,
+    });
+  }
 }

@@ -1,5 +1,4 @@
 // @vitest-environment happy-dom
-// packages/features/crud/src/components/__tests__/MapFieldComponent.test.tsx
 
 /**
  * @fileoverview The map field's JSON editor
@@ -9,8 +8,10 @@
  */
 
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { useForm, type UseFormReturn } from 'react-hook-form';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { ControlledMapField } from '../controlled/complex/ControlledMapField';
 import MapFieldComponent from '../form/fields/MapFieldComponent';
 
 vi.mock('@donotdev/core', async (orig) => ({
@@ -38,5 +39,42 @@ describe('MapFieldComponent', () => {
     fireEvent.change(area, { target: { value: '{"fr": "Salut"}' } });
     expect(onChange).toHaveBeenCalledWith({ fr: 'Salut' });
     expect(screen.queryByText('form.invalidJson')).toBeNull();
+  });
+
+  it('shows a value set elsewhere (record loaded, form reset) in place of the text', () => {
+    const view = render(<MapFieldComponent label="Texts" value={{}} onChange={vi.fn()} />);
+    const area = screen.getByRole('textbox') as HTMLTextAreaElement;
+    fireEvent.change(area, { target: { value: '{"a": ' } });
+
+    view.rerender(<MapFieldComponent label="Texts" value={{}} onChange={vi.fn()} />);
+    expect(area.value).toBe('{"a": ');
+
+    view.rerender(
+      <MapFieldComponent label="Texts" value={{ fr: 'Salut' }} onChange={vi.fn()} />
+    );
+    expect(JSON.parse(area.value)).toEqual({ fr: 'Salut' });
+  });
+});
+
+describe('ControlledMapField', () => {
+  it('stores a map with a `target` key as it is', () => {
+    let form!: UseFormReturn<{ map: Record<string, unknown> }>;
+    function Harness() {
+      form = useForm({ defaultValues: { map: {} } });
+      return (
+        <ControlledMapField
+          control={form.control as never}
+          fieldConfig={{ name: 'map', label: 'map', type: 'map', visibility: 'guest' }}
+          t={(key: string) => key}
+        />
+      );
+    }
+    render(<Harness />);
+
+    fireEvent.change(screen.getByRole('textbox'), {
+      target: { value: '{"target": {"value": "x"}}' },
+    });
+
+    expect(form.getValues('map')).toEqual({ target: { value: 'x' } });
   });
 });

@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/form/fields/RangeFieldComponent.tsx
-
 /**
  * @fileoverview Range Field Component
  * @description Renders a slider input with min/max values. Form field component for range/slider inputs in CRUD forms.
@@ -15,7 +13,6 @@ import type { ChangeEvent, ComponentType } from 'react';
 import {
   Label,
   Slider,
-  cn,
   Stack,
   FieldMessage,
   fieldMessageAria,
@@ -71,7 +68,6 @@ const RangeFieldComponent: ComponentType<RangeFieldComponentProps> = ({
   const id = useId();
 
   const handleChange = (newValue: number) => {
-    // Create a synthetic event with the numeric value
     const syntheticEvent = {
       target: { value: newValue.toString() },
     } as ChangeEvent<HTMLInputElement>;

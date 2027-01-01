@@ -1,5 +1,3 @@
-// packages/features/crud/src/__tests__/useCrudList.asGuest.test.tsx
-
 /**
  * @fileoverview Lists read as a signed-out visitor (`asGuest`)
  * @description `useCrudList` / `useCrudCardList` with `asGuest` add the entity's visitor
@@ -61,7 +59,6 @@ describe('asGuest', () => {
   beforeEach(() => {
     useCrudStore.setState({ collections: {} });
     baseCalls.options.length = 0;
-    // 23:30 UTC on 31 December is already 1 January in Paris
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-12-31T23:30:00Z'));
   });

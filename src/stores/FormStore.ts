@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/stores/FormStore.ts
 
 /**
  * @fileoverview Form Store - Form submission state machine + draft persistence
@@ -21,7 +20,7 @@
 import { createDoNotDevStore, guestCaller, onQueryCacheIdentityChange } from '@donotdev/core';
 import type { AnyEntity, Caller } from '@donotdev/core';
 
-import { hasChildEdits, isRecord } from '../forms/childRows';
+import { baseVersion, hasChildEdits, isRecord } from '../forms/childRows';
 import type { ChildRowsWriteResult } from '../forms/childRows';
 import type { FormDraftSlot } from '../forms/hooks/useFormDraftState';
 
@@ -48,8 +47,8 @@ interface FormState {
    * detailed error after an optimistic leave returned it to the record.
    */
   errorCause: unknown;
-  uploadProgress: number; // 0-100
-  isDirty: boolean; // Whether form has unsaved changes
+  uploadProgress: number;
+  isDirty: boolean;
 }
 
 /**
@@ -211,8 +210,6 @@ export interface FormEditor extends FormEditorCommit {
   draftBase?: Record<string, unknown>;
   /** A restored draft waiting for its check, once the page's slots registered */
   check?: { base: Record<string, unknown>; conflict: boolean };
-  /** The pending autosave, and the `draftsEpoch` it was scheduled in */
-  save?: { timer: ReturnType<typeof setTimeout>; epoch: number };
   /** The submit in flight (the submit lock) */
   submit?: {
     /** Aborted by cancel and unmount */
@@ -282,7 +279,6 @@ export interface FormUploadTarget {
  * Form store actions interface
  */
 export interface FormStoreActions {
-  // State transitions
   /** Start form submission - called immediately on click (before validation) */
   startSubmit: (formId: string) => void;
   /** Set uploading state with progress */
@@ -302,7 +298,6 @@ export interface FormStoreActions {
   /** Clean up form state (on unmount) */
   cleanup: (formId: string) => void;
 
-  // Dirty state management
   /** Set form dirty state */
   setIsDirty: (formId: string, isDirty: boolean) => void;
   /** Check if any form is dirty */
@@ -310,7 +305,6 @@ export interface FormStoreActions {
   /** Get all dirty form IDs */
   getDirtyFormIds: () => string[];
 
-  // Draft persistence
   /** Save draft data (extras: page state from useFormDraftState) */
   saveDraft: (
     key: string,
@@ -333,7 +327,6 @@ export interface FormStoreActions {
    */
   clearAllDrafts: () => void;
 
-  // Open records + joined child rows (transient)
   /**
    * Register an open edit form, or update the one with the same `formKey` in
    * place (keeps its opening order).
@@ -357,14 +350,12 @@ export interface FormStoreActions {
   /** Keep (or clear with `null`) one joined child list's raw draft edits. */
   setChildDraft: (key: string, raw: unknown) => void;
 
-  // Upload targets (transient, keyed by formId)
   /**
    * Register a form's upload target, or clear it with `null`; `expected` clears it only when it
    * is still that one (another form of the same formId took it over).
    */
   setUploadTarget: (formId: string, target: FormUploadTarget | null, expected?: FormUploadTarget) => void;
 
-  // Entity form editors (transient, keyed by the form key of useEntityForm)
   /** A form's editor (a closed one when it has none yet). */
   editor: (formKey: string) => FormEditor;
   /** Update a form's editor. */
@@ -403,7 +394,6 @@ export interface FormStoreActions {
   /** Unmount: write the pending save, close the record, drop the editor (after its submit). */
   closeEditor: (formKey: string) => void;
 
-  // Getters
   /** Get form status */
   getStatus: (formId: string) => FormStatus;
   /** Check if form is in any loading state */
@@ -426,6 +416,9 @@ const initialFormState: FormState = {
 
 /** Default stale draft age: 7 days */
 const STALE_DRAFT_AGE = 7 * 24 * 60 * 60 * 1000;
+
+/** A submit without any progress for this long is reported as timed out. */
+const WATCHDOG_TIMEOUT = 45_000;
 
 /** Debounce of the draft autosave */
 const DRAFT_SAVE_DELAY = 3000;
@@ -465,17 +458,27 @@ const CLOSED_EDITOR: FormEditor = {
   pageState: {},
 };
 
+/** The maps of the state whose entries are set and removed one by one. */
+type EntryMap =
+  | 'forms'
+  | 'drafts'
+  | 'childEdits'
+  | 'childWriters'
+  | 'childLists'
+  | 'childRefused'
+  | 'childDrafts'
+  | 'editors';
+
 /** An object, or undefined when it is empty. */
 const orNone = <T extends object>(value: T): T | undefined =>
   Object.keys(value).length > 0 ? value : undefined;
 
+/** A submit is in flight. */
+const isBusy = (status: FormStatus | undefined): boolean =>
+  status === 'uploading' || status === 'validating' || status === 'submitting';
+
 /** Page-state values are JSON by contract: compared as JSON. */
 const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
-
-/** A stored row's version: its `updatedAt` (technical field of every entity). */
-export function baseVersion(row: unknown): unknown {
-  return isRecord(row) ? row.updatedAt : undefined;
-}
 
 /**
  * The merge loop error: the entity's collection, the record id, the fields whose value
@@ -515,12 +518,11 @@ export const useFormStore = createDoNotDevStore<
   lifecycle: false,
 
   createStore: (set, get) => {
-    // Per-formId timers — cleared in cleanup() to prevent post-unmount side effects
     const successTimers = new Map<string, ReturnType<typeof setTimeout>>();
     const watchdogTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
-    /** Default watchdog timeout: 45 seconds */
-    const WATCHDOG_TIMEOUT = 45_000;
+    /** The pending draft autosaves by form key, each with the `draftsEpoch` it was scheduled in. */
+    const saves = new Map<string, { timer: ReturnType<typeof setTimeout>; epoch: number }>();
 
     /** Clear all timers for a given formId */
     const clearAllTimers = (formId: string) => {
@@ -533,9 +535,39 @@ export const useFormStore = createDoNotDevStore<
       }
     };
 
-    // ===================================================================
-    // Entity form editors: internals
-    // ===================================================================
+    /** (Re)start the timeout of a submit in flight. */
+    const startWatchdog = (formId: string) => {
+      clearTimeout(watchdogTimers.get(formId));
+      const handle = setTimeout(() => {
+        watchdogTimers.delete(formId);
+        if (get().isLoading(formId)) {
+          get().setError(formId, 'Operation timed out. Please try again.');
+        }
+      }, WATCHDOG_TIMEOUT);
+      watchdogTimers.set(formId, handle);
+    };
+
+    /** Set one entry of a map of the state, or remove it with `null` (no change when it has none). */
+    const putEntry = <K extends EntryMap>(
+      map: K,
+      key: string,
+      value: FormStoreState[K][string] | null
+    ) =>
+      set((state) => {
+        const { [key]: current, ...others } = state[map];
+        if (value === null && current === undefined) return state;
+        // why: TS types a computed key of a generic K as an index signature, not as K
+        return { [map]: value === null ? others : { ...state[map], [key]: value } } as Pick<FormStoreState, K>;
+      });
+
+    /** Set a form's fields (created idle when missing). */
+    const patchForm = (formId: string, fields: Partial<FormState>) =>
+      set((state) => ({
+        forms: {
+          ...state.forms,
+          [formId]: { ...(state.forms[formId] ?? initialFormState), ...fields },
+        },
+      }));
 
     /** Set an editor's fields (created closed when missing). */
     const patch = (formKey: string, fields: Partial<FormEditor>) =>
@@ -569,7 +601,6 @@ export const useFormStore = createDoNotDevStore<
     const childRowsExtras = (formKey: string): Record<string, unknown> | undefined => {
       const { childEdits, childDrafts } = get();
       const openRecordId = get().editor(formKey).recordId;
-      // The record's lists by collection and field; the lists of its rows' rows by row first.
       const own: Record<string, Record<string, unknown>> = {};
       const nested: Record<string, Record<string, Record<string, unknown>>> = {};
       const put = (recordId: string, collection: string, field: string, value: unknown) => {
@@ -637,7 +668,6 @@ export const useFormStore = createDoNotDevStore<
       try {
         value = slot.parse(raw);
       } catch (error) {
-        // Not this page's shape (older version, edited storage): keep initial.
         console.warn(`[useFormDraftState] ${key}: draft value rejected`, error);
         return;
       }
@@ -676,10 +706,10 @@ export const useFormStore = createDoNotDevStore<
 
     /** Cancel the pending autosave; returns it. */
     const cancelSave = (formKey: string) => {
-      const save = get().editors[formKey]?.save;
+      const save = saves.get(formKey);
       if (save) {
         clearTimeout(save.timer);
-        patch(formKey, { save: undefined });
+        saves.delete(formKey);
       }
       return save;
     };
@@ -695,11 +725,7 @@ export const useFormStore = createDoNotDevStore<
     };
 
     /** Drop a form's editor. */
-    const drop = (formKey: string) =>
-      set((state) => {
-        const { [formKey]: _, ...editors } = state.editors;
-        return { editors };
-      });
+    const drop = (formKey: string) => putEntry('editors', formKey, null);
 
     return {
       forms: {},
@@ -714,121 +740,38 @@ export const useFormStore = createDoNotDevStore<
       uploadTargets: {},
       editors: {},
 
-      // ===================================================================
-      // State Transitions
-      // ===================================================================
-
       startSubmit: (formId: string) => {
         clearAllTimers(formId);
-        set((state) => {
-          const form = state.forms[formId] || initialFormState;
-          return {
-            forms: {
-              ...state.forms,
-              [formId]: {
-                ...form,
-                status: 'uploading',
-                error: null,
-                errorCause: null,
-                uploadProgress: 0,
-              },
-            },
-          };
+        patchForm(formId, {
+          status: 'uploading',
+          error: null,
+          errorCause: null,
+          uploadProgress: 0,
         });
-
-        // Start watchdog timer — auto-error if stuck in loading state
-        const handle = setTimeout(() => {
-          watchdogTimers.delete(formId);
-          const current = get().forms[formId];
-          if (
-            current &&
-            (current.status === 'uploading' ||
-              current.status === 'validating' ||
-              current.status === 'submitting')
-          ) {
-            get().setError(formId, 'Operation timed out. Please try again.');
-          }
-        }, WATCHDOG_TIMEOUT);
-        watchdogTimers.set(formId, handle);
+        startWatchdog(formId);
       },
 
       setUploading: (formId: string, progress: number) => {
-        set((state) => {
-          const form = state.forms[formId] || initialFormState;
-          return {
-            forms: {
-              ...state.forms,
-              [formId]: {
-                ...form,
-                status: 'uploading',
-                uploadProgress: Math.min(100, Math.max(0, progress)),
-              },
-            },
-          };
-        });
+        const uploadProgress = Math.min(100, Math.max(0, progress));
+        const moved = get().forms[formId]?.uploadProgress !== uploadProgress;
+        if (moved && watchdogTimers.has(formId)) startWatchdog(formId);
+        patchForm(formId, { status: 'uploading', uploadProgress });
       },
 
-      setValidating: (formId: string) => {
-        set((state) => {
-          const form = state.forms[formId] || initialFormState;
-          return {
-            forms: {
-              ...state.forms,
-              [formId]: {
-                ...form,
-                status: 'validating',
-                uploadProgress: 100,
-              },
-            },
-          };
-        });
-      },
+      setValidating: (formId: string) =>
+        patchForm(formId, { status: 'validating', uploadProgress: 100 }),
 
       setSubmitting: (formId: string) => {
-        set((state) => {
-          const form = state.forms[formId] || initialFormState;
-          return {
-            forms: {
-              ...state.forms,
-              [formId]: {
-                ...form,
-                status: 'submitting',
-              },
-            },
-          };
-        });
+        if (watchdogTimers.has(formId)) startWatchdog(formId);
+        patchForm(formId, { status: 'submitting' });
       },
 
       setSuccess: (formId: string) => {
-        // Clear watchdog — submission completed
-        const existingWatchdog = watchdogTimers.get(formId);
-        if (existingWatchdog !== undefined) {
-          clearTimeout(existingWatchdog);
-          watchdogTimers.delete(formId);
-        }
+        clearAllTimers(formId);
+        patchForm(formId, { status: 'success', error: null, errorCause: null });
 
-        set((state) => {
-          const form = state.forms[formId] || initialFormState;
-          return {
-            forms: {
-              ...state.forms,
-              [formId]: {
-                ...form,
-                status: 'success',
-                error: null,
-                errorCause: null,
-              },
-            },
-          };
-        });
-
-        // Auto-reset to idle after brief success indication.
-        // Cancel any previous timer for this formId (e.g. rapid double-submit).
-        const existing = successTimers.get(formId);
-        if (existing !== undefined) clearTimeout(existing);
         const handle = setTimeout(() => {
           successTimers.delete(formId);
-          // Only reset if still in success state (error may have fired since)
           if (get().forms[formId]?.status === 'success') {
             get().reset(formId);
           }
@@ -837,33 +780,9 @@ export const useFormStore = createDoNotDevStore<
       },
 
       setError: (formId: string, error: string, cause?: unknown) => {
-        // Clear watchdog — submission completed (with error)
-        const existingWatchdog = watchdogTimers.get(formId);
-        if (existingWatchdog !== undefined) {
-          clearTimeout(existingWatchdog);
-          watchdogTimers.delete(formId);
-        }
-
-        // Cancel any pending success timer (prevents clobbering error with reset)
-        const existingSuccess = successTimers.get(formId);
-        if (existingSuccess !== undefined) {
-          clearTimeout(existingSuccess);
-          successTimers.delete(formId);
-        }
-
+        clearAllTimers(formId);
         console.warn(`[FormStore] ${formId}: ${error}`);
-
-        set((state) => ({
-          forms: {
-            ...state.forms,
-            [formId]: {
-              ...(state.forms[formId] || initialFormState),
-              status: 'error',
-              error,
-              errorCause: cause ?? null,
-            },
-          },
-        }));
+        patchForm(formId, { status: 'error', error, errorCause: cause ?? null });
       },
 
       dismissError: (formId: string) => {
@@ -882,23 +801,8 @@ export const useFormStore = createDoNotDevStore<
         }));
       },
 
-      // ===================================================================
-      // Dirty State Management
-      // ===================================================================
-
       setIsDirty: (formId: string, isDirty: boolean) => {
-        set((state) => {
-          const form = state.forms[formId] || initialFormState;
-          return {
-            forms: {
-              ...state.forms,
-              [formId]: {
-                ...form,
-                isDirty,
-              },
-            },
-          };
-        });
+        if (get().forms[formId]?.isDirty !== isDirty) patchForm(formId, { isDirty });
       },
 
       hasDirtyForms: () => {
@@ -914,17 +818,9 @@ export const useFormStore = createDoNotDevStore<
       },
 
       cleanup: (formId: string) => {
-        // Cancel ALL pending timers so they cannot fire after unmount
         clearAllTimers(formId);
-        set((state) => {
-          const { [formId]: _, ...remainingForms } = state.forms;
-          return { forms: remainingForms };
-        });
+        putEntry('forms', formId, null);
       },
-
-      // ===================================================================
-      // Draft Persistence
-      // ===================================================================
 
       saveDraft: (
         key: string,
@@ -951,12 +847,7 @@ export const useFormStore = createDoNotDevStore<
         return get().drafts[key] ?? null;
       },
 
-      clearDraft: (key: string) => {
-        set((state) => {
-          const { [key]: _, ...remainingDrafts } = state.drafts;
-          return { drafts: remainingDrafts };
-        });
-      },
+      clearDraft: (key) => putEntry('drafts', key, null),
 
       hasDraft: (key: string) => {
         return key in get().drafts;
@@ -978,10 +869,6 @@ export const useFormStore = createDoNotDevStore<
       clearAllDrafts: () => {
         set((state) => ({ drafts: {}, draftsEpoch: state.draftsEpoch + 1 }));
       },
-
-      // ===================================================================
-      // Open records + joined child rows (transient)
-      // ===================================================================
 
       openRecord: (form: OpenRecordForm) => {
         set((state) => {
@@ -1037,16 +924,7 @@ export const useFormStore = createDoNotDevStore<
         });
       },
 
-      setChildEdits: (key: string, edits: ChildRowEdits | null) => {
-        set((state) => {
-          if (edits) {
-            return { childEdits: { ...state.childEdits, [key]: edits } };
-          }
-          if (!(key in state.childEdits)) return state;
-          const { [key]: _, ...childEdits } = state.childEdits;
-          return { childEdits };
-        });
-      },
+      setChildEdits: (key, edits) => putEntry('childEdits', key, edits),
 
       setUploadTarget: (formId: string, target: FormUploadTarget | null, expected?: FormUploadTarget) => {
         set((state) => {
@@ -1058,53 +936,13 @@ export const useFormStore = createDoNotDevStore<
         });
       },
 
-      setChildWriter: (key: string, writer: ChildRowsWriter | null) => {
-        set((state) => {
-          if (writer) {
-            return { childWriters: { ...state.childWriters, [key]: writer } };
-          }
-          if (!(key in state.childWriters)) return state;
-          const { [key]: _, ...childWriters } = state.childWriters;
-          return { childWriters };
-        });
-      },
+      setChildWriter: (key, writer) => putEntry('childWriters', key, writer),
 
-      setChildList: (key: string, list: JoinedChildList | null) => {
-        set((state) => {
-          if (list) {
-            return { childLists: { ...state.childLists, [key]: list } };
-          }
-          if (!(key in state.childLists)) return state;
-          const { [key]: _, ...childLists } = state.childLists;
-          return { childLists };
-        });
-      },
+      setChildList: (key, list) => putEntry('childLists', key, list),
 
-      setChildRefused: (key: string, cells: ChildRefusedCells | null) => {
-        set((state) => {
-          if (cells) {
-            return { childRefused: { ...state.childRefused, [key]: cells } };
-          }
-          if (!(key in state.childRefused)) return state;
-          const { [key]: _, ...childRefused } = state.childRefused;
-          return { childRefused };
-        });
-      },
+      setChildRefused: (key, cells) => putEntry('childRefused', key, cells),
 
-      setChildDraft: (key: string, raw: unknown) => {
-        set((state) => {
-          if (raw !== null) {
-            return { childDrafts: { ...state.childDrafts, [key]: raw } };
-          }
-          if (!(key in state.childDrafts)) return state;
-          const { [key]: _, ...childDrafts } = state.childDrafts;
-          return { childDrafts };
-        });
-      },
-
-      // ===================================================================
-      // Entity form editors
-      // ===================================================================
+      setChildDraft: (key, raw) => putEntry('childDrafts', key, raw),
 
       editor: (formKey) => get().editors[formKey] ?? CLOSED_EDITOR,
 
@@ -1128,7 +966,6 @@ export const useFormStore = createDoNotDevStore<
         } else {
           get().updateOpenRecord(formKey, { caller: commit.caller });
         }
-        // A merge is a change of the stored values (a new object with the same values is none).
         const changed =
           commit.values !== e.values && JSON.stringify(commit.values) !== JSON.stringify(e.values);
         const decision =
@@ -1139,7 +976,6 @@ export const useFormStore = createDoNotDevStore<
               : commit.follows && changed
                 ? 'merge'
                 : null;
-        // A commit without a merge ends the merge chain.
         const merges = decision === 'merge' ? e.merges + 1 : 0;
         if (merges >= MERGE_LOOP_LIMIT) {
           throw new Error(mergeLoopMessage(commit.collection, e.values, commit.values!));
@@ -1157,7 +993,6 @@ export const useFormStore = createDoNotDevStore<
         const draft = e.draftKey ? get().loadDraft(e.draftKey) : null;
         if (!draft) return;
         const { extras } = draft;
-        // The stored row the draft was saved with (untrusted): its base only when it is this record.
         const raw = extras?.[RECORD_EXTRA];
         const sameRecord = isRecord(raw) && e.follows && !!e.recordId && raw.id === e.recordId;
         if (raw !== undefined && !sameRecord) {
@@ -1179,7 +1014,6 @@ export const useFormStore = createDoNotDevStore<
 
       checkRestored: (formKey) => {
         const edited = hasEdits(formKey);
-        // No edit against the base: nothing to restore, and its saved row is not the edit base.
         if (!edited) get().discardEdits(formKey);
         patch(formKey, { check: undefined });
         return edited;
@@ -1210,18 +1044,17 @@ export const useFormStore = createDoNotDevStore<
         if (!e) return;
         const { [key]: _, ...others } = e.pageState;
         const slot = e.slots[key];
-        // While a submit writes another value, the stored one is an edit again: kept.
         const none = !e.submit && slot !== undefined && sameJson(value, slot.initial());
         patch(formKey, { pageState: none ? others : { ...others, [key]: { value } } });
         get().scheduleSave(formKey);
       },
 
       scheduleSave: (formKey) => {
-        const e = get().editors[formKey];
-        if (!e?.draftKey) return;
-        if (e.save) clearTimeout(e.save.timer);
-        patch(formKey, {
-          save: { timer: setTimeout(() => flush(formKey), DRAFT_SAVE_DELAY), epoch: get().draftsEpoch },
+        if (!get().editors[formKey]?.draftKey) return;
+        cancelSave(formKey);
+        saves.set(formKey, {
+          timer: setTimeout(() => flush(formKey), DRAFT_SAVE_DELAY),
+          epoch: get().draftsEpoch,
         });
       },
 
@@ -1258,11 +1091,9 @@ export const useFormStore = createDoNotDevStore<
       },
 
       submitSucceeded: (formKey) => {
-        // Pending autosaves cannot resurrect a completed draft.
         cancelSave(formKey);
         const e = get().editor(formKey);
         const submitted = e.submit?.slots ?? {};
-        // Page state as submitted is saved; changed since: still an edit.
         const pageState = Object.fromEntries(
           Object.entries(e.pageState).map(([key, edit]) => [
             key,
@@ -1275,7 +1106,6 @@ export const useFormStore = createDoNotDevStore<
         const later =
           e.dirty() ||
           Object.values(pageState).some(({ savedOver }) => savedOver === undefined) ||
-          // Joined edits were settled by writePending (edits made meanwhile stay).
           (e.submit?.rows ?? []).some(({ key }) => {
             const current = get().childEdits[key];
             return !!current && hasChildEdits(current);
@@ -1304,21 +1134,12 @@ export const useFormStore = createDoNotDevStore<
         else drop(formKey);
       },
 
-      // ===================================================================
-      // Getters
-      // ===================================================================
-
       getStatus: (formId: string) => {
         return get().forms[formId]?.status ?? 'idle';
       },
 
       isLoading: (formId: string) => {
-        const status = get().forms[formId]?.status ?? 'idle';
-        return (
-          status === 'uploading' ||
-          status === 'validating' ||
-          status === 'submitting'
-        );
+        return isBusy(get().forms[formId]?.status);
       },
 
       getUploadProgress: (formId: string) => {
@@ -1332,8 +1153,8 @@ export const useFormStore = createDoNotDevStore<
       getIsDirty: (formId: string) => {
         return get().forms[formId]?.isDirty ?? false;
       },
-    }; // end return
-  }, // end createStore
+    };
+  },
 
   persistOptions: {
     name: 'dndev-form-drafts',
@@ -1341,22 +1162,14 @@ export const useFormStore = createDoNotDevStore<
       drafts: state.drafts,
     }),
     onRehydrateStorage: () => (state) => {
-      // Purge stale drafts on app start
       state?.clearStaleDrafts();
     },
   },
 });
 
-// Sign-out ends the signed-out user's drafts (owner 2026-11-26): the next person on this
-// browser never gets them back. Sign-in keeps them: they are the guest's own edits.
-// Browser only (the identity never changes on the server); no auth provider: never fires.
 onQueryCacheIdentityChange((userId) => {
   if (userId === null) useFormStore.getState().clearAllDrafts();
 });
-
-// ===================================================================
-// Selector Hooks (for convenience)
-// ===================================================================
 
 /**
  * Hook to get form status
@@ -1368,14 +1181,7 @@ export const useFormStatus = (formId: string): FormStatus =>
  * Hook to check if form is loading
  */
 export const useFormLoading = (formId: string): boolean =>
-  useFormStore((state) => {
-    const status = state.forms[formId]?.status ?? 'idle';
-    return (
-      status === 'uploading' ||
-      status === 'validating' ||
-      status === 'submitting'
-    );
-  });
+  useFormStore((state) => isBusy(state.forms[formId]?.status));
 
 /**
  * Hook to get upload progress
@@ -1422,15 +1228,3 @@ export const childRowsKey = (
   collection: string,
   field: string
 ): string => [formKey, recordId, collection, field].join('\u0000');
-
-/**
- * Hook to get draft data for a key
- */
-export const useFormDraft = (key: string): DraftData | null =>
-  useFormStore((state) => state.drafts[key] ?? null);
-
-/**
- * Hook to check if a draft exists
- */
-export const useFormHasDraft = (key: string): boolean =>
-  useFormStore((state) => key in state.drafts);

@@ -1,5 +1,3 @@
-// packages/features/crud/src/useBaseCrudList.ts
-
 /**
  * @fileoverview useBaseCrudList Hook - Internal Base Hook for List Operations
  * @description Shared implementation for useCrudList and useCrudCardList.
@@ -17,24 +15,24 @@ import type {
   AnyEntity,
   FeatureStatus,
   ListSchemaType,
-  ScopeConfig,
   QueryOptions,
 } from '@donotdev/core';
 
 import { useCrudStore } from './CrudStore';
 import { CRUD_OPERATION } from './types';
-import type { OptimisticMeta, CacheOptions } from './types';
+import type { OptimisticMeta } from './types';
 import { useCrud, getCrudServiceInstance, EMPTY_OPTIMISTIC } from './useCrud';
 import type { UseCrudOptions } from './useCrud';
 import { useServerPrefetch } from './useServerPrefetch';
 import {
   effectivePageMode,
+  forgetCursors,
   listRead,
   newCursorCache,
   outgrowsClientRead,
   pageOf,
 } from './utils/cursorPages';
-import type { CursorCache, PaginationConfig } from './utils/cursorPages';
+import type { PaginationConfig } from './utils/cursorPages';
 import { mergeWithOptimistic } from './utils/mergeWithOptimistic';
 import { injectScopeFilter, getCurrentScopeValue } from './utils/scopeUtils';
 import { useRowTranslator } from './utils/useRowTranslator';
@@ -83,11 +81,9 @@ export function useBaseCrudList<T extends { id: string } = { id: string }>(
 ): UseBaseCrudListReturn<T> {
   const enabled = options.enabled ?? true;
 
-  // 1. Feature Status Check (Reactive & Global)
   const status = useCrud('status');
   const isAvailable = status === 'ready';
 
-  // 2. Full Initialization - always call to maintain hook order
   const crud = useCrud<T>(entityOrCollection, options);
   const {
     error: crudError,
@@ -98,39 +94,35 @@ export function useBaseCrudList<T extends { id: string } = { id: string }>(
     _scope: scope,
   } = crud;
 
-  // 3. Optimistic state from store
   const optimistic = useCrudStore(
     (state) => state.collections[collection]?.optimistic || EMPTY_OPTIMISTIC
   ) as Record<string, OptimisticMeta>;
 
-  // 4. Server-side pagination: cursor cache (only for paginated lists)
-  const cursorCacheRef = useRef<CursorCache>(newCursorCache());
+  const scopeValue = getCurrentScopeValue(scope);
+  const cursorsKey = JSON.stringify([
+    collection,
+    options.queryOptions,
+    scopeValue,
+    pagination?.pageSize,
+  ]);
+  const cursors = useMemo(newCursorCache, [cursorsKey]);
   /** The page the current server read starts (`pageRead`), to cut its rows. */
   const readFromPageRef = useRef<number>(1);
 
-  // 4b. Auto-mode: start as client, switch to server when the read has more rows (`hasMore`)
   const [autoSwitchedToServer, setAutoSwitchedToServer] = useState(false);
   const effectiveMode = pagination
     ? effectivePageMode(pagination.mode, autoSwitchedToServer)
     : 'client';
 
-  // 5. Get current scope value for dependency tracking
-  const scopeValue = getCurrentScopeValue(scope);
-
-  // 6. Build query options
   const queryOptions = useMemo(() => {
     if (!isAvailable || !schemas) return null;
     const service = getCrudServiceInstance();
     if (!service) return null;
 
-    // Read the full visible record for both views (one shared cache entry, which also
-    // seeds the doc cache). listFields / listCardFields only choose what is displayed.
     const schema = schemas.get;
 
-    // Inject scope filter for multi-tenancy
     const scopedQueryOptions = injectScopeFilter(options.queryOptions, scope);
 
-    // No pagination - simple case (useCrudCardList)
     if (!pagination) {
       return service.getListQueryOptions<T>(
         collection,
@@ -141,8 +133,12 @@ export function useBaseCrudList<T extends { id: string } = { id: string }>(
       );
     }
 
-    // Paged: in the browser (up to AUTO_CLIENT_LIMIT in auto mode) or by cursor (server)
-    const read = listRead(scopedQueryOptions, pagination, effectiveMode, cursorCacheRef.current);
+    const read = listRead(
+      scopedQueryOptions,
+      pagination,
+      effectiveMode,
+      cursors
+    );
     readFromPageRef.current = read.fromPage;
     return service.getListQueryOptions<T>(
       collection,
@@ -163,9 +159,9 @@ export function useBaseCrudList<T extends { id: string } = { id: string }>(
     options.queryOptions,
     scope?.provider,
     scopeValue,
+    cursors,
   ]);
 
-  // 7. useQuery for reactive loading states
   const {
     data: queryData,
     isLoading,
@@ -179,31 +175,26 @@ export function useBaseCrudList<T extends { id: string } = { id: string }>(
     enabled: enabled && !!queryOptions,
   });
 
-  // 7a. Server render: fetch before rendering (see useServerPrefetch)
   useServerPrefetch(queryOptions, enabled, scope);
   const onServer = !isClient();
 
-  // 7b. Auto-switch: if auto mode and the read stopped short of the matching rows, flip to server
   useEffect(() => {
     if (pagination && outgrowsClientRead(pagination.mode, autoSwitchedToServer, queryData)) {
       setAutoSwitchedToServer(true);
     }
   }, [queryData, pagination?.mode, autoSwitchedToServer]);
 
-  // 8. Process query result and handle server-side pagination cursors
-  // Translated fields in the current language (cache keeps stored rows)
   const translateRow = useRowTranslator(entityOrCollection, options);
   const processedData = useMemo(() => {
     if (!queryData || !isAvailable) return { items: [], total: undefined };
 
     let items = queryData.items;
 
-    // Server-side pagination: extract current page and update cursor cache
     if (effectiveMode === 'server' && pagination && items.length > 0) {
       items = pageOf(
         items,
         queryData.lastVisible,
-        cursorCacheRef.current,
+        cursors,
         readFromPageRef.current,
         pagination.page,
         pagination.pageSize,
@@ -211,10 +202,8 @@ export function useBaseCrudList<T extends { id: string } = { id: string }>(
       );
     }
 
-    // Merge with optimistic updates
     const mergedItems = mergeWithOptimistic(items, optimistic);
 
-    // Calculate adjusted total
     const queryDataIds = new Set(items.map((item) => item.id));
     let optimisticAdditions = 0;
     let optimisticDeletions = 0;
@@ -230,7 +219,6 @@ export function useBaseCrudList<T extends { id: string } = { id: string }>(
       }
     }
 
-    // Server pages read the count (`count: true`); in the browser the rows read are all
     const baseTotal = queryData.total ?? items.length;
     const adjustedTotal = baseTotal + optimisticAdditions - optimisticDeletions;
 
@@ -246,20 +234,16 @@ export function useBaseCrudList<T extends { id: string } = { id: string }>(
     effectiveMode,
     pagination?.page,
     pagination?.pageSize,
+    cursors,
   ]);
 
-  // 9. Refresh function
   const refreshList = useCallback(async () => {
     if (!isAvailable) return;
-    // Reset cursor cache on refresh for server-side pagination
-    if (effectiveMode === 'server') {
-      cursorCacheRef.current = newCursorCache();
-    }
-    await invalidate();
-    await refetch();
-  }, [invalidate, refetch, isAvailable, effectiveMode]);
+    forgetCursors(cursors);
+    if (enabled) await invalidate();
+    else await refetch();
+  }, [invalidate, refetch, isAvailable, enabled, cursors]);
 
-  // 10. Graceful degradation — loading: true so consumers show skeletons while CRUD initializes
   if (!isAvailable) {
     const noop = async () => {};
     return {
@@ -278,8 +262,6 @@ export function useBaseCrudList<T extends { id: string } = { id: string }>(
 
   const items = processedData?.items ?? [];
 
-  // Server render: no data = loading (the browser's first pass, which fetches on mount,
-  // reports loading too), and errors stay with the browser, which retries the read.
   return {
     status,
     data: processedData,

@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/components/controlled/complex/ControlledFieldArrayField.tsx
 
 /**
  * @fileoverview Controlled field-array component
@@ -46,6 +45,8 @@ function getEmptyValue(type: FieldType): unknown {
     case 'number':
       return 0;
     case 'boolean':
+    case 'checkbox':
+    case 'switch':
       return false;
     default:
       return '';
@@ -61,7 +62,7 @@ export function ControlledFieldArrayField(
   props: ControlledFieldProps
 ): ReactElement {
   const { control, fieldConfig, required, t } = props;
-  const { name, label, validation } = fieldConfig;
+  const { name, label } = fieldConfig;
 
   // why: @donotdev/core declares no fieldSpecific shape for this field type, and FieldType is erased at registry dispatch
   const fieldSpecific = (fieldConfig.options?.fieldSpecific ??
@@ -103,7 +104,6 @@ export function ControlledFieldArrayField(
     <div
       style={{ display: 'flex', flexDirection: 'column', gap: 'var(--gap-sm)' }}
     >
-      {/* Header: label + add button */}
       <div
         style={{ display: 'flex', alignItems: 'center', gap: 'var(--gap-sm)' }}
       >
@@ -137,7 +137,6 @@ export function ControlledFieldArrayField(
         )}
       </div>
 
-      {/* Rows */}
       {fields.map((field, rowIndex) => (
         <div
           key={field.id}
@@ -181,7 +180,6 @@ export function ControlledFieldArrayField(
               );
             }
 
-            // Fallback: render as text via Controller
             return (
               <div
                 key={sf.name}
@@ -219,7 +217,6 @@ export function ControlledFieldArrayField(
             );
           })}
 
-          {/* Remove row button */}
           {!fixedRows && (
             <Button
               type="button"

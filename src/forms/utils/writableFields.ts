@@ -1,5 +1,3 @@
-// packages/features/crud/src/forms/utils/writableFields.ts
-
 /**
  * @fileoverview Fields a form writes
  * @description Field names the caller's form (record form, child-row grid, default

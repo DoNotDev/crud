@@ -1,5 +1,3 @@
-// packages/features/crud/src/CrudService.cache.ts
-
 /**
  * @fileoverview CrudService cache helpers
  * @description TanStack Query cache read/update helpers used by mutation,
@@ -229,12 +227,7 @@ export function cachedListRow<T>(
     .findAll({ queryKey: ['crud', collection, 'query'] })) {
     const items = (query.state.data as { items?: unknown[] } | undefined)
       ?.items;
-    const row = items?.find(
-      (item) =>
-        item != null &&
-        typeof item === 'object' &&
-        (item as { id?: unknown }).id === id
-    );
+    const row = items?.find((item) => isRowOf(item, id));
     if (row && (!found || query.state.dataUpdatedAt > found.updatedAt)) {
       found = { data: row as T, updatedAt: query.state.dataUpdatedAt };
     }
@@ -285,15 +278,10 @@ export function updateGetCache<T>(
   if (operation === CRUD_OPERATION.DELETE) {
     const query = queryClient.getQueryCache().find({ queryKey, exact: true });
     if (!query) return;
-    // Nobody shows it (temp-id cleanup, closed detail page): drop the entry, so the
-    // next read asks the backend and a recreated id is not negative-cached.
     if (query.getObserversCount() === 0) {
       queryClient.removeQueries({ queryKey, exact: true });
       return;
     }
-    // Displayed: null = "does not exist" (what a read returns). removeQueries would
-    // not notify the mounted observers, so the document would stay on screen.
-    // Marked stale, not refetched: the next read asks the backend again.
     queryClient.setQueryData(queryKey, null);
     void queryClient.invalidateQueries({
       queryKey,
@@ -301,13 +289,11 @@ export function updateGetCache<T>(
       refetchType: 'none',
     });
   } else if (operation === CRUD_OPERATION.SET && data) {
-    // Full replacement — do not merge with stale old data
     queryClient.setQueryData(queryKey, data);
   } else if (
     (operation === CRUD_OPERATION.UPDATE || operation === CRUD_OPERATION.ADD) &&
     data
   ) {
-    // Partial update — merge new fields onto existing cache entry
     queryClient.setQueryData(queryKey, (old: T | null | undefined) => {
       if (!old) return operation === CRUD_OPERATION.ADD ? data : old;
       return { ...old, ...data };
@@ -357,8 +343,6 @@ export function updateListCaches<T>(
   const queryClient = self.getQueryClient();
   // why: rows are records; T is the caller's row type
   const fields = data as Record<string, unknown> | null;
-  // The cached row before the write (read before the document cache below takes it),
-  // and the whole row after it: SET / ADD carry it, an UPDATE patch goes over it.
   const previous =
     operation === CRUD_OPERATION.ADD
       ? null
@@ -394,6 +378,11 @@ export function updateListCaches<T>(
   }
 }
 
+/** A value as unique keys compare it: texts in any case. */
+function comparable(value: unknown): unknown {
+  return typeof value === 'string' ? value.toLowerCase() : value;
+}
+
 /**
  * Check uniqueness constraints against cached data (list/listCard queries).
  * For findOrCreate: returns existing item's ID without server call.
@@ -404,67 +393,38 @@ export function checkUniquenessFromCache<T>(
   self: CrudServiceInternal,
   collection: string,
   data: Record<string, unknown>,
-  schema: dndevSchema<T>
+  schema: dndevSchema<T>,
+  isDraft: boolean
 ): string | null {
-  const schemaWithMeta = schema as {
-    metadata?: {
-      uniqueKeys?: Array<{
-        fields: string[];
-        findOrCreate?: boolean;
-        errorMessage?: string;
-      }>;
-    };
-  };
-  const uniqueKeys = schemaWithMeta.metadata?.uniqueKeys;
+  const uniqueKeys = schema.metadata.uniqueKeys;
   if (!uniqueKeys || uniqueKeys.length === 0) return null;
 
-  const queryClient = self.getQueryClient();
-  const queries = queryClient.getQueriesData<{ items: DocumentWithId[] }>({
-    queryKey: ['crud', collection],
-  });
-
-  // Collect all cached items from list/listCard queries
-  const allItems: DocumentWithId[] = [];
-  for (const [, queryData] of queries) {
-    if (queryData && typeof queryData === 'object' && 'items' in queryData) {
-      allItems.push(...queryData.items);
-    } else if (Array.isArray(queryData)) {
-      allItems.push(...(queryData as DocumentWithId[]));
-    }
-  }
-
-  if (allItems.length === 0) return null;
-
-  const payload = data;
+  const cachedRows = self
+    .getQueryClient()
+    .getQueriesData({ queryKey: ['crud', collection] })
+    .flatMap(([, cached]) => {
+      const rows = queryRowsOf(cached);
+      return rows ? rowsOf(rows) : [];
+    });
+  if (cachedRows.length === 0) return null;
 
   for (const uniqueKey of uniqueKeys) {
-    // Skip if payload doesn't have all uniqueKey fields
+    if (isDraft && uniqueKey.skipForDrafts === true) continue;
     const allFieldsHaveValues = uniqueKey.fields.every(
-      (field) => payload[field] != null && payload[field] !== ''
+      (field) => data[field] != null && data[field] !== ''
     );
     if (!allFieldsHaveValues) continue;
 
-    // Find matching item (case-insensitive for strings)
-    const match = allItems.find((item) =>
-      uniqueKey.fields.every((field) => {
-        const payloadVal =
-          typeof payload[field] === 'string'
-            ? payload[field].toLowerCase()
-            : payload[field];
-        const itemVal =
-          typeof item[field] === 'string'
-            ? item[field].toLowerCase()
-            : item[field];
-        return payloadVal === itemVal;
-      })
+    const match = cachedRows.find((row) =>
+      uniqueKey.fields.every(
+        (field) => comparable(row[field]) === comparable(data[field])
+      )
     );
 
     if (match) {
       if (uniqueKey.findOrCreate) {
-        // Return existing ID silently — caller skips server call
         return match.id;
       }
-      // Strict uniqueness violation
       const fieldNames = uniqueKey.fields.join(' + ');
       throw handleError(
         new Error(uniqueKey.errorMessage || `Duplicate ${fieldNames}`),
@@ -472,33 +432,8 @@ export function checkUniquenessFromCache<T>(
           userMessage:
             uniqueKey.errorMessage ||
             `A record with this ${fieldNames} already exists`,
-          showNotification: true,
         }
       );
-    }
-  }
-
-  return null;
-}
-
-/**
- * Get an item from any list cache for this collection.
- * Used to get previous data for optimistic operations when individual GET cache is empty.
- */
-export function getItemFromListCache<T>(
-  self: Pick<CrudServiceInternal, 'getQueryClient'>,
-  collection: string,
-  id: string
-): T | null {
-  const queryClient = self.getQueryClient();
-  const queries = queryClient.getQueriesData<{ items: DocumentWithId[] }>({
-    queryKey: ['crud', collection],
-  });
-
-  for (const [, data] of queries) {
-    if (data?.items) {
-      const item = data.items.find((i) => i.id === id);
-      if (item) return item as T;
     }
   }
 

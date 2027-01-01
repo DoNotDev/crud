@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/__tests__/DisplayFieldRenderer.colon.test.tsx
-
 /**
  * @fileoverview Read-only field label colon
  * @description A read-only form row ends its label with the locale's colon
@@ -51,7 +49,6 @@ describe('DisplayFieldRenderer label colon', () => {
   ])('ends the label with the %s colon', (language, label) => {
     state.language = language;
     render(<DisplayFieldRenderer name="siret" config={siret} value="94418616200011" t={identity} />);
-    // Kept as written: the default normalizer turns the no-break space into a space.
     const asWritten = getDefaultNormalizer({ collapseWhitespace: false, trim: false });
     expect(screen.getByText(label, { normalizer: asWritten })).toBeTruthy();
     expect(screen.getByText('94418616200011')).toBeTruthy();

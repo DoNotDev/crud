@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/form/fields/ReferenceFieldComponent.tsx
-
 /**
  * @fileoverview ReferenceFieldComponent
  * @description Reference field component for selecting related documents.
@@ -11,7 +9,6 @@
  * @author AMBROISE PARK Consulting
  */
 
-import { Plus } from 'lucide-react';
 import { useMemo, useId } from 'react';
 
 import {
@@ -92,13 +89,11 @@ const ReferenceFieldComponent = ({
   helperText,
   required,
   onBlur,
-  onCreate,
   placeholder,
 }: ReferenceFieldComponentProps) => {
   const { t } = useTranslation('crud');
   const id = useId();
 
-  // Convert to Combobox format
   const comboboxOptions = useMemo(() => {
     return options.map((opt) => ({
       value: opt.id,

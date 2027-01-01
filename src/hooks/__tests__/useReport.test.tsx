@@ -5,11 +5,7 @@ import type { ReactNode } from 'react';
 import * as v from 'valibot';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-// Rule: a view is a report. It loads each time it is shown, reloads after a confirmed
-// write made while shown, is never kept across visits and never shares the CRUD cache key.
 
-// The real CrudService reads through a fake adapter (the configured `crud` provider):
-// the report flag must reach `adapter.query`.
 const { readSpy, adapter } = vi.hoisted(() => {
   /** A read's answer. */
   type Page = { items: Record<string, unknown>[]; total?: number; hasMore?: boolean; lastVisible?: string | null };
@@ -130,7 +126,6 @@ describe('useReport', () => {
     expect(keys).toHaveLength(2);
     expect(keys.map((k) => k[2]).sort()).toEqual(['available,product_id', 'on_hand,product_id']);
     expect(readSpy).toHaveBeenCalledTimes(2);
-    // `['report', view]` still prefixes both (invalidation by view).
     expect(
       queryClient.getQueryCache().findAll({ queryKey: ['report', 'stock_availability'] })
     ).toHaveLength(2);
@@ -196,7 +191,6 @@ describe('useReport', () => {
       await waitFor(() => expect(result.current.rows).toEqual(days(90, 2)));
       expect(result.current.total).toBe(5);
       rerender({ page: 2 });
-      // the next page loads as the lists' do: no rows, loading (skeleton rows)
       expect(result.current.loading).toBe(true);
       await waitFor(() => expect(result.current.rows).toEqual(days(88, 2)));
       expect(reads()).toEqual([
@@ -219,7 +213,6 @@ describe('useReport', () => {
     });
 
     it("'server': other query options start again from page 1", async () => {
-      // page 2 first: pages 1 and 2 in one read, page 2 shown
       readSpy.mockResolvedValueOnce({ items: days(90, 4), total: 4, lastVisible: 'd87' });
       readSpy.mockResolvedValueOnce({ items: days(90, 2), total: 4, lastVisible: 'd89' });
       const { result, rerender } = renderHook(
@@ -238,6 +231,20 @@ describe('useReport', () => {
       rerender({ page: 1, zone: 'B' });
       await waitFor(() => expect(readSpy).toHaveBeenCalledTimes(2));
       expect(reads()[1]).toEqual({ orderBy, where: [{ field: 'zone', operator: '==', value: 'B' }], limit: 2, count: true });
+    });
+
+    it("'server': another page size forgets the cursors of the old one", async () => {
+      readSpy.mockResolvedValueOnce({ items: days(90, 2), total: 9, lastVisible: 'd89' });
+      readSpy.mockResolvedValueOnce({ items: days(90, 6), total: 9, lastVisible: 'd85' });
+      const { result, rerender } = renderHook(
+        ({ page, pageSize }) =>
+          useReport('daily', { schema, queryOptions: { orderBy }, pagination: 'server', page, pageSize }),
+        { wrapper, initialProps: { page: 1, pageSize: 2 } }
+      );
+      await waitFor(() => expect(result.current.rows).toHaveLength(2));
+      rerender({ page: 2, pageSize: 3 });
+      await waitFor(() => expect(result.current.rows).toEqual(days(87, 3)));
+      expect(reads()[1]).toEqual({ orderBy, limit: 6, count: true });
     });
 
     it('refuses server pages without an orderBy (a view has no key to page on)', () => {

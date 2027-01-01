@@ -1,5 +1,3 @@
-// packages/features/crud/src/hooks/__tests__/useFieldConditions.scope.test.ts
-
 import { renderHook } from '@testing-library/react';
 import { useForm } from 'react-hook-form';
 import { describe, expect, it } from 'vitest';
@@ -7,8 +5,6 @@ import { describe, expect, it } from 'vitest';
 import type { RenderableField } from '../../forms/utils/getFieldsForOperation';
 import { useFieldConditions } from '../useFieldConditions';
 
-// Fields of a 1:1 extension (`scope`) evaluate their conditions on the
-// extension's values (`values.offer`), not on the record's.
 
 const offerPrice: RenderableField = {
   name: 'offer.price',

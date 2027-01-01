@@ -1,5 +1,3 @@
-// packages/features/crud/src/forms/hooks/__tests__/useEntityForm.session.test.ts
-
 /**
  * @fileoverview Characterization of the form session through the hook's public API
  * @description Behaviours not locked elsewhere: resetForm, the submit lock and its
@@ -13,14 +11,14 @@
  * @author AMBROISE PARK Consulting
  */
 
+import { draftAcknowledgementEntity as entity } from '@dndev/test-entities';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import { useController } from 'react-hook-form';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { useFormStore } from '../../../stores';
-import { useController } from 'react-hook-form';
-import { useEntityForm } from '../useEntityForm';
-import { draftAcknowledgementEntity as entity } from '@dndev/test-entities';
 import { callerAs } from '../../../__tests__/fixtures/callers';
+import { useFormStore } from '../../../stores';
+import { useEntityForm } from '../useEntityForm';
 
 vi.mock('@donotdev/components', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@donotdev/components')>()),
@@ -92,7 +90,6 @@ describe('useEntityForm isDirty', () => {
   it('a displayed key the record does not hold is no edit: typed back or reset, nothing is unsaved', async () => {
     const { result } = renderHook(() => {
       const form = useEntityForm(entity, { caller: callerAs('user'), operation: 'edit', formId, defaultValues: stored });
-      // A control on a nested key without a stored value (a translation), as a page renders it.
       useController({ name: 'titleI18n.en' as 'title', control: form.control });
       const title = useController({ name: 'title', control: form.control });
       return { form, title };

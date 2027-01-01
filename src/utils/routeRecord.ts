@@ -1,5 +1,3 @@
-// packages/features/crud/src/utils/routeRecord.ts
-
 /**
  * @fileoverview Whether the current URL is a record's page
  * @description The route of the current URL (route manifest, `_DNDEV_CONFIG_.routes`,

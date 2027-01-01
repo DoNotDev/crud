@@ -1,5 +1,3 @@
-// packages/features/crud/src/utils/__tests__/mergeWithOptimistic.test.ts
-
 /**
  * @fileoverview Tests for mergeWithOptimistic
  * @description Unit tests for merging query data with optimistic operations.
@@ -85,7 +83,7 @@ describe('mergeWithOptimistic', () => {
       'temp-x': meta('add', { id: 'temp-x', name: 'X' }, 'temp-x'),
     };
     const result = mergeWithOptimistic(queryData, optimistic);
-    expect(result).toHaveLength(3); // 1 kept, 2 deleted, 3 updated, 1 added
+    expect(result).toHaveLength(3);
     expect(result[0]).toEqual({ id: '1', name: 'Alice' });
     expect(result[1]).toEqual({ id: '3', name: 'Caroline' });
     expect(result[2]).toEqual({ id: 'temp-x', name: 'X' });

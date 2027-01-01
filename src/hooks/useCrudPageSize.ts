@@ -1,5 +1,3 @@
-// packages/features/crud/src/hooks/useCrudPageSize.ts
-
 /**
  * @fileoverview useCrudPageSize Hook - Persistent Page Size per Collection
  * @description Stores items-per-page preference in CrudStore so it survives navigation.

@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/components/form/fields/TextFieldComponent.tsx
 
 /**
  * @fileoverview Text Field Component
@@ -20,6 +19,8 @@ import {
   fieldMessageAria,
   Stack,
 } from '@donotdev/components';
+
+import { CharCount } from './internal/CharCount';
 
 /**
  * Browser autofill token per input type (HTML `autocomplete`), so the browser
@@ -107,20 +108,12 @@ function TextFieldComponent({
   const id = useId();
 
   const hasError = !!error;
-  // charCount is only accurate in controlled mode (value prop provided).
-  // In uncontrolled mode (react-hook-form register), value is always '' here;
-  // showCharCount will render 0/maxLength. Avoid using showCharCount uncontrolled.
-  const charCount = value.length;
-  const isNearLimit = maxLength && charCount > maxLength * 0.8;
-  const isOverLimit = maxLength && charCount > maxLength;
 
-  // Exclude non-DOM props before spreading to native element
   const { children: _children, ...inputProps } = props;
   const autoComplete = AUTOCOMPLETE_BY_TYPE[type];
 
   return (
     <Stack gap="tight">
-      {/* Input with native floating label support */}
       <Input
         ref={ref}
         id={id}
@@ -144,22 +137,8 @@ function TextFieldComponent({
         {...inputProps}
       />
 
-      {/* Character Count */}
       {showCharCount && maxLength && (
-        <div
-          id={`${id}-count`}
-          style={{
-            fontSize: 'var(--font-size-xs)',
-            textAlign: 'right',
-            color: isOverLimit
-              ? 'var(--destructive)'
-              : isNearLimit
-                ? 'var(--warning)'
-                : 'var(--muted-foreground)',
-          }}
-        >
-          {charCount}/{maxLength}
-        </div>
+        <CharCount id={`${id}-count`} count={value.length} max={maxLength} />
       )}
 
       <FieldMessage

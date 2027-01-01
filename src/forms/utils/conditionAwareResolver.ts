@@ -74,7 +74,6 @@ export function createConditionAwareResolver<
   t: ErrorTranslate,
   base?: Readonly<Record<string, unknown>> | null
 ): Resolver<T, unknown, TOutput> {
-  // The entity reduced to the fields the form writes (the update schema keeps `id`).
   const formEntity: AnyEntity = {
     ...entity,
     fields: Object.fromEntries(
@@ -83,7 +82,6 @@ export function createConditionAwareResolver<
   };
   const writeSchemas = createSchemas(formEntity);
   const descriptor = describeEntity(writer.rules);
-  // Keep only the latest projection, rather than caching every condition combination.
   let previousKey: string | undefined;
   let projection: (typeof writeSchemas)[keyof typeof writeSchemas];
   let validated: typeof projection | undefined;
@@ -97,7 +95,6 @@ export function createConditionAwareResolver<
     if (operation === 'edit') {
       const check = updateCheck(withStatus, base);
       schemaOperation = check.schemaKey;
-      // Rule 2: a plain update checks only what differs from the base row.
       if (check.schemaKey === 'update' && !check.whole) {
         changed = Object.keys(formEntity.fields).filter((name) =>
           [name, i18nFieldName(name)].some(
@@ -112,7 +109,6 @@ export function createConditionAwareResolver<
     }
     const key = JSON.stringify([schemaOperation, states, changed]);
     if (key !== previousKey) {
-      // Generated write entries are the eligibility SSOT, including companions.
       const writeSchema = writeSchemas[schemaOperation];
       if (!('entries' in writeSchema) || typeof writeSchema.entries !== 'object' || writeSchema.entries === null) {
         throw new Error('Expected an object write schema');
@@ -123,7 +119,6 @@ export function createConditionAwareResolver<
           ? [name, i18nFieldName(name)].filter((candidate) => eligible.has(candidate))
           : [name]);
       const fields = { ...formEntity.fields };
-      // A plain edit validates only the changed fields (the others are the stored values).
       if (changed) {
         for (const name of Object.keys(fields)) if (!changed.includes(name)) delete fields[name];
       }
@@ -142,7 +137,6 @@ export function createConditionAwareResolver<
       projection = createSchemas({ ...formEntity, fields })[schemaOperation];
       previousKey = key;
     }
-    // Rule 9: the required fields this caller may write (drafts demand none).
     const schema = schemaOperation === 'draft'
       ? projection
       : writeSchemasFor(
@@ -153,13 +147,10 @@ export function createConditionAwareResolver<
             : { op: 'update', caller: writer.caller, values: withStatus, stored: base }
         )[schemaOperation]!;
     if (schema !== validated) {
-      // createSchemas erases the entity output to unknown; this projection still
-      // describes TOutput, with intentionally unparsed inactive values restored below.
       type FormSchema = Parameters<typeof valibotResolver<T, unknown, TOutput>>[0];
       resolver = valibotResolver(schema as FormSchema);
       validated = schema;
     }
-    // Snapshot before yielding: another validation may replace the projection.
     const retained = Object.fromEntries(retainedNames
       .filter((name) => Object.hasOwn(values, name))
       .map((name) => [name, values[name]]));
@@ -168,9 +159,6 @@ export function createConditionAwareResolver<
       const errors: FieldErrors<T> = translateFieldErrors(result.errors, values, formEntity, t);
       return { values: {}, errors };
     }
-    // The projection plus eligible inactive fields has the output's TOutput shape;
-    // RHF's error union does not narrow from the empty-errors check above.
-    // Unchanged fields of a plain edit pass through as they are (stored values).
     const unchecked = changed
       ? Object.fromEntries(Object.entries(values).filter(([name]) => written.has(name)))
       : {};

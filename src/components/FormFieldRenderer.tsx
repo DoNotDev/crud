@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/components/FormFieldRenderer.tsx
 
 /**
  * @fileoverview FormFieldRenderer component
@@ -19,16 +18,14 @@ import { handleError } from '@donotdev/core';
 import type { EntityField, FieldType, ValueTypeForField } from '@donotdev/core';
 
 import { getFieldRegistry } from '../FieldRegistry';
-import { fieldEditorPlaceholderStyle } from '../lazyFieldEditors';
 import { getMetadataRegistry } from '../fieldTypeRegistry';
+import { fieldEditorPlaceholderStyle } from '../lazyFieldEditors';
 import type { ControlledFieldProps } from './controlled';
 
-// Base props shared between controlled and uncontrolled modes
 interface FormFieldRendererBaseProps<T extends FieldType = FieldType> {
   name: string;
   config: EntityField<T>;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: t prop signature shared by field components; narrowing it is a breaking change for callers
-  t: (key: string, options?: Record<string, any>) => string;
+  t: (key: string, options?: Record<string, unknown>) => string;
   /**
    * Offer only these values of the field's declared `validation.options`, in this order
    * (select, multiselect, radio, combobox). For a form that lets the user pick a subset,
@@ -142,13 +139,9 @@ export function FormFieldRenderer<
       }
     };
 
-  // Ensure builtin field types are registered (lazy init — safe at render time,
-  // unsafe at module level because evaluation order isn't guaranteed).
   getMetadataRegistry();
   const registry = getFieldRegistry();
 
-  // Every built-in editor and adapter is lazy (lazyFieldEditors): hold its slot, at its own
-  // height, while it loads. No fallback shows once a form has preloaded its editors.
   const inSlot = (element: ReactElement): ReactElement => (
     <Suspense
       fallback={<Skeleton style={fieldEditorPlaceholderStyle(fieldConfig)} />}
@@ -162,8 +155,6 @@ export function FormFieldRenderer<
       `FormFieldRenderer: field "${name}" has type "${config.type}", which has no registered component. Call registerFieldType({ type: '${config.type}', ... }) at app startup.`
     );
 
-  // Action buttons (submit/reset) are not form fields: no value, no RHF binding
-  // (binding them causes "Maximum update depth exceeded").
   if (config.type === 'submit' || config.type === 'reset') {
     const Button = registry.getUncontrolledComponent(config.type);
     if (!Button) throw unregistered();
@@ -180,7 +171,6 @@ export function FormFieldRenderer<
     );
   }
 
-  // Controlled mode (react-hook-form)
   if (props.control) {
     const fieldSpecific = config.options?.fieldSpecific as
       | Record<string, unknown>
@@ -203,7 +193,6 @@ export function FormFieldRenderer<
     return inSlot(<Component {...controlledProps} />);
   }
 
-  // Uncontrolled mode: the caller owns value / onChange
   const { value, onChange, error } = props;
   const Component = registry.getUncontrolledComponent(config.type);
   if (!Component) throw unregistered();

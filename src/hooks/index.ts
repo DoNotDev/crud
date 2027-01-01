@@ -1,8 +1,5 @@
-// packages/features/crud/src/hooks/index.ts
-
 export { useFileUpload } from './useFileUpload';
 export type { FileMetadata, UseFileUploadOptions } from './useFileUpload';
-// Re-export FileEntry from store (canonical type, FileMetadata is alias)
 export type { FileEntry } from '../stores/UploadStore';
 
 export { useEntityFavorites } from './useEntityFavorites';

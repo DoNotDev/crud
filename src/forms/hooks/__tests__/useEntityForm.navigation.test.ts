@@ -1,15 +1,13 @@
-// packages/features/crud/src/forms/hooks/__tests__/useEntityForm.navigation.test.ts
-
+import { leaveOnSaveEntity as entity } from '@dndev/test-entities';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { createElement, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 
+import { callerAs } from '../../../__tests__/fixtures/callers';
 import { useFormStore } from '../../../stores';
 import { FormNavigationProvider, type FormNavigation } from '../../FormNavigation';
 import { useEntityForm } from '../useEntityForm';
-import { leaveOnSaveEntity as entity } from '@dndev/test-entities';
-import { callerAs } from '../../../__tests__/fixtures/callers';
 
 vi.mock('@donotdev/components', async (importOriginal) => ({
   ...await importOriginal<typeof import('@donotdev/components')>(),
@@ -78,7 +76,6 @@ describe('useEntityForm leave on save', () => {
       await expect(result.current.handleSubmit(async () => { throw thrown; })()).rejects.toThrow('rejected');
     });
     expect(navigate.mock.calls).toEqual([['/routines'], ['/routines/abc']]);
-    // The page it returns to can show the detailed error, not only the message.
     expect(useFormStore.getState().forms['leave-on-save']).toMatchObject({ error: 'rejected', errorCause: thrown });
   });
 
@@ -127,7 +124,6 @@ describe('useEntityForm leave on save', () => {
 
   it('does not navigate when validation fails', async () => {
     const { value, navigate } = router();
-    // Create validates required fields (edit validates a partial update).
     const { result } = mount(undefined, value, 'create');
     const submit = vi.fn();
     await act(async () => { await result.current.handleSubmit(submit)(); });

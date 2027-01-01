@@ -1,5 +1,3 @@
-// packages/features/crud/src/__tests__/useCrudList.translate.test.tsx
-
 /**
  * @fileoverview useCrudList / useCrudCardList — `translate` option
  * @description Regression: both hooks built the options of `useBaseCrudList` without
@@ -11,16 +9,13 @@
  * @author AMBROISE PARK Consulting
  */
 
+import { carEntity } from '@dndev/test-entities';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-import { carEntity } from '@dndev/test-entities';
 
-// -----------------------------------------------------------------------------
-// Hoisted state — fake service, test-controlled environment.
-// -----------------------------------------------------------------------------
 
 const { fakeService, env } = vi.hoisted(() => {
   const fakeService = {
@@ -60,7 +55,6 @@ vi.mock('@donotdev/core', async () => {
   };
 });
 
-// List processing reads filter types from the registry; this test filters nothing.
 vi.mock('../fieldTypeRegistry', () => ({
   getFilterType: () => undefined,
   isFilterable: () => false,
@@ -91,9 +85,6 @@ vi.mock('../hooks/useCrudFilters', () => ({
   useCrudFilters: () => ({ filters: {} }),
 }));
 
-// -----------------------------------------------------------------------------
-// Subjects — imported after mocks register.
-// -----------------------------------------------------------------------------
 
 import { useCrudCardList } from '../useCrudCardList';
 import { useCrudList } from '../useCrudList';

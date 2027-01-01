@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/utils/uploadValidation.ts
 
 /**
  * @fileoverview Upload Validation Utilities
@@ -32,7 +31,6 @@ export function isStorageUrl(url: string): boolean {
 export function validatePicture(picture: Picture): boolean {
   if (!picture || typeof picture !== 'object') return false;
   if (!isStorageUrl(picture.fullUrl)) return false;
-  // thumbUrl is optional — only validate it when it is a non-empty string
   if (picture.thumbUrl && !isStorageUrl(picture.thumbUrl)) return false;
   return true;
 }
@@ -52,7 +50,6 @@ export function checkForBlobUrls(data: unknown, path = ''): string[] {
   }
 
   if (typeof data === 'string') {
-    // Check if it's a blob URL
     if (data.startsWith('blob:')) {
       blobUrls.push(path || 'root');
     }
@@ -69,11 +66,8 @@ export function checkForBlobUrls(data: unknown, path = ''): string[] {
       blobUrls.push(...checkForBlobUrls(item, itemPath));
     });
   } else {
-    // At this point data is a non-null, non-array object.
-    // Cast to Record<string, unknown> for safe property access.
     const obj = data as Record<string, unknown>;
 
-    // Check if it's a Picture object
     if (obj['fullUrl'] !== undefined && obj['thumbUrl'] !== undefined) {
       const fullUrl = obj['fullUrl'];
       const thumbUrl = obj['thumbUrl'];
@@ -88,7 +82,6 @@ export function checkForBlobUrls(data: unknown, path = ''): string[] {
         );
       }
     } else {
-      // Recursively check nested objects
       Object.entries(obj).forEach(([key, value]) => {
         const newPath = path ? `${path}.${key}` : key;
         blobUrls.push(...checkForBlobUrls(value, newPath));

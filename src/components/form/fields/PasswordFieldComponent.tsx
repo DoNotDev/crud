@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/components/form/fields/PasswordFieldComponent.tsx
 
 /**
  * @fileoverview Password Field Component
@@ -15,7 +14,6 @@ import type { ChangeEvent, ComponentProps, ComponentType } from 'react';
 
 import {
   PasswordInput,
-  cn,
   Stack,
   FieldMessage,
   fieldMessageAria,
@@ -63,7 +61,6 @@ const PasswordFieldComponent: ComponentType<PasswordFieldComponentProps> = ({
 
   return (
     <Stack gap="tight">
-      {/* PasswordInput with native floating label support */}
       <PasswordInput
         id={id}
         value={value ?? ''}

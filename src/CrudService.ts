@@ -1,5 +1,3 @@
-// packages/features/crud/src/CrudService.ts
-
 /**
  * @fileoverview CrudService - Complete CRUD Orchestrator with Caching
  * @description Complete CRUD orchestrator with TanStack Query as single source of truth.
@@ -19,8 +17,9 @@
  * - `CrudService.internal.ts`    ← toast/audit/resilience/init helpers
  * - `CrudService.cache.ts`       ← TanStack cache read/update helpers
  * - `CrudService.queries.ts`     ← get / query / *QueryOptions impls
+ * - `CrudService.write.ts`       ← the steps every single-row write shares (`runWrite`)
  * - `CrudService.mutations.ts`   ← set / update / delete / add impls
- * - `CrudService.optimistic.ts`  ← *Optimistic impls
+ * - `CrudService.optimistic.ts`  ← *Optimistic impls (the same writes, marked pending)
  * - `CrudService.subscriptions.ts` ← subscribe / subscribeToCollection impls
  *
  * **Responsibilities:**
@@ -46,7 +45,7 @@
  * 1. Store optimisticData + originalData in CrudStore
  * 2. mergeWithOptimistic shows optimisticData instantly
  * 3. On success: update TanStack cache, then remove optimistic flag
- * 4. On error: restore originalData to cache, then remove optimistic flag
+ * 4. On error: remove the optimistic flag; the caches never held the refused values
  *
  * **Key:** Cache updated BEFORE flag removed = no race condition
  *
@@ -111,7 +110,6 @@ import type {
   MutationOptions,
 } from './types';
 
-// Re-export CacheOptions for external use (QueryOptions is exported from @donotdev/core)
 export type { CacheOptions };
 
 /**
@@ -150,10 +148,6 @@ export class CrudService implements CrudServiceInternal {
    * @internal
    */
   _inflightMutations = new Map<string, Promise<unknown>>();
-
-  // ===================================================================
-  // Initialization
-  // ===================================================================
 
   setStore(store: CrudStoreApi): void {
     this.store = store;
@@ -215,10 +209,6 @@ export class CrudService implements CrudServiceInternal {
   bindRequestAccessToken(client: object, accessToken: string): boolean {
     return bindRequestAccessTokenImpl(this, client, accessToken);
   }
-
-  // ===================================================================
-  // TanStack Query Management (Lazy Loaded)
-  // ===================================================================
 
   /**
    * Get shared QueryClient instance from @donotdev/core.
@@ -336,10 +326,6 @@ export class CrudService implements CrudServiceInternal {
     updateListCaches(this, collection, row.id, row, operation);
   }
 
-  // ===================================================================
-  // Read Operations (with Caching)
-  // ===================================================================
-
   get<T>(
     collection: string,
     id: string,
@@ -365,10 +351,6 @@ export class CrudService implements CrudServiceInternal {
       schemaType
     );
   }
-
-  // ===================================================================
-  // Write Operations (with Optimistic + Cache Updates)
-  // ===================================================================
 
   set<T>(
     collection: string,
@@ -448,10 +430,6 @@ export class CrudService implements CrudServiceInternal {
     return bulkImpl<T>(this, collection, ops, schemas, options);
   }
 
-  // ===================================================================
-  // Subscriptions (with Cache Sync)
-  // ===================================================================
-
   subscribe<T>(
     collection: string,
     id: string,
@@ -475,10 +453,6 @@ export class CrudService implements CrudServiceInternal {
       schema
     );
   }
-
-  // ===================================================================
-  // Optimistic Operations (with Cache Sync)
-  // ===================================================================
 
   addOptimistic<T extends { id?: string }>(
     collection: string,

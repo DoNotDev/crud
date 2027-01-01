@@ -1,5 +1,3 @@
-// packages/features/crud/src/utils/__tests__/imageProcessingWebp.test.ts
-
 /**
  * @fileoverview processImage writes real WebP bytes (Safari regression)
  * @description Safari's `canvas.toBlob('image/webp')` returns PNG; uploads then stored PNG
@@ -45,6 +43,8 @@ function fakeCanvas() {
     fillStyle: '',
     fillRect: () => {},
     drawImage: () => {},
+    translate: () => {},
+    rotate: () => {},
     getImageData: (_x: number, _y: number, width: number, height: number) => {
       const data = new Uint8ClampedArray(width * height * 4);
       for (let i = 0; i < data.length; i += 4) {
@@ -70,8 +70,6 @@ function photo(): File {
 }
 
 beforeAll(async () => {
-  // The browser fetches the .wasm next to the encoder; Node has no fetch for file URLs,
-  // so the test hands the same compiled module to the encoder's own init().
   const require = createRequire(import.meta.url);
   const wasm = readFileSync(
     require.resolve('@jsquash/webp/codec/enc/webp_enc_simd.wasm')
@@ -107,6 +105,15 @@ describe('processImage WebP output', () => {
         true
       );
     }
+  });
+
+  it('a quarter turn swaps the sides; a full turn changes nothing', async () => {
+    stubBrowser();
+    const turned = await processImage(photo(), { rotation: 90 });
+    expect([turned.width, turned.height]).toEqual([300, 400]);
+
+    const full = await processImage(photo(), { rotation: 360 });
+    expect([full.width, full.height]).toEqual([400, 300]);
   });
 
   it('passes quality on the encoder scale (0-100)', async () => {

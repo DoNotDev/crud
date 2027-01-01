@@ -1,5 +1,3 @@
-// packages/features/crud/src/CrudService.writeRules.ts
-
 /**
  * @fileoverview Client side of the CRUD rules
  * @description What every client write site (`add` / `set` / `update` / `remove`, `bulk`)
@@ -45,7 +43,6 @@ import { getImpl } from './CrudService.queries';
 import type { CrudServiceInternal } from './types';
 
 const schemasByEntity = new WeakMap<AnyEntity, OperationSchemas>();
-
 
 /** The entity `defineEntity()` registered for the collection, or a throw. */
 function entityOf(collection: string): AnyEntity {
@@ -98,8 +95,8 @@ export function entitySchemasOf(collection: string): OperationSchemas {
  * @author AMBROISE PARK Consulting
  */
 export async function writeCallerOf(self: CrudServiceInternal): Promise<Caller> {
-  await ensureAdapter(self);
-  return (await self.adapter?.caller?.()) ?? guestCaller();
+  const adapter = await ensureAdapter(self);
+  return (await adapter.caller?.()) ?? guestCaller();
 }
 
 /**

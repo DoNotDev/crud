@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/form/fields/TimestampFieldComponent.tsx
-
 /**
  * @fileoverview TimestampFieldComponent
  * @description Timestamp field component for form inputs
@@ -47,13 +45,11 @@ const TimestampFieldComponent: ComponentType<TimestampFieldComponentProps> = ({
   const handleChange = (newDateString: string | null) => {
     if (newDateString) {
       const date = new Date(newDateString);
-      // Create a synthetic event with the date value
       const syntheticEvent = {
         target: { value: date.toISOString() },
       } as ChangeEvent<HTMLInputElement>;
       onChange(syntheticEvent);
     } else {
-      // Create a synthetic event with null value
       const syntheticEvent = {
         target: { value: '' },
       } as ChangeEvent<HTMLInputElement>;

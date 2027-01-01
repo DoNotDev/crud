@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/uncontrolledFieldAdapters.tsx
 
 /**
  * @fileoverview Built-in uncontrolled field adapters

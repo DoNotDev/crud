@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/form/index.ts
-
 /**
  * @fileoverview Form components barrel export
  * @description Re-exports all form-related components

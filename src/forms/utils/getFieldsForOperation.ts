@@ -1,5 +1,3 @@
-// packages/features/crud/src/forms/utils/getFieldsForOperation.ts
-
 /**
  * @fileoverview Field filtering utility
  * @description Filters entity fields based on operation type, visibility, and caller.
@@ -172,19 +170,14 @@ export function getFieldsForOperation(
     const descriptor = descriptors[fieldName]!;
     const visibility = descriptor.visibleAt;
 
-    // Use unified visibility check (same as EntityDisplayRenderer)
     if (!isFieldVisible(visibility, caller, row, context)) continue;
 
-    // Create mode: technical fields are set by the backend
     if (operation === 'create' && visibility === 'technical') continue;
 
-    // Never written: only technical fields are shown (read-only, edit mode)
     if (descriptor.write === 'never' && visibility !== 'technical') continue;
 
-    // Embeddings (`vector`): written by app code, never shown in a form
     if (descriptor.value.kind === 'vector') continue;
 
-    // Edit mode: only show fields that exist in availableFields (backend filtered)
     if (
       operation === 'edit' &&
       availableFields &&

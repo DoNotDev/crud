@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/components/FormLayout.tsx
 
 /**
  * @fileoverview FormLayout component
@@ -10,8 +9,13 @@
  * @author AMBROISE PARK Consulting
  */
 
-import { useState } from 'react';
-import type { FormEventHandler, ReactNode, FormEvent } from 'react';
+import { useId, useState } from 'react';
+import type {
+  CSSProperties,
+  FormEvent,
+  FormEventHandler,
+  ReactNode,
+} from 'react';
 import { FormProvider } from 'react-hook-form';
 import type { UseFormReturn, FieldValues } from 'react-hook-form';
 
@@ -23,6 +27,23 @@ import {
   Grid,
 } from '@donotdev/components';
 import { useTranslation } from '@donotdev/core';
+
+const SURFACE_STYLE: CSSProperties = { padding: 'var(--gap-lg)' };
+
+const TITLE_STYLE: CSSProperties = {
+  fontSize: 'var(--font-size-2xl)',
+  fontWeight: 600,
+  color: 'var(--foreground)',
+};
+
+const DESCRIPTION_STYLE: CSSProperties = { color: 'var(--muted-foreground)' };
+
+const ACTIONS_STYLE: CSSProperties = {
+  paddingTop: 'var(--gap-md)',
+  borderTop: '1px solid var(--border)',
+};
+
+const SUBMIT_STYLE: CSSProperties = { minWidth: '120px' };
 
 /** Props for {@link FormLayout}, wraps a form with submit button, loading state, and layout grid. */
 export interface FormDnDevLayoutProps<T extends FieldValues> {
@@ -82,6 +103,7 @@ const FormLayout = <T extends FieldValues>({
   description,
 }: FormDnDevLayoutProps<T>) => {
   const { t } = useTranslation('crud');
+  const titleId = useId();
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const defaultSubmitText = submitText || t('form.submit');
@@ -96,61 +118,38 @@ const FormLayout = <T extends FieldValues>({
     }
   };
 
-  const gridCols = {
-    1: 'dndev-grid-cols-1',
-    2: 'dndev-grid-cols-1 dndev-md:grid-cols-2',
-    3: 'dndev-grid-cols-1 dndev-md:grid-cols-2 dndev-md:grid-cols-3',
-    4: 'dndev-grid-cols-1 dndev-md:grid-cols-2 dndev-md:grid-cols-4',
-  };
-
-  const variantStyles = {
-    default: 'dndev-surface',
-    card: 'dndev-surface',
-    minimal: '',
-  };
-
   return (
     <FormProvider {...formMethods}>
       <form
         onSubmit={handleSubmit}
-        className={cn('dndev-mx-auto', variantStyles[variant])}
-        style={variant !== 'minimal' ? { padding: 'var(--gap-lg)' } : undefined}
+        className={cn('dndev-mx-auto', variant !== 'minimal' && 'dndev-surface')}
+        style={variant !== 'minimal' ? SURFACE_STYLE : undefined}
         role="form"
-        aria-labelledby="form-title"
+        aria-labelledby={titleId}
         noValidate
       >
         <Stack gap="large">
-          {/* Header */}
           <Stack gap="tight">
             <h2
-              id="form-title"
-              style={{
-                fontSize: 'var(--font-size-2xl)',
-                fontWeight: 600,
-                color: 'var(--foreground)',
-              }}
+              id={titleId}
+              style={TITLE_STYLE}
             >
               {title}
             </h2>
             {description && (
-              <p style={{ color: 'var(--muted-foreground)' }}>{description}</p>
+              <p style={DESCRIPTION_STYLE}>{description}</p>
             )}
           </Stack>
 
-          {/* Form Fields */}
           <Grid cols={columns} className="dndev-w-full dndev-min-w-0">
             {children}
           </Grid>
 
-          {/* Action Buttons */}
           <Stack
             direction="row"
             align="center"
             justify="end"
-            style={{
-              paddingTop: 'var(--gap-md)',
-              borderTop: '1px solid var(--border)',
-            }}
+            style={ACTIONS_STYLE}
           >
             {showCancel && (
               <Button
@@ -170,7 +169,7 @@ const FormLayout = <T extends FieldValues>({
               loadingText={
                 isSubmitting ? t('form.submitting') : t('form.loading')
               }
-              style={{ minWidth: '120px' }}
+              style={SUBMIT_STYLE}
             >
               {defaultSubmitText}
             </Button>

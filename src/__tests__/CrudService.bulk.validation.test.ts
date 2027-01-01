@@ -1,5 +1,3 @@
-// packages/features/crud/src/__tests__/CrudService.bulk.validation.test.ts
-
 /**
  * @fileoverview CrudService.bulk() — update patch validation
  * @description Regression: `bulk()` sent update patches unvalidated. Each patch is
@@ -14,7 +12,6 @@
  * @author AMBROISE PARK Consulting
  */
 
-import * as v from 'valibot';
 import { describe, it, expect, vi } from 'vitest';
 
 import { createSchemas } from '@donotdev/core';
@@ -24,10 +21,8 @@ vi.mock('@donotdev/components', () => ({ toast: vi.fn() }));
 
 vi.mock('../CrudService.cache.js', () => ({
   updateListCaches: vi.fn(),
-  getItemFromListCache: vi.fn(),
   checkUniquenessFromCache: vi.fn(() => null),
   updateGetCache: vi.fn(),
-  // The cached row: the document cache of the test's query client.
   findCachedRow: vi.fn(
     (queryClient: { getQueryData: (key: unknown[]) => unknown }, collection: string, id: string) =>
       queryClient.getQueryData(['crud', collection, 'get', id]) ?? null
@@ -37,6 +32,7 @@ vi.mock('../CrudService.cache.js', () => ({
 
 import type { CrudService } from '../CrudService';
 import { bulkImpl } from '../CrudService.bulk';
+
 import { uppercaseCodeEntity as probe } from '@dndev/test-entities';
 
 type Row = Record<string, unknown>;

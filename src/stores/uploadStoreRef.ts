@@ -1,5 +1,3 @@
-// packages/features/crud/src/stores/uploadStoreRef.ts
-
 /**
  * @fileoverview Upload store, once loaded
  * @description Forms reach the upload store only through this reference, so a form

@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/hooks/useExtensionRows.ts
 
 /**
  * @fileoverview useExtensionRows hook (internal)
@@ -22,10 +21,10 @@ import type { dndevSchema } from '@donotdev/core';
 
 import { extensionQueryKey, extensionWhere } from '../CrudService.cache';
 import { useCrudStore } from '../CrudStore';
-import type { OptimisticMeta } from '../types';
-import { EMPTY_OPTIMISTIC, getCrudServiceInstance } from '../useCrud';
 import { EXTENSION_IN_CHUNK } from '../forms/extend';
 import type { ResolvedExtension } from '../forms/extend';
+import type { OptimisticMeta } from '../types';
+import { EMPTY_OPTIMISTIC, getCrudServiceInstance } from '../useCrud';
 import { mergeWithOptimistic } from '../utils/mergeWithOptimistic';
 import { injectScopeFilter } from '../utils/scopeUtils';
 
@@ -80,7 +79,6 @@ function useOneExtension(
           service.query<Row>(
             collection,
             injectScopeFilter(
-              // The record's row among several (`extend.where`).
               { where: extensionWhere(ext.field, ext.where, chunk) },
               ext.entity.scope
             ),
@@ -101,7 +99,6 @@ function useOneExtension(
     active ? optimistic : NO_OPTIMISTIC
   )) {
     const recordId = row[ext.field];
-    // Optimistic rows are not filtered by the query: keep the record's row only.
     const matches = Object.entries(ext.where).every(([field, value]) => row[field] === value);
     if (typeof recordId === 'string' && wanted.has(recordId) && matches) {
       byRecord.set(recordId, row);
@@ -136,8 +133,6 @@ export function useExtensionRows(
   }
   const result: Record<string, ExtensionRows> = {};
   for (const ext of extensions) {
-    // Same keys on every render (checked above): a stable hook order.
-    // eslint-disable-next-line react-hooks/rules-of-hooks -- why: fixed-length list, enforced above
     result[ext.key] = useOneExtension(ext, ids, enabled);
   }
   return result;

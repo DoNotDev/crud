@@ -1,5 +1,3 @@
-// packages/features/crud/src/hooks/useCallerOption.ts
-
 /**
  * @fileoverview The caller a CRUD hook was given, stable
  * @description Forms and child-row grids take `caller` as an option (`useCaller()` in
@@ -31,6 +29,6 @@ const GUEST: Caller = guestCaller();
  */
 export function useCallerOption(caller: Caller | undefined): Caller {
   const signature = caller === undefined ? '' : JSON.stringify(caller);
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- why: the signature identifies the caller's content
+   
   return useMemo(() => caller ?? GUEST, [signature]);
 }

@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/form/fields/NumberFieldComponent.tsx
-
 /**
  * @fileoverview Number Field Component
  * @description Renders a number input field with validation and formatting. Form field component for number inputs in CRUD forms.
@@ -9,8 +7,8 @@
  * @author AMBROISE PARK Consulting
  */
 
-import { useState, useEffect, useCallback, useId } from 'react';
-import type { ChangeEvent, ComponentType } from 'react';
+import { useId } from 'react';
+import type { ChangeEvent, ComponentType, FocusEvent } from 'react';
 
 import {
   Input,
@@ -19,7 +17,41 @@ import {
   FieldMessage,
   fieldMessageAria,
 } from '@donotdev/components';
-import { useTranslation } from '@donotdev/core';
+import { numberFormat, useTranslation } from '@donotdev/core';
+
+import { useNumberDraft } from './internal/useNumberDraft';
+import { valueEvent } from './internal/valueEvent';
+
+type NumberMask = 'currency' | 'mileage' | 'number';
+
+function formatMasked(value: number, mask: NumberMask, locale: string): string {
+  if (mask === 'currency') {
+    return numberFormat(locale, {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(value);
+  }
+  if (mask === 'mileage') return numberFormat(locale).format(Math.round(value));
+  return String(value);
+}
+
+/** The number typed with the locale's separators, or null. */
+function parseLocaleNumber(typed: string, locale: string): number | null {
+  const parts = numberFormat(locale).formatToParts(12345.6);
+  const separator = (type: 'group' | 'decimal') =>
+    parts.find((part) => part.type === type)?.value;
+  const group = separator('group');
+  const digits = (group ? typed.replaceAll(group, '') : typed)
+    .replace(separator('decimal') ?? '.', '.')
+    .replace(/[^\d.-]/g, '');
+  const parsed = parseFloat(digits);
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
+const DISABLED_STYLE = {
+  opacity: 'var(--opacity-muted)',
+  cursor: 'not-allowed',
+} as const;
 
 export interface NumberFieldComponentProps {
   /** Label for the field */
@@ -30,6 +62,8 @@ export interface NumberFieldComponentProps {
   value?: number;
   /** Change handler */
   onChange: (event: ChangeEvent<HTMLInputElement>) => void;
+  /** Blur handler of the input */
+  onBlur?: (event: FocusEvent<HTMLInputElement>) => void;
   /** Validation error (translated): shown in place of `helperText` (FieldMessage) */
   error?: string;
   /** Helper text under the field while there is no error */
@@ -47,7 +81,7 @@ export interface NumberFieldComponentProps {
   /** Optional className */
   className?: string;
   /** Input mask type: 'currency' (commas + 2 decimals), 'mileage' (commas, no decimals), or 'number' (no formatting) */
-  mask?: 'currency' | 'mileage' | 'number';
+  mask?: NumberMask;
 }
 
 /**
@@ -64,6 +98,7 @@ const NumberFieldComponent: ComponentType<NumberFieldComponentProps> = ({
   info,
   value,
   onChange,
+  onBlur,
   error,
   helperText,
   min,
@@ -76,100 +111,24 @@ const NumberFieldComponent: ComponentType<NumberFieldComponentProps> = ({
   ...props
 }) => {
   const id = useId();
-  // The UI language, set during the server render and hydration pass too (same text both sides)
   const { language: locale } = useTranslation();
 
-  // Format number based on mask type (locale-aware)
-  const formatValue = useCallback(
-    (val: number | undefined): string => {
-      if (val === undefined || val === null || isNaN(val)) return '';
-
-      if (mask === 'currency') {
-        return val.toLocaleString(locale, {
-          minimumFractionDigits: 2,
-          maximumFractionDigits: 2,
-        });
-      } else if (mask === 'mileage') {
-        return Math.round(val).toLocaleString(locale);
-      }
-      return val.toString();
-    },
-    [mask, locale]
+  const { text, type, end } = useNumberDraft(value, (number) =>
+    formatMasked(number, mask, locale)
   );
-
-  // Parse formatted string back to number (locale-aware)
-  const parseValue = useCallback(
-    (input: string): number | null => {
-      if (!input || input.trim() === '') return null;
-
-      // Get locale-specific number format info
-      const formatter = new Intl.NumberFormat(locale);
-      const parts = formatter.formatToParts(1234.56);
-      const groupSeparator =
-        parts.find((p) => p.type === 'group')?.value || ',';
-      const decimalSeparator =
-        parts.find((p) => p.type === 'decimal')?.value || '.';
-
-      // Remove group separators and normalize decimal separator
-      let cleaned = input.replace(new RegExp(`\\${groupSeparator}`, 'g'), '');
-      cleaned = cleaned.replace(decimalSeparator, '.');
-
-      // Remove any remaining non-numeric characters except minus sign and decimal point
-      cleaned = cleaned.replace(/[^\d.\-]/g, '');
-
-      const parsed = parseFloat(cleaned);
-      return isNaN(parsed) ? null : parsed;
-    },
-    [locale]
-  );
-
-  const [displayValue, setDisplayValue] = useState(() => formatValue(value));
-
-  // Update display value when prop value or locale changes
-  useEffect(() => {
-    setDisplayValue(formatValue(value));
-  }, [value, formatValue]);
 
   const handleChange = (event: ChangeEvent<HTMLInputElement>) => {
-    const inputValue = event.target.value;
-    setDisplayValue(inputValue);
+    const typed = event.target.value;
+    const parsed =
+      mask === 'number' ? parseFloat(typed) : parseLocaleNumber(typed, locale);
+    const number = Number.isNaN(parsed) ? null : parsed;
+    type(typed, number);
+    onChange(valueEvent(number === null ? '' : String(number), event));
+  };
 
-    if (mask === 'number') {
-      // For unmasked numbers, use original behavior
-      const numValue = parseFloat(inputValue);
-      if (!isNaN(numValue)) {
-        onChange({
-          ...event,
-          target: {
-            ...event.target,
-            value: numValue.toString(),
-          },
-        } as ChangeEvent<HTMLInputElement>);
-      } else {
-        onChange(event);
-      }
-    } else {
-      // For masked numbers, parse and emit numeric value
-      const parsed = parseValue(inputValue);
-      if (parsed !== null) {
-        onChange({
-          ...event,
-          target: {
-            ...event.target,
-            value: parsed.toString(),
-          },
-        } as ChangeEvent<HTMLInputElement>);
-      } else if (inputValue === '') {
-        // Allow clearing the field
-        onChange({
-          ...event,
-          target: {
-            ...event.target,
-            value: '',
-          },
-        } as ChangeEvent<HTMLInputElement>);
-      }
-    }
+  const handleBlur = (event: FocusEvent<HTMLInputElement>) => {
+    end();
+    onBlur?.(event);
   };
 
   return (
@@ -179,8 +138,9 @@ const NumberFieldComponent: ComponentType<NumberFieldComponentProps> = ({
         inputMode={mask === 'number' ? undefined : 'decimal'}
         label={label}
         info={info}
-        value={displayValue}
+        value={text}
         onChange={handleChange}
+        onBlur={handleBlur}
         min={min}
         max={max}
         step={step}
@@ -193,10 +153,7 @@ const NumberFieldComponent: ComponentType<NumberFieldComponentProps> = ({
           error,
           helperText,
         })}
-        style={{
-          opacity: disabled ? 'var(--opacity-muted)' : undefined,
-          cursor: disabled ? 'not-allowed' : undefined,
-        }}
+        style={disabled ? DISABLED_STYLE : undefined}
         {...props}
       />
       <FieldMessage

@@ -1,20 +1,17 @@
-// packages/features/crud/src/hooks/__tests__/useChildRows.test.tsx
-
+import { orderEntity, orderLineEntity as lineEntity, orderLineNoteEntity as noteEntity } from '@dndev/test-entities';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { createElement, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AppConfigContext, getI18nInstance } from '@donotdev/core';
 
-import { orderEntity, orderLineEntity as lineEntity, orderLineNoteEntity as noteEntity } from '@dndev/test-entities';
 
+import { callerAs } from '../../__tests__/fixtures/callers';
 import { FormNavigationProvider, type FormNavigation } from '../../forms/FormNavigation';
 import { useEntityForm } from '../../forms/hooks/useEntityForm';
 import { useFormStore } from '../../stores';
 import { useChildRows, useJoinedForm } from '../useChildRows';
-import { callerAs } from '../../__tests__/fixtures/callers';
 
-// Child rows of a record: joined to the edit form open on it, saved by its Save.
 
 type Ops = {
   inserts?: Array<Record<string, unknown>>;
@@ -29,7 +26,6 @@ type Result = {
 };
 
 const { list, service, bulkSpy } = vi.hoisted(() => {
-  // A server: every row written, inserts get server ids (`srv-1`, ...).
   const bulkSpy = vi.fn(async (_collection: string, ops: Ops, _schemas?: unknown, _options?: unknown): Promise<Result> => ({
     insertedIds: (ops.inserts ?? []).map((_row, index) => `srv-${index + 1}`),
     updatedIds: (ops.updates ?? []).map((update) => update.id),
@@ -54,7 +50,6 @@ vi.mock('@donotdev/components', async (importOriginal) => ({
   toast: vi.fn(),
 }));
 vi.mock('../../useCrudList', () => ({
-  // The order's lines; the lines' notes have none stored.
   useCrudList: (collection: string) => ({
     items: collection === 'order_line_notes' ? [] : list.items,
     data: { items: collection === 'order_line_notes' ? [] : list.items },
@@ -138,7 +133,6 @@ describe('useChildRows join', () => {
     expect(joined.result.current?.formKey).toBe(firstKey);
     first.unmount();
     expect(joined.result.current).toBeNull();
-    // Another record's form is not a target.
     expect(renderHook(() => useJoinedForm(lineEntity, { field: 'orderId', value: 'o2' })).result.current).toBeNull();
   });
 
@@ -149,7 +143,6 @@ describe('useChildRows join', () => {
     act(() => { result.current.button.add([{ productId: 'p3', quantity: 3 }]); });
     expect(result.current.rows.items).toHaveLength(3);
     expect(result.current.rows.edits.added[0]).toMatchObject({ orderId: 'o1', productId: 'p3', status: 'available' });
-    // Hard delete (`delete`; `remove` is the logical delete, CRUD rule 3): the row leaves every instance.
     act(() => { result.current.rows.delete(['l2']); });
     expect(result.current.button.items.map((row) => row.id)).not.toContain('l2');
     expect(() => result.current.rows.update('l1', { id: 'x' })).toThrow(/not writable/);
@@ -161,7 +154,7 @@ describe('useChildRows in the form draft', () => {
   it('keeps joined edits in the draft: restored on return, cleared by Discard', () => {
     const first = mountPage();
     act(() => { first.result.current.rows.update('l1', { quantity: 5 }); });
-    first.unmount(); // leaving flushes the pending autosave
+    first.unmount();
     expect(useFormStore.getState().childEdits).toEqual({});
 
     const { result } = mountPage();
@@ -219,8 +212,6 @@ describe('useEntityForm save with joined rows', () => {
       deletes: ['l2'],
     });
     expect(bulkSpy.mock.calls[1]![1].inserts![0]).not.toHaveProperty('id');
-    // Stay-on-page success: edits cleared, draft cleared. The rows are patched into
-    // the caches by bulk(): no refetch.
     expect(result.current.rows.hasEdits).toBe(false);
     expect(service.invalidateCollection).not.toHaveBeenCalled();
     expect(useFormStore.getState().drafts).toEqual({});
@@ -287,7 +278,7 @@ describe('useEntityForm save with joined rows', () => {
     act(() => { first.result.current.rows.update('l1', { quantity: 5 }); });
     await act(async () => {
       await expect(first.result.current.form.handleSubmit(async () => {
-        first.unmount(); // the page left before the server answered
+        first.unmount();
         throw new Error('rejected');
       })()).rejects.toThrow('rejected');
     });
@@ -366,10 +357,8 @@ describe('child rows of joined rows (a grandchild list)', () => {
       ({ lineId }: { lineId: string }) => ({ ...usePage(), notes: useChildRows(noteEntity, { field: 'lineId', value: lineId }) }),
       { initialProps: { lineId: 'l1' } }
     );
-    // A saved line's notes.
     expect(result.current.notes.joined).toBe(true);
     act(() => { result.current.notes.add([{ text: 'Fragile' }]); });
-    // An added line's notes (its local id), then its own note.
     let added = '';
     act(() => { added = result.current.rows.add([{ productId: 'p3', quantity: 3 }])[0]!; });
     rerender({ lineId: added });
@@ -381,7 +370,6 @@ describe('child rows of joined rows (a grandchild list)', () => {
     const notes = calls.slice(2).map(([, ops]) => (ops as Ops).inserts![0]);
     expect(notes).toEqual(expect.arrayContaining([
       expect.objectContaining({ lineId: 'l1', text: 'Fragile' }),
-      // The added line was inserted as srv-1: its note is linked to it, never to the local id.
       expect.objectContaining({ lineId: 'srv-1', text: 'Gift wrap' }),
     ]));
     expect(useFormStore.getState().childEdits).toEqual({});
@@ -437,7 +425,6 @@ describe('useChildRows standalone save', () => {
     expect(result.current.edits.added).toHaveLength(1);
     expect(result.current.edits.changes['l1']).toBeUndefined();
     expect(result.current.errors[id]!['productId']).toContain('childRows.invalidValue');
-    // Edited again: the refused cell leaves the errors.
     act(() => { result.current.update(id, { productId: 'p4' }); });
     expect(result.current.errors[id]?.['productId']).toBeUndefined();
   });
@@ -521,7 +508,6 @@ describe('useChildRows standalone save reconciliation', () => {
       resolve({ insertedIds: [], updatedIds: ['l1'], deletedIds: [], failed: [] });
       await saving;
     });
-    // No refetch happened (the list is unchanged): l1 left anyway, l2 stays.
     expect(result.current.edits.changes).toEqual({ l2: { quantity: 7 } });
   });
 

@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/form/fields/CurrencyFieldComponent.tsx
-
 /**
  * @fileoverview Currency Field Component
  * @description Currency input with locale-aware formatting and currency symbol
@@ -9,8 +7,8 @@
  * @author AMBROISE PARK Consulting
  */
 
-import { useState, useEffect, useId } from 'react';
-import type { ChangeEvent, ComponentType } from 'react';
+import { useId } from 'react';
+import type { ChangeEvent, ComponentType, CSSProperties } from 'react';
 
 import {
   Input,
@@ -19,7 +17,77 @@ import {
   FieldMessage,
   fieldMessageAria,
 } from '@donotdev/components';
-import { useTranslation } from '@donotdev/core';
+import { numberFormat, useTranslation } from '@donotdev/core';
+
+import { useNumberDraft } from './internal/useNumberDraft';
+import { valueEvent } from './internal/valueEvent';
+
+const WRAPPER_STYLE: CSSProperties = { position: 'relative' };
+
+const SYMBOL_STYLE: CSSProperties = {
+  position: 'absolute',
+  insetInlineStart: 'var(--gap-md)',
+  top: '50%',
+  transform: 'translateY(-50%)',
+  color: 'var(--muted-foreground)',
+  pointerEvents: 'none',
+  zIndex: 1,
+};
+
+const formatCents = (cents: number): string => String(cents / 100);
+
+/** Decimals a currency is written with; 2 when Intl refuses the code. */
+function currencyDecimalsOf(currency: string, locale: string): number {
+  try {
+    return (
+      numberFormat(locale, { style: 'currency', currency }).resolvedOptions()
+        .maximumFractionDigits ?? 2
+    );
+  } catch {
+    return 2;
+  }
+}
+
+/**
+ * Cents of a typed amount: the last `.` or `,` starts the decimals, unless exactly three
+ * digits follow it, which makes it a thousands separator. A currency with three decimals
+ * keeps them after the locale's decimal separator.
+ */
+function parseCents(
+  typed: string,
+  currency: string,
+  locale: string
+): number | null {
+  const cleaned = typed.replace(/[^\d.,-]/g, '');
+  const last = Math.max(cleaned.lastIndexOf('.'), cleaned.lastIndexOf(','));
+  // why: no thousands group follows a leading zero, so `0.125` stays a decimal amount
+  const grouping =
+    /^-?[1-9][\d.,]*[.,]\d{3}$/.test(cleaned) &&
+    (currencyDecimalsOf(currency, locale) < 3 ||
+      cleaned[last] !==
+        numberFormat(locale)
+          .formatToParts(1.5)
+          .find((part) => part.type === 'decimal')?.value);
+  const amount = parseFloat(
+    last === -1 || grouping
+      ? cleaned.replace(/[.,]/g, '')
+      : `${cleaned.slice(0, last).replace(/[.,]/g, '')}.${cleaned.slice(last + 1)}`
+  );
+  return Number.isNaN(amount) ? null : Math.round(amount * 100);
+}
+
+/** Symbol of a currency as the locale writes it; the code itself when Intl refuses it. */
+function currencySymbolOf(currency: string, locale: string): string {
+  try {
+    return (
+      numberFormat(locale, { style: 'currency', currency })
+        .formatToParts(0)
+        .find((part) => part.type === 'currency')?.value || currency
+    );
+  } catch {
+    return currency;
+  }
+}
 
 export interface CurrencyFieldComponentProps {
   /** Field label */
@@ -68,76 +136,19 @@ const CurrencyFieldComponent: ComponentType<CurrencyFieldComponentProps> = ({
 }) => {
   const id = useId();
 
-  // `locale` when given, else the UI language (set during the server render and hydration pass too)
   const { language } = useTranslation();
-  const effectiveLocale = locale ?? language;
+  const currencySymbol = currencySymbolOf(currency, locale ?? language);
+  const { text, type, end } = useNumberDraft(value, formatCents);
 
-  // Format value for display
-  const formatValue = (val: number | undefined): string => {
-    if (val === undefined || val === null || isNaN(val)) return '';
-    const num = val / 100;
-    // Don't force .00 or trailing zeros if not needed, as requested by users
-    return num.toString();
+  const handleChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const cents = parseCents(
+      event.target.value,
+      currency,
+      locale ?? language
+    );
+    type(event.target.value, cents);
+    onChange(valueEvent(cents));
   };
-
-  // Parse input to cents
-  const parseValue = (input: string): number | null => {
-    if (!input || input.trim() === '') return null;
-    // Support both dot and comma as decimal separators
-    const cleaned = input.replace(/[^\d.,\-]/g, '').replace(',', '.');
-    const parsed = parseFloat(cleaned);
-    if (isNaN(parsed)) return null;
-    // Round to avoid floating point issues when converting to cents
-    return Math.round(parsed * 100);
-  };
-
-  const [displayValue, setDisplayValue] = useState(formatValue(value));
-  const [isFocused, setIsFocused] = useState(false);
-
-  useEffect(() => {
-    // Only update display value from prop if not focused or if numerical value changed from outside
-    if (!isFocused) {
-      setDisplayValue(formatValue(value));
-    } else {
-      const currentCents = parseValue(displayValue);
-      if (currentCents !== value) {
-        setDisplayValue(formatValue(value));
-      }
-    }
-  }, [value, isFocused]);
-
-  const handleChange = (e: ChangeEvent<HTMLInputElement>) => {
-    const inputValue = e.target.value;
-    setDisplayValue(inputValue);
-
-    const cents = parseValue(inputValue);
-    const syntheticEvent = {
-      target: { value: cents },
-    } as unknown as ChangeEvent<HTMLInputElement>;
-    onChange(syntheticEvent);
-  };
-
-  const handleFocus = () => setIsFocused(true);
-  const handleBlur = () => setIsFocused(false);
-
-  // Get currency symbol
-  const getCurrencySymbol = (): string => {
-    try {
-      return (
-        new Intl.NumberFormat(effectiveLocale, {
-          style: 'currency',
-          currency,
-          currencyDisplay: 'symbol',
-        })
-          .formatToParts(0)
-          .find((part) => part.type === 'currency')?.value || currency
-      );
-    } catch {
-      return currency;
-    }
-  };
-
-  const currencySymbol = getCurrencySymbol();
 
   return (
     <Stack gap="tight">
@@ -148,29 +159,16 @@ const CurrencyFieldComponent: ComponentType<CurrencyFieldComponentProps> = ({
         disabled={disabled}
         required={required}
       >
-        <div style={{ position: 'relative' }}>
-          <span
-            style={{
-              position: 'absolute',
-              left: 'var(--gap-md)',
-              top: '50%',
-              transform: 'translateY(-50%)',
-              color: 'var(--muted-foreground)',
-              pointerEvents: 'none',
-              zIndex: 1,
-            }}
-          >
-            {currencySymbol}
-          </span>
+        <div style={WRAPPER_STYLE}>
+          <span style={SYMBOL_STYLE}>{currencySymbol}</span>
           <Input
             id={id}
             type="text"
             inputMode="decimal"
             bare
-            value={displayValue}
+            value={text}
             onChange={handleChange}
-            onFocus={handleFocus}
-            onBlur={handleBlur}
+            onBlur={end}
             disabled={disabled}
             placeholder={placeholder || '0'}
             data-variant={error ? 'destructive' : undefined}
@@ -180,7 +178,7 @@ const CurrencyFieldComponent: ComponentType<CurrencyFieldComponentProps> = ({
               helperText,
             })}
             style={{
-              paddingLeft: `calc(var(--gap-md) + ${currencySymbol.length * 0.6}em + var(--gap-sm))`,
+              paddingInlineStart: `calc(var(--gap-md) + ${currencySymbol.length * 0.6}em + var(--gap-sm))`,
             }}
           />
         </div>

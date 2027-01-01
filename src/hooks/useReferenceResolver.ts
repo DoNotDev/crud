@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/hooks/useReferenceResolver.ts
 
 /**
  * @fileoverview useReferenceResolver Hook
@@ -18,7 +17,10 @@ import { describeEntity } from '@donotdev/core';
 import type { AnyEntity } from '@donotdev/core';
 
 import { useCrudList } from '../useCrudList';
-import { resolveReferenceEntity } from '../utils/referenceEntity';
+import {
+  REFERENCE_LIST_OPTIONS,
+  resolveReferenceEntity,
+} from '../utils/referenceEntity';
 import { buildReferenceLabel } from '../utils/referenceLabel';
 
 /** Lookup map: collection → { id → displayLabel } */
@@ -87,10 +89,8 @@ export function useReferenceResolver(
   entity: AnyEntity,
   enabled = true
 ): ReferenceData {
-  // Collect reference fields — memoized on entity identity
   const refFields = useMemo(() => collectReferenceFields(entity), [entity]);
 
-  // We support up to 4 referenced collections (hooks must be called unconditionally)
   const ref0 = refFields[0];
   const ref1 = refFields[1];
   const ref2 = refFields[2];
@@ -98,19 +98,35 @@ export function useReferenceResolver(
 
   const { items: items0 } = useCrudList<{ id: string }>(
     ref0?.entity ? ref0.collection : '__disabled_0__',
-    { enabled: enabled && !!ref0?.entity, entity: ref0?.entity }
+    {
+      ...REFERENCE_LIST_OPTIONS,
+      enabled: enabled && !!ref0?.entity,
+      entity: ref0?.entity,
+    }
   );
   const { items: items1 } = useCrudList<{ id: string }>(
     ref1?.entity ? ref1.collection : '__disabled_1__',
-    { enabled: enabled && !!ref1?.entity, entity: ref1?.entity }
+    {
+      ...REFERENCE_LIST_OPTIONS,
+      enabled: enabled && !!ref1?.entity,
+      entity: ref1?.entity,
+    }
   );
   const { items: items2 } = useCrudList<{ id: string }>(
     ref2?.entity ? ref2.collection : '__disabled_2__',
-    { enabled: enabled && !!ref2?.entity, entity: ref2?.entity }
+    {
+      ...REFERENCE_LIST_OPTIONS,
+      enabled: enabled && !!ref2?.entity,
+      entity: ref2?.entity,
+    }
   );
   const { items: items3 } = useCrudList<{ id: string }>(
     ref3?.entity ? ref3.collection : '__disabled_3__',
-    { enabled: enabled && !!ref3?.entity, entity: ref3?.entity }
+    {
+      ...REFERENCE_LIST_OPTIONS,
+      enabled: enabled && !!ref3?.entity,
+      entity: ref3?.entity,
+    }
   );
 
   const allResults = [

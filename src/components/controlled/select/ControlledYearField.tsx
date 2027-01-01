@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/components/controlled/select/ControlledYearField.tsx
 
 import { useMemo } from 'react';
 import type { ReactElement } from 'react';
@@ -19,13 +18,11 @@ export function ControlledYearField(props: ControlledFieldProps): ReactElement {
   const { control, fieldConfig, t, placeholder, required } = props;
   const { name, label, validation, options: fieldOptions = {} } = fieldConfig;
 
-  // Generate year options from min/max validation or use defaults
   const yearOptions = useMemo(() => {
     const minYear = validation?.min ?? 1900;
-    const maxYear = validation?.max ?? new Date().getFullYear() + 10; // Default to current year + 10
+    const maxYear = validation?.max ?? new Date().getFullYear() + 10;
 
     const years: Array<{ value: string; label: string }> = [];
-    // Generate descending (newest first) for better UX
     for (let y = maxYear; y >= minYear; y--) {
       years.push({ value: String(y), label: String(y) });
     }
@@ -44,7 +41,6 @@ export function ControlledYearField(props: ControlledFieldProps): ReactElement {
         ) => {
           const newValue =
             typeof value === 'string' ? value : value.target.value;
-          // Convert to number for storage (combobox works with strings)
           const numValue = newValue === '' ? undefined : Number(newValue);
           field.onChange(numValue);
         };
@@ -67,7 +63,7 @@ export function ControlledYearField(props: ControlledFieldProps): ReactElement {
             placeholder={placeholder || fieldOptions.placeholder}
             translationNamespace="crud"
             placeholderKey="actions.selectYear"
-            creatable={true} // Allow typing custom years
+            creatable={true}
           />
         );
       }}

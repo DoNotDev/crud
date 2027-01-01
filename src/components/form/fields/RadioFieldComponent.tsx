@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/form/fields/RadioFieldComponent.tsx
-
 /**
  * @fileoverview RadioFieldComponent
  * @description Radio field component for form inputs
@@ -49,7 +47,6 @@ const RadioFieldComponent: ComponentType<RadioFieldComponentProps> = ({
 }) => {
   const id = useId();
   const handleChange = (newValue: string) => {
-    // Create a synthetic event with the string value
     const syntheticEvent = {
       target: { value: newValue },
     } as ChangeEvent<HTMLInputElement>;
@@ -72,6 +69,8 @@ const RadioFieldComponent: ComponentType<RadioFieldComponentProps> = ({
         value={value}
         onValueChange={handleChange}
         items={options}
+        aria-label={label}
+        aria-required={required}
         {...fieldMessageAria({
           id: `${id}-message`,
           error,

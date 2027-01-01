@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/CrudCard.tsx
-
 /**
  * @fileoverview CrudCard component
  * @description Presentational card built from entity + item + field slots.
@@ -12,6 +10,7 @@
  */
 
 import { Fragment, useMemo } from 'react';
+import type { CSSProperties } from 'react';
 
 import { Card, Stack, Text, ActionButton } from '@donotdev/components';
 import { useTranslation, getListCardFieldNames } from '@donotdev/core';
@@ -22,8 +21,40 @@ import { DisplayThumbnail } from './DisplayThumbnail';
 import { translateFieldLabel } from '../forms/utils/translateFieldLabel';
 import { useCrud } from '../useCrud';
 
+const ACTIONS_STYLE: CSSProperties = {
+  display: 'flex',
+  alignItems: 'flex-start',
+  gap: 'var(--gap-sm)',
+  pointerEvents: 'auto',
+};
+
 function isImageType(type: string | undefined): boolean {
   return type === 'image' || type === 'images';
+}
+
+/** The texts of these fields, joined; images and empty values are left out. */
+function joinFieldTexts(
+  names: readonly (string | undefined)[] | undefined,
+  item: CrudCardProps['item'],
+  entity: CrudCardProps['entity'],
+  t: (key: string, options?: Record<string, unknown>) => string,
+  separator: string
+): string {
+  return (names ?? [])
+    .flatMap((name) => {
+      if (name === undefined) return [];
+      const config = entity.fields[name];
+      if (isImageType(config?.type)) return [];
+      const text = config
+        ? formatValue(item[name], config, t, {
+            compact: true,
+            asString: true,
+            item,
+          })
+        : item[name];
+      return text == null || text === '' ? [] : [String(text)];
+    })
+    .join(separator);
 }
 
 /**
@@ -85,68 +116,31 @@ export function CrudCard({
   const contentFields = contentFieldsProp ?? resolved.contentFields;
   const footerFields = footerFieldsProp ?? resolved.footerFields;
 
-  // Shared options for formatValue — passes item for displayValue resolvers
   const fvItem: Record<string, unknown> = item;
 
-  const title = useMemo(() => {
-    if (!titleFields?.length) return item.id ?? '';
-    const names = titleFields.filter((n): n is string => typeof n === 'string');
-    const parts = names
-      .filter((name) => !isImageType(entity.fields[name]?.type))
-      .map((name) => {
-        const config = entity.fields[name];
-        const value = item[name];
-        const formatted = config
-          ? formatValue(value, config, t, {
-              compact: true,
-              asString: true,
-              item: fvItem,
-            })
-          : value;
-        return typeof formatted === 'string'
-          ? formatted
-          : String(formatted ?? '');
-      })
-      .filter(Boolean);
-    const separator =
-      !Array.isArray(entity.listCardFields) &&
-      entity.listCardFields?.titleSeparator != null
-        ? entity.listCardFields.titleSeparator
-        : ' ';
-    return parts.join(separator) || String(item.id ?? '');
-  }, [item, entity.fields, titleFields, entity.listCardFields, t]);
+  const listCardFields = entity.listCardFields;
+  const titleSeparator =
+    (Array.isArray(listCardFields)
+      ? undefined
+      : listCardFields?.titleSeparator) ?? ' ';
 
-  const subtitle = useMemo(() => {
-    if (!subtitleFields?.length) return undefined;
-    const names = subtitleFields.filter(
-      (n): n is string => typeof n === 'string'
-    );
-    const parts = names
-      .filter((name) => !isImageType(entity.fields[name]?.type))
-      .map((name) => {
-        const config = entity.fields[name];
-        const value = item[name];
-        const formatted = config
-          ? formatValue(value, config, t, {
-              compact: true,
-              asString: true,
-              item: fvItem,
-            })
-          : value;
-        return typeof formatted === 'string'
-          ? formatted
-          : String(formatted ?? '');
-      })
-      .filter(Boolean);
-    return parts.join(' ') || undefined;
-  }, [item, entity.fields, subtitleFields, t]);
+  const title = useMemo(
+    () =>
+      joinFieldTexts(titleFields, item, entity, t, titleSeparator) ||
+      String(item.id ?? ''),
+    [item, entity, titleFields, titleSeparator, t]
+  );
+
+  const subtitle = useMemo(
+    () => joinFieldTexts(subtitleFields, item, entity, t, ' ') || undefined,
+    [item, entity, subtitleFields, t]
+  );
 
   const contentNode = useMemo(() => {
     if (!contentFields?.length) return null;
     const nodes = contentFields.map((fieldName) => {
       const config = entity.fields[fieldName];
       if (!config) return null;
-      // Skip field if displayValue resolver returns null for this item
       if (config.options?.displayValue?.(item[fieldName], fvItem, t) === null)
         return null;
       if (isImageType(config.type)) {
@@ -218,8 +212,6 @@ export function CrudCard({
         </Stack>
       );
     }
-    // Formatted values can be elements (status badge, check icon): separators
-    // between nodes, never a string join ("[object Object]")
     const parts = footerFields.map((name) => {
       const config = entity.fields[name];
       return config
@@ -238,19 +230,12 @@ export function CrudCard({
     );
   }, [item, entity.fields, footerFields, t]);
 
-  // Built-in delete = logical delete (CRUD rule 3, `remove`); `delete` is the hard delete.
   const removeItem = useCrud(entity).remove;
 
   const actionsNode =
     renderActions || showDelete ? (
       <div
-        style={{
-          display: 'flex',
-          alignItems: 'flex-start',
-          gap: 'var(--gap-sm)',
-          // The whole strip, gaps included: a near miss never opens the card
-          pointerEvents: 'auto',
-        }}
+        style={ACTIONS_STYLE}
         onClick={(e) => e.stopPropagation()}
         onMouseDown={(e) => e.stopPropagation()}
       >

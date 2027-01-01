@@ -1,5 +1,3 @@
-// packages/features/crud/src/CrudStore.ts
-
 /**
  * @fileoverview CRUD Store - Zustand store for optimistic state management
  * @description Tracks ONLY optimistic operations. TanStack Query owns query results.
@@ -30,7 +28,7 @@ import type { AnyEntity } from '@donotdev/core';
 
 import { OPTIMISTIC_STATUSES, CRUD_OPERATION } from './types';
 import type {
-  OptimisticMeta,
+  CrudOperation,
   CrudState,
   CrudActions,
   CrudServiceInterface,
@@ -43,15 +41,6 @@ import {
   readFilterParams,
   writeFilterParams,
 } from './utils/filterUrl';
-
-// ===================================================================
-// URL ↔ Filter Sync
-// ===================================================================
-//
-// Scope: a filter state syncs with the URL only when its key resolves to an entity
-// (`filterUrlEntity`): by default the key of an entity collection (the page list's
-// filter state); `setFilterUrlSync` overrides it per key (opt-out, or opt-in of a
-// custom key). Only that entity's `f_*` params are read and written.
 
 /** Explicit URL sync per filter key (`setFilterUrlSync`): decoding entity, or `null` = off. */
 const filterUrlSync = new Map<string, AnyEntity | null>();
@@ -90,6 +79,8 @@ function writeFiltersToUrl(filters: FilterState, entity: AnyEntity): void {
   );
 }
 
+type CollectionState = CrudState['collections'][string];
+
 /** Default UI state for collections */
 const DEFAULT_UI_STATE: CollectionUIState = {
   filters: {},
@@ -97,13 +88,95 @@ const DEFAULT_UI_STATE: CollectionUIState = {
 };
 
 /** Create default collection state */
-function createDefaultCollectionState() {
+function createDefaultCollectionState(): CollectionState {
   return {
     loading: false,
     error: null,
     lastUpdated: 0,
     optimistic: {},
     ui: { ...DEFAULT_UI_STATE },
+  };
+}
+
+/** The state with one collection changed (created with the defaults when it is new). */
+function patchCollection(
+  state: CrudState,
+  collection: string,
+  patch: (current: CollectionState) => Partial<CollectionState>
+): Pick<CrudState, 'collections'> {
+  const current =
+    state.collections[collection] ?? createDefaultCollectionState();
+  return {
+    collections: {
+      ...state.collections,
+      [collection]: { ...current, ...patch(current) },
+    },
+  };
+}
+
+/** The state with a collection's filters, sort or page size changed. */
+function patchUI(
+  state: CrudState,
+  collection: string,
+  ui: Partial<CollectionUIState>
+): Pick<CrudState, 'collections'> {
+  return patchCollection(state, collection, (current) => ({
+    ui: { ...current.ui, ...ui },
+  }));
+}
+
+/** The state with a pending write shown over a row (`data` null: the row is hidden). */
+function withOverlay(
+  state: CrudState,
+  collection: string,
+  id: string,
+  operation: CrudOperation,
+  data: unknown,
+  originalData: unknown
+): Pick<CrudState, 'collections'> {
+  return patchCollection(state, collection, (current) => ({
+    optimistic: {
+      ...current.optimistic,
+      [id]: {
+        tempId: id,
+        originalData,
+        optimisticData: data,
+        status: OPTIMISTIC_STATUSES.PENDING,
+        operation,
+      },
+    },
+    lastUpdated: Date.now(),
+  }));
+}
+
+/**
+ * The state without the pending write shown over a row.
+ *
+ * @param operation - Only when the pending write is this one
+ */
+function withoutOverlay(
+  state: CrudState,
+  collection: string,
+  id: string,
+  operation?: CrudOperation
+): Partial<Pick<CrudState, 'collections'>> {
+  const pending = state.collections[collection]?.optimistic[id];
+  if (!pending || (operation && pending.operation !== operation)) return {};
+  return patchCollection(state, collection, ({ optimistic }) => {
+    const { [id]: _removed, ...remaining } = optimistic;
+    return { optimistic: remaining, lastUpdated: Date.now() };
+  });
+}
+
+/** The state after the server confirmed a write: overlay removed, write counted. */
+function withConfirmed(
+  state: CrudState,
+  collection: string,
+  id: string
+): Partial<CrudState> {
+  return {
+    ...withoutOverlay(state, collection, id),
+    confirmedWrites: state.confirmedWrites + 1,
   };
 }
 
@@ -127,10 +200,6 @@ export const useCrudStore = createDoNotDevStore<CrudState & CrudActions>({
   createStore: (set, get) => ({
     ...initialState,
 
-    // ===================================================================
-    // Service Management
-    // ===================================================================
-
     setCrudService: (service: CrudServiceInterface) => {
       set({ crudService: service });
     },
@@ -139,69 +208,18 @@ export const useCrudStore = createDoNotDevStore<CrudState & CrudActions>({
       set({ hideSuccessToasts: hide });
     },
 
-    // ===================================================================
-    // Collection-Level Methods
-    // ===================================================================
-
     setLoading: (collection: string, loading: boolean) => {
-      set((state) => {
-        const collectionState =
-          state.collections[collection] || createDefaultCollectionState();
-
-        return {
-          collections: {
-            ...state.collections,
-            [collection]: {
-              ...collectionState,
-              loading,
-            },
-          },
-        };
-      });
+      set((state) => patchCollection(state, collection, () => ({ loading })));
     },
 
     setError: (collection: string, error: Error | null) => {
-      set((state) => {
-        const collectionState =
-          state.collections[collection] || createDefaultCollectionState();
-
-        return {
-          collections: {
-            ...state.collections,
-            [collection]: {
-              ...collectionState,
-              error,
-              loading: false, // Clear loading on error
-            },
-          },
-        };
-      });
+      set((state) =>
+        patchCollection(state, collection, () => ({ error, loading: false }))
+      );
     },
 
-    // ===================================================================
-    // UI State (Filters, Favorites) - Persists across navigation
-    // ===================================================================
-
     setFilters: (collection: string, filters: FilterState) => {
-      set((state) => {
-        const collectionState =
-          state.collections[collection] || createDefaultCollectionState();
-
-        return {
-          collections: {
-            ...state.collections,
-            [collection]: {
-              ...collectionState,
-              ui: {
-                ...collectionState.ui,
-                filters,
-              },
-            },
-          },
-        };
-      });
-      // Side-effect: URL-synced keys write their params (debounced — store now, URL
-      // after URL_WRITE_DELAY_MS), unless the user has left the page meanwhile.
+      set((state) => patchUI(state, collection, { filters }));
       if (!isClient()) return;
       const entity = filterUrlEntity(collection);
       if (!entity) return;
@@ -221,20 +239,7 @@ export const useCrudStore = createDoNotDevStore<CrudState & CrudActions>({
     },
 
     setSort: (collection: string, sort: CrudSortChoice) => {
-      set((state) => {
-        const collectionState =
-          state.collections[collection] || createDefaultCollectionState();
-
-        return {
-          collections: {
-            ...state.collections,
-            [collection]: {
-              ...collectionState,
-              ui: { ...collectionState.ui, sort },
-            },
-          },
-        };
-      });
+      set((state) => patchUI(state, collection, { sort }));
     },
 
     setFilterUrlSync: (key: string, entity: AnyEntity | null) => {
@@ -249,14 +254,11 @@ export const useCrudStore = createDoNotDevStore<CrudState & CrudActions>({
       urlWatchedKeys.add(key);
       const pending = pendingUrlWrites.get(key);
       if (pending) {
-        // A pending write on this page is newer than the URL
         if (pending.pathname === location.pathname) return;
         clearTimeout(pending.timer);
         pendingUrlWrites.delete(key);
       }
       const fromUrl = readFilterParams(location.search, entity);
-      // No params: the store is the truth. Filters the user did not clear stay
-      // (a list reached by a link, a form's leave, the breadcrumb, a detail page).
       if (Object.keys(fromUrl).length === 0) return;
       const current = get().collections[key]?.ui?.filters ?? {};
       if (
@@ -264,65 +266,23 @@ export const useCrudStore = createDoNotDevStore<CrudState & CrudActions>({
         encodeFilterParams(current, entity)
       )
         return;
-      set((state) => {
-        const collectionState =
-          state.collections[key] || createDefaultCollectionState();
-        return {
-          collections: {
-            ...state.collections,
-            [key]: {
-              ...collectionState,
-              ui: { ...collectionState.ui, filters: fromUrl },
-            },
-          },
-        };
-      });
+      set((state) => patchUI(state, key, { filters: fromUrl }));
     },
 
     setShowFavoritesOnly: (collection: string, show: boolean) => {
-      set((state) => {
-        const collectionState =
-          state.collections[collection] || createDefaultCollectionState();
-
-        return {
-          collections: {
-            ...state.collections,
-            [collection]: {
-              ...collectionState,
-              ui: {
-                ...collectionState.ui,
-                showFavoritesOnly: show,
-              },
-            },
-          },
-        };
-      });
+      set((state) => patchUI(state, collection, { showFavoritesOnly: show }));
     },
 
     getFilters: (collection: string) => {
       const existing = get().collections[collection]?.ui?.filters;
       if (existing) return existing;
-      // First access of a URL-synced key: seed from the URL
       const entity = isClient() ? filterUrlEntity(collection) : null;
       if (!entity) return {};
       installUrlListener();
       urlWatchedKeys.add(collection);
       const urlFilters = readFilterParams(location.search, entity);
       if (Object.keys(urlFilters).length > 0) {
-        // Write into store without triggering URL sync (already in URL)
-        set((state) => {
-          const collectionState =
-            state.collections[collection] || createDefaultCollectionState();
-          return {
-            collections: {
-              ...state.collections,
-              [collection]: {
-                ...collectionState,
-                ui: { ...collectionState.ui, filters: urlFilters },
-              },
-            },
-          };
-        });
+        set((state) => patchUI(state, collection, { filters: urlFilters }));
         return urlFilters;
       }
       return {};
@@ -333,23 +293,7 @@ export const useCrudStore = createDoNotDevStore<CrudState & CrudActions>({
     },
 
     setPageSize: (collection: string, pageSize: number) => {
-      set((state) => {
-        const collectionState =
-          state.collections[collection] || createDefaultCollectionState();
-
-        return {
-          collections: {
-            ...state.collections,
-            [collection]: {
-              ...collectionState,
-              ui: {
-                ...collectionState.ui,
-                pageSize,
-              },
-            },
-          },
-        };
-      });
+      set((state) => patchUI(state, collection, { pageSize }));
     },
 
     getPageSize: (collection: string) => {
@@ -368,102 +312,30 @@ export const useCrudStore = createDoNotDevStore<CrudState & CrudActions>({
     },
 
     clearError: (collection: string) => {
-      set((state) => {
-        const collectionState = state.collections[collection];
-        if (!collectionState) return state;
-
-        return {
-          collections: {
-            ...state.collections,
-            [collection]: {
-              ...collectionState,
-              error: null,
-            },
-          },
-        };
-      });
+      set((state) =>
+        state.collections[collection]
+          ? patchCollection(state, collection, () => ({ error: null }))
+          : state
+      );
     },
 
-    // ===================================================================
-    // Optimistic Operations
-    // ===================================================================
-
     addOptimistic: (collection: string, tempId: string, data: unknown) => {
-      set((state) => {
-        const collectionState =
-          state.collections[collection] || createDefaultCollectionState();
-
-        return {
-          collections: {
-            ...state.collections,
-            [collection]: {
-              ...collectionState,
-              optimistic: {
-                ...collectionState.optimistic,
-                [tempId]: {
-                  tempId,
-                  originalData: null,
-                  optimisticData: data,
-                  status: OPTIMISTIC_STATUSES.PENDING,
-                  operation: CRUD_OPERATION.ADD,
-                },
-              },
-              lastUpdated: Date.now(),
-            },
-          },
-        };
-      });
+      set((state) =>
+        withOverlay(state, collection, tempId, CRUD_OPERATION.ADD, data, null)
+      );
     },
 
     confirmOptimistic: (
       collection: string,
       tempId: string,
-      realId: string,
+      _realId: string,
       _realData: unknown
     ) => {
-      set((state) => {
-        const collectionState = state.collections[collection];
-        if (!collectionState)
-          return { confirmedWrites: state.confirmedWrites + 1 };
-
-        // Remove temp item from optimistic tracking
-        const { [tempId]: _tempOptimistic, ...remainingOptimistic } =
-          collectionState.optimistic;
-
-        return {
-          confirmedWrites: state.confirmedWrites + 1,
-          collections: {
-            ...state.collections,
-            [collection]: {
-              ...collectionState,
-              optimistic: remainingOptimistic,
-              lastUpdated: Date.now(),
-            },
-          },
-        };
-      });
+      set((state) => withConfirmed(state, collection, tempId));
     },
 
     rejectOptimistic: (collection: string, tempId: string) => {
-      set((state) => {
-        const collectionState = state.collections[collection];
-        if (!collectionState) return state;
-
-        // Remove temp item completely
-        const { [tempId]: _tempOptimistic, ...remainingOptimistic } =
-          collectionState.optimistic;
-
-        return {
-          collections: {
-            ...state.collections,
-            [collection]: {
-              ...collectionState,
-              optimistic: remainingOptimistic,
-              lastUpdated: Date.now(),
-            },
-          },
-        };
-      });
+      set((state) => withoutOverlay(state, collection, tempId));
     },
 
     updateOptimistic: (
@@ -472,82 +344,26 @@ export const useCrudStore = createDoNotDevStore<CrudState & CrudActions>({
       data: unknown,
       originalData: unknown
     ) => {
-      set((state) => {
-        const collectionState =
-          state.collections[collection] || createDefaultCollectionState();
-
-        return {
-          collections: {
-            ...state.collections,
-            [collection]: {
-              ...collectionState,
-              optimistic: {
-                ...collectionState.optimistic,
-                [id]: {
-                  tempId: id,
-                  originalData,
-                  optimisticData: data,
-                  status: OPTIMISTIC_STATUSES.PENDING,
-                  operation: CRUD_OPERATION.UPDATE,
-                },
-              },
-              lastUpdated: Date.now(),
-            },
-          },
-        };
-      });
+      set((state) =>
+        withOverlay(
+          state,
+          collection,
+          id,
+          CRUD_OPERATION.UPDATE,
+          data,
+          originalData
+        )
+      );
     },
 
     confirmUpdate: (collection: string, id: string) => {
-      set((state) => {
-        const collectionState = state.collections[collection];
-        if (!collectionState)
-          return { confirmedWrites: state.confirmedWrites + 1 };
-
-        // Remove from optimistic tracking
-        const { [id]: _optimistic, ...remainingOptimistic } =
-          collectionState.optimistic;
-
-        return {
-          confirmedWrites: state.confirmedWrites + 1,
-          collections: {
-            ...state.collections,
-            [collection]: {
-              ...collectionState,
-              optimistic: remainingOptimistic,
-            },
-          },
-        };
-      });
+      set((state) => withConfirmed(state, collection, id));
     },
 
     rejectUpdate: (collection: string, id: string) => {
-      set((state) => {
-        const collectionState = state.collections[collection];
-        if (!collectionState) return state;
-
-        const optimisticMeta = collectionState.optimistic[id];
-        if (
-          !optimisticMeta ||
-          optimisticMeta.operation !== CRUD_OPERATION.UPDATE
-        )
-          return state;
-
-        // Remove from optimistic tracking (original data restored via TanStack Query)
-        const { [id]: _optimistic, ...remainingOptimistic } =
-          collectionState.optimistic;
-
-        return {
-          collections: {
-            ...state.collections,
-            [collection]: {
-              ...collectionState,
-              optimistic: remainingOptimistic,
-              lastUpdated: Date.now(),
-            },
-          },
-        };
-      });
+      set((state) =>
+        withoutOverlay(state, collection, id, CRUD_OPERATION.UPDATE)
+      );
     },
 
     deleteOptimistic: (
@@ -555,87 +371,27 @@ export const useCrudStore = createDoNotDevStore<CrudState & CrudActions>({
       id: string,
       originalData: unknown
     ) => {
-      set((state) => {
-        const collectionState = state.collections[collection];
-        if (!collectionState) return state;
-
-        return {
-          collections: {
-            ...state.collections,
-            [collection]: {
-              ...collectionState,
-              optimistic: {
-                ...collectionState.optimistic,
-                [id]: {
-                  tempId: id,
-                  originalData,
-                  optimisticData: null, // deleted items have no display data
-                  status: OPTIMISTIC_STATUSES.PENDING,
-                  operation: CRUD_OPERATION.DELETE,
-                },
-              },
-              lastUpdated: Date.now(),
-            },
-          },
-        };
-      });
+      set((state) =>
+        withOverlay(
+          state,
+          collection,
+          id,
+          CRUD_OPERATION.DELETE,
+          null,
+          originalData
+        )
+      );
     },
 
     confirmDelete: (collection: string, id: string) => {
-      set((state) => {
-        const collectionState = state.collections[collection];
-        if (!collectionState)
-          return { confirmedWrites: state.confirmedWrites + 1 };
-
-        // Remove from optimistic tracking
-        const { [id]: _optimistic, ...remainingOptimistic } =
-          collectionState.optimistic;
-
-        return {
-          confirmedWrites: state.confirmedWrites + 1,
-          collections: {
-            ...state.collections,
-            [collection]: {
-              ...collectionState,
-              optimistic: remainingOptimistic,
-            },
-          },
-        };
-      });
+      set((state) => withConfirmed(state, collection, id));
     },
 
     rejectDelete: (collection: string, id: string) => {
-      set((state) => {
-        const collectionState = state.collections[collection];
-        if (!collectionState) return state;
-
-        const optimisticMeta = collectionState.optimistic[id];
-        if (
-          !optimisticMeta ||
-          optimisticMeta.operation !== CRUD_OPERATION.DELETE
-        )
-          return state;
-
-        // Remove from optimistic tracking (item restored via TanStack Query cache)
-        const { [id]: _optimistic, ...remainingOptimistic } =
-          collectionState.optimistic;
-
-        return {
-          collections: {
-            ...state.collections,
-            [collection]: {
-              ...collectionState,
-              optimistic: remainingOptimistic,
-              lastUpdated: Date.now(),
-            },
-          },
-        };
-      });
+      set((state) =>
+        withoutOverlay(state, collection, id, CRUD_OPERATION.DELETE)
+      );
     },
-
-    // ===================================================================
-    // Getters
-    // ===================================================================
 
     getLoading: (collection: string) => {
       return get().collections[collection]?.loading || false;

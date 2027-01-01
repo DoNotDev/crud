@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/index.ts
-
 /**
  * @fileoverview CRUD components
  * @description Form renderers and components for CRUD operations

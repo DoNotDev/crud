@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/form/fields/index.ts
-
 /**
  * @fileoverview Form field components
  * @description Form input components for CRUD operations

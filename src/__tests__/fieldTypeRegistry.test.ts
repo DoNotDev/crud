@@ -1,5 +1,3 @@
-// packages/features/crud/src/__tests__/fieldTypeRegistry.test.ts
-
 /**
  * @fileoverview The registry always carries the built-in field types
  * @description Any reader, first or not, sees the built-ins: the registry module registers them

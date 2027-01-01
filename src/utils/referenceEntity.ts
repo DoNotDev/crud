@@ -1,5 +1,3 @@
-// packages/features/crud/src/utils/referenceEntity.ts
-
 /**
  * @fileoverview Reference target resolution
  * @description Resolves a reference field's collection (`validation.reference`) to the
@@ -12,7 +10,18 @@
  */
 
 import { getEntityByCollection } from '@donotdev/core';
-import type { AnyEntity } from '@donotdev/core';
+import type { AnyEntity, QueryOptions } from '@donotdev/core';
+
+import { AUTO_CLIENT_LIMIT } from './cursorPages';
+
+/**
+ * `useCrudList` options of a referenced collection (picker choices, labels): every row one
+ * read allows, where the default would switch to pages of 10 past that.
+ */
+export const REFERENCE_LIST_OPTIONS: {
+  pagination: 'client';
+  queryOptions: QueryOptions;
+} = { pagination: 'client', queryOptions: { limit: AUTO_CLIENT_LIMIT } };
 
 const warnedCollections = new Set<string>();
 

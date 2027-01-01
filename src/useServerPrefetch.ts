@@ -1,5 +1,3 @@
-// packages/features/crud/src/useServerPrefetch.ts
-
 /**
  * @fileoverview useServerPrefetch - Internal server-render prefetch for CRUD queries
  * @description Shared by useBaseCrudList and useCrudDoc. Not exported to consumers.
@@ -71,11 +69,6 @@ export function useServerPrefetch<TData>(
       ));
   if (!canRead) return;
 
-  // Thrown, not `use()`d: the hooks of one component suspend one after another, and
-  // React's `use()` replays an earlier hook's settled promise in the same slot,
-  // rendering this hook without its data (TanStack's suspense throws too). A failed
-  // read settles to undefined: the retry sees the error, renders loading, and the
-  // browser (which receives no data for it) fetches it again — same first paint.
   throw queryClient.fetchQuery(query).then(
     () => undefined,
     () => undefined

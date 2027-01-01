@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/form/fields/DurationFieldComponent.tsx
-
 /**
  * @fileoverview Duration Field Component
  * @description Form field for duration in minutes. Preset chips (30m, 1h, 1h30, etc.)
@@ -11,7 +9,7 @@
  */
 
 import { Clock } from 'lucide-react';
-import { useState, useMemo, useId } from 'react';
+import { useId, useState } from 'react';
 import type { ComponentType } from 'react';
 
 import {
@@ -22,6 +20,8 @@ import {
   FieldMessage,
   fieldMessageAria,
 } from '@donotdev/components';
+import { formatFieldText, useTranslation } from '@donotdev/core';
+import type { EntityField } from '@donotdev/core';
 
 /** Preset durations in minutes */
 export const DURATION_PRESETS = [15, 30, 45, 60, 90, 120, 150, 180] as const;
@@ -50,37 +50,38 @@ export interface DurationFieldComponentProps {
   /** Step for custom slider (default 5) */
   step?: number;
   /**
-   * Translation function for preset labels (e.g. t('crud:duration.30m')).
-   * Receives i18n key; return value is the chip label.
+   * Translation function of the labels (`crud:duration.*`). Default: the app's own.
    */
   t?: (key: string, options?: Record<string, unknown>) => string;
 }
 
-const PRESET_I18N_KEYS: Record<number, string> = {
-  15: 'duration.15m',
-  30: 'duration.30m',
-  45: 'duration.45m',
-  60: 'duration.1h',
-  90: 'duration.1h30',
-  120: 'duration.2h',
-  150: 'duration.2h30',
-  180: 'duration.3h',
+const PRESET_I18N_KEYS: Record<(typeof DURATION_PRESETS)[number], string> = {
+  15: 'crud:duration.15m',
+  30: 'crud:duration.30m',
+  45: 'crud:duration.45m',
+  60: 'crud:duration.1h',
+  90: 'crud:duration.1h30',
+  120: 'crud:duration.2h',
+  150: 'crud:duration.2h30',
+  180: 'crud:duration.3h',
 };
 
-function formatPresetLabel(
-  minutes: number,
-  t: ((k: string, o?: Record<string, unknown>) => string) | undefined
-): string {
-  const fallback =
-    minutes < 60
-      ? `${minutes}m`
-      : minutes % 60 === 0
-        ? `${minutes / 60}h`
-        : `${Math.floor(minutes / 60)}h${minutes % 60}`;
-  const key = PRESET_I18N_KEYS[minutes];
-  if (!t || !key) return fallback;
-  return t(`crud:${key}`) ?? fallback;
-}
+const DURATION_FIELD = { type: 'duration' } as EntityField;
+
+/** Where the custom slider starts when no duration is set yet. */
+const CUSTOM_START_MINUTES = 30;
+
+const LABEL_STYLE = {
+  fontSize: 'var(--font-size-sm)',
+  fontWeight: 500,
+} as const;
+const READONLY_STYLE = {
+  color: 'var(--muted-foreground)',
+  fontSize: 'var(--font-size-sm)',
+} as const;
+const CHIPS_STYLE = { flexWrap: 'wrap' } as const;
+const CHIP_ICON_STYLE = { marginInlineEnd: 'var(--gap-sm)' } as const;
+const SLIDER_STYLE = { marginTop: 'var(--gap-sm)' } as const;
 
 /**
  * DurationFieldComponent - Preset chips + Custom slider for duration (minutes)
@@ -101,7 +102,7 @@ const DurationFieldComponent: ComponentType<DurationFieldComponentProps> = ({
   min = 0,
   max = 480,
   step = 5,
-  t,
+  t: givenT,
 }) => {
   const id = useId();
   const numericValue =
@@ -109,58 +110,29 @@ const DurationFieldComponent: ComponentType<DurationFieldComponentProps> = ({
   const isPreset = (DURATION_PRESETS as readonly number[]).includes(
     numericValue
   );
-  const [showCustom, setShowCustom] = useState(!isPreset && numericValue > 0);
+  // why: a value that is not a preset (a record loaded later) shows the slider by itself
+  const [customChosen, setCustomChosen] = useState(false);
+  const showCustom = customChosen || (!isPreset && numericValue > 0);
 
-  const presetLabels = useMemo(
-    () =>
-      DURATION_PRESETS.map((mins) => ({
-        minutes: mins,
-        label: formatPresetLabel(mins, t),
-      })),
-    [t]
-  );
-
-  const customLabel = t ? t('crud:duration.custom') : 'Custom';
+  const { t: crudT } = useTranslation('crud');
+  const t = givenT ?? crudT;
+  const presets = DURATION_PRESETS.map((minutes) => ({
+    minutes,
+    label: t(PRESET_I18N_KEYS[minutes]),
+    selected: !showCustom && numericValue === minutes,
+  }));
+  const customLabel = t('crud:duration.custom');
 
   if (readonly) {
-    const display =
-      numericValue === 0
-        ? t
-          ? t('crud:duration.zero')
-          : '—'
-        : numericValue < 60
-          ? t
-            ? t('crud:duration.minutes', {
-                count: numericValue,
-              })
-            : `${numericValue} min`
-          : t
-            ? t('crud:duration.hoursMinutes', {
-                hours: Math.floor(numericValue / 60),
-                minutes: numericValue % 60,
-              })
-            : `${Math.floor(numericValue / 60)}h${numericValue % 60 ? ` ${numericValue % 60}m` : ''}`;
     return (
       <Stack gap="tight">
-        <Label
-          required={required}
-          style={{ fontSize: 'var(--font-size-sm)', fontWeight: 500 }}
-        >
+        <Label required={required} style={LABEL_STYLE}>
           {label}
         </Label>
         <Stack direction="row" gap="tight" align="center">
-          <Clock
-            size={18}
-            style={{ color: 'var(--muted-foreground)' }}
-            aria-hidden
-          />
-          <span
-            style={{
-              color: 'var(--muted-foreground)',
-              fontSize: 'var(--font-size-sm)',
-            }}
-          >
-            {display}
+          <Clock size={18} style={READONLY_STYLE} aria-hidden />
+          <span style={READONLY_STYLE}>
+            {formatFieldText(numericValue, DURATION_FIELD, t)}
           </span>
         </Stack>
         <FieldMessage
@@ -174,37 +146,25 @@ const DurationFieldComponent: ComponentType<DurationFieldComponentProps> = ({
 
   return (
     <Stack>
-      <Label
-        required={required}
-        style={{ fontSize: 'var(--font-size-sm)', fontWeight: 500 }}
-      >
+      <Label required={required} style={LABEL_STYLE}>
         {label}
       </Label>
 
-      <Stack
-        direction="row"
-        gap="tight"
-        align="center"
-        style={{ flexWrap: 'wrap' }}
-      >
-        {presetLabels.map(({ minutes, label: chipLabel }) => (
+      <Stack direction="row" gap="tight" align="center" style={CHIPS_STYLE}>
+        {presets.map(({ minutes, label: chipLabel, selected }) => (
           <Button
             key={minutes}
             type="button"
-            variant={numericValue === minutes ? 'primary' : 'outline'}
+            variant={selected ? 'primary' : 'outline'}
             disabled={disabled}
             onClick={() => {
-              setShowCustom(false);
+              setCustomChosen(false);
               onChange(minutes);
             }}
-            aria-pressed={numericValue === minutes}
+            aria-pressed={selected}
             aria-label={chipLabel}
           >
-            <Clock
-              size={14}
-              style={{ marginRight: 'var(--gap-sm)' }}
-              aria-hidden
-            />
+            <Clock size={14} style={CHIP_ICON_STYLE} aria-hidden />
             {chipLabel}
           </Button>
         ))}
@@ -213,9 +173,8 @@ const DurationFieldComponent: ComponentType<DurationFieldComponentProps> = ({
           variant={showCustom ? 'primary' : 'outline'}
           disabled={disabled}
           onClick={() => {
-            setShowCustom(true);
-            if (!isPreset && numericValue > 0) onChange(numericValue);
-            else onChange(30);
+            setCustomChosen(true);
+            if (numericValue === 0) onChange(CUSTOM_START_MINUTES);
           }}
           aria-pressed={showCustom}
           aria-label={customLabel}
@@ -225,13 +184,15 @@ const DurationFieldComponent: ComponentType<DurationFieldComponentProps> = ({
       </Stack>
 
       {showCustom && (
-        <Stack gap="tight" style={{ marginTop: 'var(--gap-sm)' }}>
+        <Stack gap="tight" style={SLIDER_STYLE}>
           <Slider
             {...fieldMessageAria({ id: `${id}-message`, error, helperText })}
-            value={[isPreset ? 30 : numericValue]}
-            onValueChange={([v]) =>
-              onChange(Math.max(min, Math.min(max, v ?? 0)))
-            }
+            value={[numericValue]}
+            onValueChange={([v]) => {
+              // why: dragging onto a preset value must not hide the slider
+              setCustomChosen(true);
+              onChange(Math.max(min, Math.min(max, v ?? 0)));
+            }}
             min={min}
             max={max}
             step={step}

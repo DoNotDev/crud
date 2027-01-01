@@ -1,5 +1,3 @@
-// packages/features/crud/src/CrudService.internal.ts
-
 /**
  * @fileoverview CrudService internal helpers
  * @description Toast/audit/rate-limit/resilience helpers used by the CrudService
@@ -41,7 +39,6 @@ export function shouldShowSuccessToast(
 ): boolean {
   if (options?.showSuccessToast === true) return true;
   if (options?.showSuccessToast === false) return false;
-  // Undefined → check global setting
   return !self.store?.getState().hideSuccessToasts;
 }
 
@@ -50,7 +47,7 @@ export function shouldShowSuccessToast(
  * (copied from `entity.security` by createSchemas).
  * Returns empty array when no security config or piiFields defined.
  */
-export function getPiiFields(schema?: dndevSchema<unknown>): string[] {
+function getPiiFields(schema?: dndevSchema<unknown>): string[] {
   return schema?.metadata.security?.piiFields ?? [];
 }
 
@@ -76,6 +73,26 @@ export function decryptPiiRow<T>(
     row as unknown as Record<string, unknown>,
     piiFields
   ) as unknown as T;
+}
+
+/**
+ * Encrypt the PII fields of the values one write sends (mirror of {@link decryptPiiRow}).
+ * Every write that reaches the adapter goes through here.
+ *
+ * @param self - CrudService (its security context; none = no encryption)
+ * @param schema - Schema the values were validated with, carrying `metadata.security.piiFields`
+ * @param row - Values to write
+ * @returns The values with PII fields encrypted
+ */
+export function encryptPiiRow(
+  self: CrudServiceInternal,
+  schema: dndevSchema<unknown> | undefined,
+  row: Record<string, unknown>
+): Record<string, unknown> {
+  if (!self.security) return row;
+  const piiFields = getPiiFields(schema);
+  if (piiFields.length === 0) return row;
+  return self.security.encryptPii(row, piiFields);
 }
 
 /**
@@ -117,11 +134,6 @@ export function rateLimitKey(
     : collection;
 }
 
-/** Compose the in-flight mutation key for a given (collection, id). */
-export function mutationKey(collection: string, id: string): string {
-  return `${collection}:${id}`;
-}
-
 /**
  * Execute an adapter call with timeout and 1 retry on transient errors.
  * Transient errors: network errors, timeouts, 5xx status codes.
@@ -134,7 +146,6 @@ export async function withResilience<T>(
     return await withTimeout(operation(), timeoutMs);
   } catch (error) {
     if (isTransientError(error)) {
-      // Wait 2s then retry once
       await new Promise((resolve) => setTimeout(resolve, 2000));
       return await withTimeout(operation(), timeoutMs);
     }
@@ -144,26 +155,32 @@ export async function withResilience<T>(
 
 export function isTransientError(error: unknown): boolean {
   if (error instanceof Error) {
-    // Timeout errors are transient
     if (error.name === 'TimeoutError') return true;
-    // Network errors
     if (
       error.message.includes('Failed to fetch') ||
       error.message.includes('NetworkError') ||
       error.message.includes('network')
     )
       return true;
-    // Check for HTTP 5xx in error message (Supabase pattern)
     const statusMatch = error.message.match(/(?:status|code)\s*:?\s*(\d{3})/i);
     if (statusMatch?.[1] && parseInt(statusMatch[1]) >= 500) return true;
   }
   return false;
 }
 
-/** Ensure adapter is initialized from provider registry. */
-export async function ensureAdapter(self: CrudServiceInternal): Promise<void> {
-  if (self.adapter) return;
-  await self.initialize();
+/**
+ * The service's adapter, attached from the provider registry when it is not yet.
+ *
+ * @param self - CrudService
+ * @returns The adapter
+ * @throws When no CRUD provider is configured
+ */
+export async function ensureAdapter(
+  self: CrudServiceInternal
+): Promise<ICrudAdapter> {
+  if (!self.adapter) await self.initialize();
+  if (!self.adapter) throw new Error('Adapter not initialized');
+  return self.adapter;
 }
 
 /**
@@ -181,9 +198,6 @@ export function assertCanAccess(
   collection: string,
   schema?: dndevSchema<unknown>
 ): void {
-  // Null adapter means not yet initialized — skip this check; the caller will throw
-  // "Adapter not initialized" before any data access. Without this guard, null?.serverSideOnly
-  // evaluates to undefined (falsy), causing an access-restriction error instead of the correct one.
   if (!adapter) return;
   if (
     schema &&
@@ -200,10 +214,6 @@ export function assertCanAccess(
         `(serverSideOnly = true | dbLevelSecurity = true).`
     );
   }
-  // Read conditions and mirror fields are enforced by the database rules generated from the
-  // entities (Supabase) only: on a direct adapter no database rule filters the rows (the
-  // Firebase enforcement lists them as unenforceable, `dn deploy` refuses the entity), so the
-  // registered entity is refused rather than half read.
   const entity = adapter.serverSideOnly || adapter.dbLevelSecurity ? undefined : getEntityByCollection(collection);
   if (entity && hasReadRules(entity)) {
     throw new Error(
@@ -268,13 +278,11 @@ export function attachProviderImpl(self: CrudServiceInternal): boolean {
 export function getEntityName(collection: string): string {
   const i18n = getI18nInstance();
 
-  // Try entity-{collection}:name pattern (e.g., entity-cars:name)
   let entityNamespace = `entity-${collection}`;
   let translated = i18n.t('name', {
     ns: entityNamespace,
     defaultValue: null,
   });
-  // If translation found (not the key itself), return it
   if (
     translated &&
     translated !== 'name' &&
@@ -283,8 +291,6 @@ export function getEntityName(collection: string): string {
     return translated;
   }
 
-  // Try singular form (remove trailing 's' if collection ends with 's')
-  // This handles common case: collection="cars" → namespace="entity-car"
   if (collection.endsWith('s') && collection.length > 1) {
     const singular = collection.slice(0, -1);
     entityNamespace = `entity-${singular}`;
@@ -298,14 +304,12 @@ export function getEntityName(collection: string): string {
     }
   }
 
-  // Fallback to collection name
   return collection;
 }
 
 /**
- * Run a mutation with concurrent-mutation serialization per (collection, id).
- * Ensures sequential writes to the same document while allowing concurrent
- * writes across different documents.
+ * Run the writes to one document one after the other, in call order (each waits for the
+ * one before it, whatever its outcome); writes to different documents run in parallel.
  */
 export async function runSerializedMutation<T>(
   self: CrudServiceInternal,
@@ -313,12 +317,9 @@ export async function runSerializedMutation<T>(
   id: string,
   run: () => Promise<T>
 ): Promise<T> {
-  const key = mutationKey(collection, id);
-  const existing = self._inflightMutations.get(key);
-  if (existing) {
-    await existing.catch(() => {}); // Ignore previous errors
-  }
-  const promise = run();
+  const key = `${collection}:${id}`;
+  const previous = self._inflightMutations.get(key);
+  const promise = previous ? previous.catch(() => {}).then(run) : run();
   self._inflightMutations.set(key, promise);
   try {
     return await promise;

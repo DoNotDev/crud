@@ -1,5 +1,77 @@
 # @donotdev/crud
 
+## 0.5.3
+
+### Breaking Changes
+
+- **Field `value` is `unknown` and `t` options are `Record<string, unknown>`, no longer `any`**, on the field display components, `DisplayFieldRenderer`, `DisplayFormatter`, `MapFieldComponent` and `AddressFieldComponent`. Nothing changes at runtime. Migration: a custom field type's formatter narrows its value.
+
+### Patch Changes
+
+- **Phone field:** the country list holds each country once, named in the app's language and sorted by that name.
+
+- **Map field:** the JSON text follows a record loaded or a form reset (it kept the text of the first render and could write it back), and a map with a `target` key is stored as it is. `MapFieldComponent`'s `onChange` receives the object only. Migration: none.
+
+- **Dependent dropdown, combobox, radio and multiselect (`dependsOn`):** when the user changes the parent, a child value that is no longer offered is emptied (a multiselect keeps the others). Loading a record never empties a stored value; the combobox no longer puts the stored one back. Migration: none.
+
+- **Reference fields** offer every record one read allows (1,000; past that they offered 10) and always show the stored one; reference labels in lists cover the same rows. Migration: none.
+
+- **Currency field:** `1,000` and `1.000` are one thousand, not one. `1,50` and `1.50` are read as before. Migration: none.
+
+- **Forms:** a radio group is named by its label; the duration field shows its slider for a loaded custom value; new rows of a field array start `false` for checkbox and switch sub-fields. Migration: none.
+
+- **Badge and avatar inputs, image and avatar alt texts, text display labels** are translated (raw keys showed). Migration: none.
+
+- **Rich text** lists and quotes indent from the reading side (right-to-left languages). Migration: none.
+
+- **Cached lists sorted or filtered by a text range** are read again after a write when databases could order the two texts differently (capitals, accents, punctuation), instead of placing the row by guess. Migration: none.
+
+- **`EntityWorkflow` (`@donotdev/ui`): each step has its own form.** The next step kept the values of the previous one and ignored its prefilled values; `step.fields` now limits what the step shows, as documented; a step its `validation` refuses, or a failed `onComplete`, shows its message instead of « Saved ». A completed `persist` workflow no longer saves its progress again. New `submitStep` in `useEntityWorkflow`: `goNext` that throws the reason. Migration: a step whose `fields` lists only some of its entity's fields now shows only those.
+
+- **`TextFieldDisplay`, `LinkFieldDisplay`:** an email shows its address (it showed « [object Object] »), a stored week (`2025-W03`) no longer throws, and a `javascript:` URL is shown as text instead of a link. **Uploads:** « File upload failed » is in the user's language. Migration: none.
+
+- **Server pages of `useCrudList` start again when the sort, the filters or the page size change.** The cursors of the previous order were kept, so a jump to another page could show the wrong rows; `useReport` had the same fault on a page size change. Migration: none.
+
+- **`refresh` / `mutate` of a list reads it once**, no longer twice. Migration: none.
+
+- **`FormLayout`:** two forms on one page no longer share the id of their title. **`formatValue`** no longer changes the options object it is given. Migration: none.
+
+- **A long upload no longer ends in « Operation timed out ».** The 45 seconds count from the last progress, not from the start of the submit. Migration: none.
+
+- **Uploads: the form's progress bar moves, cancel stops the upload, and a slow upload is not started twice.** The progress of a file did not reach its form (0 then 100%). An upload is tried again after 30 s without progress, no longer 30 s after its start, and the stalled one is cancelled first. `useFileUpload`'s `uploadFn` gets a third argument, `signal`: pass it to `uploadFile` / `uploadImage`. Supabase reports no progress and cannot cancel a transfer that has started: there, 30 s still count from the start. Migration: none.
+
+- **File, document and image fields share one dropzone and one upload list.** A refused file says why in the user's language (type, size or number of files; the English text named the wrong limit for images). An image is removed and opened from the keyboard, with a name for screen readers. Migration: none.
+
+- **The link of a single `file` / `document` value is sanitized**, as the links of a list already were: a `javascript:` URL no longer reaches the page. An unnamed file reads « File » in the user's language, and sizes read the same everywhere (KB, MB). Migration: none.
+
+- **Number and amount fields show what is typed until the field is left.** With the `currency` or `mileage` mask the text was reformatted at each key (« 12 » became « 1.002 »); in Spanish, Polish and Portuguese a decimal comma was dropped (« 12,5 » read 125); a pasted « 1,234.56 » was read 1.23 by the currency field. Migration: none.
+
+- **`geopoint` field:** a negative coordinate can be typed. **`duration` field:** « Custom » keeps the current duration instead of jumping to 30 minutes. **`phone` field:** the country picked stays when another one has the same dial code (Canada went back to the United States). Migration: none.
+
+- **`address` field with Google Maps:** no request to Google for the address already stored, or for the one just picked; an older answer never replaces a newer one; suggestions come back after a failed request. Migration: none.
+
+- **`textarea` field:** `autoResize` works in forms. **`richtext` field:** a plain text area shows while the editor loads and when Tiptap is absent (the field disappeared); an emptied editor stores `''`, not `<p></p>`, so `required` refuses it. Migration: none.
+
+- **Texts of the phone, price, rating, geopoint and rich text fields are translated** (`crud:phone.*`, `price.options`, `rating.value`, `geopoint.*`, `richtext.placeholder`), and these fields follow the reading direction.
+
+- **`EntityFilters`, number and year filters:** the inputs show what is typed as it is typed, and empty when their chip is removed; the last year can be typed once the first is set; a filter chosen while another is being typed is no longer lost. A `time` field filters between two times. Migration: none.
+
+- **`matchesFilter` / `applyFilters`, date ranges:** the « to » day is included up to its end (a timestamp of that day was left out), and `month`, `week` and `time` fields match (they never did). Migration: none.
+
+- **`addOptimistic` / `updateOptimistic` encrypt private fields and check access.** Fields listed in `security.piiFields` were sent and stored unencrypted by these two, and a direct adapter could write a collection with restricted fields through them. They now run the same steps as `add` / `update`. Rows already written this way stay unencrypted until written again. Migration: none.
+
+- **`add` caches private fields readable**, no longer their encrypted value.
+
+- **Three writes or more to one row at once run one after the other, in call order.** From the third on, a write could run together with the one before it. Migration: none.
+
+- **A refused write leaves the cache as it is.** The row as it was before the write was put back, over a newer value received meanwhile. Migration: none.
+
+- **A draft is no longer refused in the browser for a unique key with `skipForDrafts`**, as the server already did. Migration: none.
+
+- **Crop and rotation in the image editor are applied.** « Apply » closed the editor and the original was uploaded. The edited image now takes its place, rotation included, for images already uploaded too (downloaded first: the bucket must allow the site's origin), with the field's size limit and background. A failure is shown. Migration: none.
+
+- **Dates and numbers of a list, and the order of filter options, use core's shared formatters.** Same text; a value that is not a date shows `-` in `DateFieldDisplay` and `TimestampFieldDisplay`, no longer « Invalid Date ». Migration: none.
+
 ## 0.5.2
 
 ### Minor Changes

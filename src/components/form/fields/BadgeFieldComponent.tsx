@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/form/fields/BadgeFieldComponent.tsx
-
 /**
  * @fileoverview BadgeFieldComponent
  * @description Input field for badge text with preview
@@ -37,8 +35,7 @@ export interface BadgeFieldComponentProps extends Omit<
   /** Helper text under the field while there is no error */
   helperText?: string;
   /** Translation function */
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: t prop signature shared by field components; narrowing it is a breaking change for callers
-  t: (key: string, options?: Record<string, any>) => string;
+  t: (key: string, options?: Record<string, unknown>) => string;
   /** Badge variant */
   variant?: 'default' | 'secondary' | 'destructive' | 'outline';
 }
@@ -67,13 +64,13 @@ export const BadgeFieldComponent: ComponentType<BadgeFieldComponentProps> = ({
     <Stack>
       <Stack direction="row" align="center">
         <Badge variant={variant} style={{ minWidth: 0 }}>
-          {value || t('common.badgePreview')}
+          {value || t('crud:badge.preview')}
         </Badge>
         <div className="dndev-flex-1">
           <Input
             type="text"
             className={cn('dndev-w-full', className)}
-            placeholder={t('common.enterBadgeText')}
+            placeholder={t('crud:badge.placeholder')}
             value={value}
             onChange={(e) => onChange(e.target.value)}
             {...fieldMessageAria({

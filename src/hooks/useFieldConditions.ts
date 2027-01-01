@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/hooks/useFieldConditions.ts
 
 /**
  * @fileoverview useFieldConditions hook
@@ -60,7 +59,6 @@ export function useFieldConditions<
   fields: readonly RenderableField[],
   control: Control<TFieldValues, unknown, TTransformedValues>
 ): Record<string, ConditionResult> {
-  // Only the fields that actually declare conditions — the rest never affect the result
   const conditionFields = useMemo(
     () => fields.filter((f) => f.config.conditions),
     [fields]
@@ -81,7 +79,6 @@ export function useFieldConditions<
 
       const results: Record<string, ConditionResult> = {};
       for (const field of conditionFields) {
-        // Extension fields (`scope`) read their extension's values.
         const scoped = field.scope
           ? (values as Record<string, unknown>)[field.scope]
           : values;

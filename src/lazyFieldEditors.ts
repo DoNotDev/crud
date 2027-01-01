@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/lazyFieldEditors.ts
 
 /**
  * @fileoverview The lazy field editors: one table (SSOT)
@@ -55,9 +54,6 @@ interface LazyFieldEditor {
    */
   minHeight: string | ((config: EntityField) => string);
 }
-
-// Heights below are read from each editor's markup (empty state), in rem and design tokens
-// so they follow the density: label line 1.25rem, tight gap 0.5rem, text line 1.5rem.
 
 /** One control with its label inside (Input, Combobox, DatePicker, switch row): one row (`--touch-target`). */
 const INPUT_ROW = '2.5rem';
@@ -378,7 +374,6 @@ export const LAZY_FIELD_EDITORS: Readonly<Record<string, LazyFieldEditor>> = {
     uncontrolled: adapters.hidden,
     minHeight: NO_HEIGHT,
   },
-  // Embeddings: written by app code, never a form input (getFieldsForOperation skips them)
   vector: {
     component: editors.text,
     uncontrolled: adapters.hidden,

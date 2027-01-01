@@ -84,7 +84,6 @@ describe('getSortOptions', () => {
       'name:asc',
       'name:desc',
     ]);
-    // Owner 2026-12-01: the entity's own order reads "Recommended", never "<field> (ascending)".
     expect(getSortOptions(entity)[0]!.kind).toBe('recommended');
     const byName = build({ defaultSort: { field: 'name', direction: 'desc' } });
     expect(getSortOptions(byName).map((o) => o.id)).toEqual([
@@ -96,8 +95,6 @@ describe('getSortOptions', () => {
   });
 });
 
-// Owner 2026-12-01 (catalogue price sorts): an app-computed sort is the app's to apply; the
-// database would refuse its column.
 describe('app-computed sorts (EntityFilters extraSorts)', () => {
   it('a sort on a field the entity does not have is the app\'s, never the query\'s', () => {
     const entity = build();

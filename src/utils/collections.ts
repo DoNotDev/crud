@@ -1,5 +1,3 @@
-// packages/features/crud/src/utils/collections.ts
-
 /**
  * @fileoverview Collection utilities
  * @description Utilities for working with collections and subcollections
@@ -21,8 +19,8 @@ import { getCrudService } from '../CrudService';
  * @author AMBROISE PARK Consulting
  */
 export interface DeterministicSubcollectionConfig<T> {
-  path: (userId: string) => string; // e.g., users/{uid}/plan
-  idOf: (item: T) => string; // e.g., day → "1"
+  path: (userId: string) => string;
+  idOf: (item: T) => string;
   schema: dndevSchema<T>;
   range?: { start: number; end: number };
 }
@@ -35,9 +33,9 @@ export interface DeterministicSubcollectionConfig<T> {
  * @author AMBROISE PARK Consulting
  */
 export interface AppendSubcollectionConfig<T extends Record<string, unknown>> {
-  path: (userId: string) => string; // e.g., users/{uid}/results
+  path: (userId: string) => string;
   schema: dndevSchema<T>;
-  idFrom?: (item: CrudCreateInput<T>) => string; // optional idempotency key
+  idFrom?: (item: CrudCreateInput<T>) => string;
 }
 
 /**

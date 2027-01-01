@@ -3,10 +3,6 @@ import { dirname, resolve } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-// Bundle weight regression: a list page's first load must not carry form controls or
-// react-hook-form just to resolve reference labels or to show the filters. The scan follows
-// the relative STATIC imports of a file (dynamic `import()` and `import type` are skipped,
-// they add nothing to the entry chunk) and reports every file importing react-hook-form.
 
 const SRC = resolve(__dirname, '../..');
 const STATIC_IMPORT = /^(?:import|export)\s+(?!type\b)[^;]*?from\s+'([^']+)'/gm;

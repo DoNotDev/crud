@@ -1,5 +1,3 @@
-// packages/features/crud/src/types.ts
-
 /**
  * @fileoverview Shared CRUD Types
  * @description Types shared between CrudService and CrudStore.
@@ -62,7 +60,7 @@ export type CrudOperation =
  */
 export interface OptimisticMeta {
   tempId: string;
-  originalData: unknown | null; // null = new item (add operation)
+  originalData: unknown | null;
   /** Current optimistic data to display (the new/updated value) */
   optimisticData: unknown;
   status: OptimisticStatus;
@@ -129,7 +127,6 @@ export interface CrudState {
    */
   confirmedWrites: number;
 
-  // State per collection
   collections: Record<
     string,
     {
@@ -153,19 +150,16 @@ export interface CrudState {
  * @author AMBROISE PARK Consulting
  */
 export interface CrudActions {
-  // Service management
   setCrudService: (service: CrudServiceInterface) => void;
 
   /** Set global flag to hide success toasts (called from app bootstrap) */
   setHideSuccessToasts: (hide: boolean) => void;
 
-  // Collection-level domain methods
   setLoading: (collection: string, loading: boolean) => void;
   setError: (collection: string, error: Error | null) => void;
   clearCollection: (collection: string) => void;
   clearError: (collection: string) => void;
 
-  // UI state (filters, favorites, pageSize) - persists across navigation
   setFilters: (collection: string, filters: FilterState) => void;
   setSort: (collection: string, sort: CrudSortChoice) => void;
   setShowFavoritesOnly: (collection: string, show: boolean) => void;
@@ -188,7 +182,6 @@ export interface CrudActions {
   getShowFavoritesOnly: (collection: string) => boolean;
   getPageSize: (collection: string) => number | undefined;
 
-  // Optimistic operations
   /** Add item optimistically (before server confirms) */
   addOptimistic: (collection: string, tempId: string, data: unknown) => void;
   /** Confirm optimistic add - replace temp item with real item */
@@ -224,7 +217,6 @@ export interface CrudActions {
   /** Reject optimistic delete - restore item */
   rejectDelete: (collection: string, id: string) => void;
 
-  // Getters
   getLoading: (collection: string) => boolean;
   getError: (collection: string) => Error | null;
   /** Check if item is optimistic (not yet confirmed by server) */
@@ -285,14 +277,6 @@ export interface MutationOptions {
 }
 
 /**
- * CRUD Service Interface
- * Complete interface for CRUD operations with caching and optimistic updates
- *
- * @version 0.1.0
- * @since 0.0.1
- * @author AMBROISE PARK Consulting
- */
-/**
  * TanStack query descriptor of a report read ({@link CrudServiceInterface.getReportQueryOptions}).
  * Its key is `['report', view, <schema field names, sorted>, JSON.stringify(queryOptions)]`
  * (`reportQueryKey`: the columns read are part of it), never `['crud', ...]`:
@@ -307,6 +291,14 @@ export interface CrudReportQuery<T> {
   queryFn: (context: { client: QueryClient }) => Promise<PaginatedQueryResult<T>>;
 }
 
+/**
+ * CRUD Service Interface
+ * Complete interface for CRUD operations with caching and optimistic updates
+ *
+ * @version 0.1.0
+ * @since 0.0.1
+ * @author AMBROISE PARK Consulting
+ */
 export interface CrudServiceInterface {
   /** Initialize the CRUD adapter from the provider registry. Call configureProviders() first. */
   initialize(): Promise<void>;
@@ -316,7 +308,6 @@ export interface CrudServiceInterface {
   bindRequestAccessToken(client: object, accessToken: string): boolean;
   setStore(store: CrudStoreApi): void;
 
-  // Query options for reactive hooks (useQuery)
   /** Schema accepts unknown since OperationSchemas stores dndevSchema<unknown>. T is for return type. */
   getListQueryOptions<T>(
     collection: string,
@@ -345,7 +336,6 @@ export interface CrudServiceInterface {
     cacheOptions?: CacheOptions
   ): CrudDocQuery<T>;
 
-  // Read operations (with caching)
   get<T>(
     collection: string,
     id: string,
@@ -360,7 +350,6 @@ export interface CrudServiceInterface {
     schemaType?: ListSchemaType
   ): Promise<PaginatedQueryResult<T>>;
 
-  // Write operations (with optimistic + cache updates)
   set<T>(
     collection: string,
     id: string,
@@ -416,7 +405,6 @@ export interface CrudServiceInterface {
     options?: MutationOptions
   ): Promise<BulkResult>;
 
-  // Subscriptions (with cache sync)
   subscribe<T>(
     collection: string,
     id: string,
@@ -430,7 +418,6 @@ export interface CrudServiceInterface {
     schema: dndevSchema<T>
   ): () => void;
 
-  // Optimistic operations
   /** Add with optimistic update - shows item immediately, confirms/rolls back after server */
   addOptimistic<T extends { id?: string }>(
     collection: string,
@@ -453,7 +440,6 @@ export interface CrudServiceInterface {
     options?: MutationOptions
   ): Promise<void>;
 
-  // Cache control
   /** Invalidate all cached queries for a collection */
   invalidateCollection(collection: string): Promise<void>;
   /**

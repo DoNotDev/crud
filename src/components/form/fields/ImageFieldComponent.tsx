@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/components/form/fields/ImageFieldComponent.tsx
 
 /**
  * @fileoverview Image Field Component
@@ -27,16 +26,15 @@ import {
   arrayMove,
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { Upload, X, Loader2, GripVertical } from 'lucide-react';
+import { X, Loader2, GripVertical } from 'lucide-react';
 import {
   forwardRef,
-  useCallback,
   useId,
   useImperativeHandle,
   useRef,
   useState,
 } from 'react';
-import type { ChangeEvent, DragEvent } from 'react';
+import type { CSSProperties } from 'react';
 
 import {
   FieldMessage,
@@ -49,17 +47,85 @@ import {
 import { useTranslation } from '@donotdev/core';
 import type { Picture } from '@donotdev/core';
 
+import { UploadDropzone } from './internal/UploadDropzone';
 import { useUploadFolder } from '../../../contexts/UploadContext';
 import { useFileUpload } from '../../../hooks/useFileUpload';
 import type { FileEntry } from '../../../stores/UploadStore';
 import { processImage } from '../../../utils/imageProcessing';
 import type { ProcessImageOptions } from '../../../utils/imageProcessing';
 import { uploadImage } from '../../../utils/imageStorage';
-import type { ImageMetadata } from '../../../utils/imageUtils';
 import { ImageViewerDialog } from '../internal/ImageViewerDialog';
 
-// Stable reference for accept types
-const IMAGE_ACCEPT_TYPES = ['image/*'];
+const IMAGE_ACCEPT = 'image/*';
+const IMAGE_ACCEPT_TYPES = [IMAGE_ACCEPT];
+
+const TILE_STYLE: CSSProperties = {
+  position: 'relative',
+  width: 100,
+  height: 100,
+  borderRadius: 'var(--radius-md)',
+  border: 'var(--border-width) solid var(--border)',
+  overflow: 'hidden',
+  backgroundColor: 'var(--surface)',
+  userSelect: 'none',
+};
+const TILE_STATUS_STYLE: CSSProperties = { width: '100%', height: '100%' };
+const SPINNER_STYLE: CSSProperties = { animation: 'spin 1s linear infinite' };
+const PROGRESS_STYLE: CSSProperties = { width: '80%' };
+const ERROR_ICON_STYLE: CSSProperties = { color: 'var(--destructive)' };
+const OVERLAY_STYLE: CSSProperties = {
+  position: 'absolute',
+  top: 4,
+  background: 'rgba(0,0,0,0.5)',
+  borderRadius: 'var(--radius-interactive)',
+  display: 'flex',
+  zIndex: 2,
+};
+const GRIP_STYLE: CSSProperties = {
+  ...OVERLAY_STYLE,
+  insetInlineStart: 4,
+  padding: 2,
+  pointerEvents: 'none',
+};
+const GRIP_ICON_STYLE: CSSProperties = {
+  color: 'white',
+  width: 14,
+  height: 14,
+};
+const REMOVE_STYLE: CSSProperties = {
+  ...OVERLAY_STYLE,
+  insetInlineEnd: 4,
+  padding: 4,
+  border: 'none',
+  cursor: 'pointer',
+};
+const REMOVE_ICON_STYLE: CSSProperties = {
+  color: 'white',
+  width: 16,
+  height: 16,
+};
+const IMAGE_STYLE: CSSProperties = {
+  width: '100%',
+  height: '100%',
+  objectFit: 'cover',
+  pointerEvents: 'none',
+  userSelect: 'none',
+};
+const PENDING_STYLE: CSSProperties = {
+  position: 'absolute',
+  bottom: 0,
+  insetInline: 0,
+  padding: 4,
+  background: 'rgba(0,0,0,0.7)',
+  textAlign: 'center',
+  pointerEvents: 'none',
+};
+const PENDING_TEXT_STYLE: CSSProperties = { color: 'white' };
+const TILES_STYLE: CSSProperties = {
+  display: 'flex',
+  flexWrap: 'wrap',
+  gap: 'var(--gap-md)',
+};
 
 export interface ImageFieldComponentProps {
   /** Field name (for upload registration) */
@@ -99,33 +165,13 @@ export interface ImageFieldComponentProps {
    * quality 0.85 / 0.65, white background. Entity fields set it through
    * `options.fieldSpecific.image`.
    */
-  processing?: Omit<ProcessImageOptions, 'crop'>;
+  processing?: Omit<ProcessImageOptions, 'crop' | 'rotation'>;
 }
 
 export interface ImageFieldComponentRef {
   upload: () => Promise<void>;
   focus: () => void;
 }
-
-/**
- * Convert FileEntry to ImageMetadata for ImageViewerDialog
- */
-function toImageMetadata(file: FileEntry): ImageMetadata {
-  return {
-    id: file.id,
-    file: file.file,
-    previewURL: file.previewURL,
-    hash: '',
-    rotation: 0,
-    uploadProgress: file.progress,
-    uploaded: file.uploaded as Picture | null,
-    error: file.error,
-  };
-}
-
-// =============================================================================
-// SortableImageItem - Individual draggable image thumbnail
-// =============================================================================
 
 interface SortableImageItemProps {
   file: FileEntry;
@@ -156,27 +202,13 @@ function SortableImageItem({
   const isFileUploading = file.progress !== null && file.progress < 100;
   const canDrag = multiple && !isFileUploading;
 
-  const style = {
+  const style: CSSProperties = {
+    ...TILE_STYLE,
     transform: CSS.Transform.toString(transform),
     transition,
-    position: 'relative' as const,
-    width: 100,
-    height: 100,
-    borderRadius: 'var(--radius-md)',
-    border: 'var(--border-width) solid var(--border)',
-    overflow: 'hidden',
-    backgroundColor: 'var(--surface)',
     opacity: isDragging ? 0.5 : 1,
     cursor: canDrag ? 'grab' : 'pointer',
-    userSelect: 'none' as const,
     touchAction: canDrag ? 'none' : 'auto',
-  };
-
-  // Handle click - only open viewer if not dragging
-  const handleClick = () => {
-    if (!isDragging) {
-      onImageClick(index);
-    }
   };
 
   return (
@@ -185,65 +217,45 @@ function SortableImageItem({
       style={style}
       {...attributes}
       {...(canDrag ? listeners : {})}
-      onClick={handleClick}
+      onClick={() => {
+        if (!isDragging) onImageClick(index);
+      }}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return;
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onImageClick(index);
+        }
+      }}
     >
       {isFileUploading ? (
-        <Stack
-          align="center"
-          justify="center"
-          style={{ width: '100%', height: '100%' }}
-        >
-          <Loader2 style={{ animation: 'spin 1s linear infinite' }} />
-          <Progress value={file.progress || 0} style={{ width: '80%' }} />
+        <Stack align="center" justify="center" style={TILE_STATUS_STYLE}>
+          <Loader2 style={SPINNER_STYLE} />
+          <Progress value={file.progress || 0} style={PROGRESS_STYLE} />
         </Stack>
       ) : file.error ? (
-        <Stack
-          align="center"
-          justify="center"
-          style={{ width: '100%', height: '100%' }}
-        >
-          <X style={{ color: 'var(--destructive)' }} />
+        <Stack align="center" justify="center" style={TILE_STATUS_STYLE}>
+          <X style={ERROR_ICON_STYLE} />
           <Text variant="destructive" level="small">
             {file.error}
           </Text>
         </Stack>
       ) : (
         <>
-          {/* Drag indicator (multiple mode) - visual hint only */}
           {multiple && (
-            <div
-              style={{
-                position: 'absolute',
-                top: 4,
-                left: 4,
-                padding: 2,
-                background: 'rgba(0,0,0,0.5)',
-                borderRadius: 'var(--radius-interactive)',
-                display: 'flex',
-                zIndex: 2,
-                pointerEvents: 'none',
-              }}
-            >
-              <GripVertical style={{ color: 'white', width: 14, height: 14 }} />
+            <div style={GRIP_STYLE}>
+              <GripVertical style={GRIP_ICON_STYLE} />
             </div>
           )}
 
-          {/* Image */}
           <img
             src={file.previewURL}
             alt={t('image.alt.upload', { index: index + 1 })}
             draggable={false}
             onError={handleImageError}
-            style={{
-              width: '100%',
-              height: '100%',
-              objectFit: 'cover',
-              pointerEvents: 'none',
-              userSelect: 'none',
-            }}
+            style={IMAGE_STYLE}
           />
 
-          {/* Remove button - stops propagation to prevent drag/click */}
           <button
             type="button"
             onClick={(e) => {
@@ -251,37 +263,15 @@ function SortableImageItem({
               onRemove(file.id);
             }}
             onPointerDown={(e) => e.stopPropagation()}
-            style={{
-              position: 'absolute',
-              top: 4,
-              right: 4,
-              padding: 4,
-              background: 'rgba(0,0,0,0.5)',
-              border: 'none',
-              borderRadius: 'var(--radius-interactive)',
-              cursor: 'pointer',
-              display: 'flex',
-              zIndex: 2,
-            }}
+            aria-label={t('image.delete.ariaLabel', { index: index + 1 })}
+            style={REMOVE_STYLE}
           >
-            <X style={{ color: 'white', width: 16, height: 16 }} />
+            <X style={REMOVE_ICON_STYLE} />
           </button>
 
-          {/* Pending indicator */}
           {!file.uploaded && (
-            <div
-              style={{
-                position: 'absolute',
-                bottom: 0,
-                left: 0,
-                right: 0,
-                padding: 4,
-                background: 'rgba(0,0,0,0.7)',
-                textAlign: 'center',
-                pointerEvents: 'none',
-              }}
-            >
-              <Text variant="muted" level="small" style={{ color: 'white' }}>
+            <div style={PENDING_STYLE}>
+              <Text variant="muted" level="small" style={PENDING_TEXT_STYLE}>
                 {t('image.upload.pending')}
               </Text>
             </div>
@@ -291,10 +281,6 @@ function SortableImageItem({
     </div>
   );
 }
-
-// =============================================================================
-// ImageFieldComponent - Main component
-// =============================================================================
 
 /**
  * ImageFieldComponent - Image upload with viewer dialog for crop/rotate and drag-to-reorder
@@ -325,108 +311,63 @@ const ImageFieldComponent = forwardRef<
     const { t } = useTranslation('crud');
     const fileInputRef = useRef<HTMLInputElement>(null);
 
-    // Viewer dialog state
     const [viewerOpen, setViewerOpen] = useState(false);
     const [selectedIndex, setSelectedIndex] = useState(0);
 
-    // Configure sensors for both mouse and touch
     const sensors = useSensors(
       useSensor(PointerSensor, {
         activationConstraint: {
-          distance: 8, // 8px movement before drag starts (prevents accidental drags)
+          distance: 8,
         },
       }),
       useSensor(TouchSensor, {
         activationConstraint: {
-          delay: 200, // 200ms hold before drag starts on touch
-          tolerance: 5, // 5px movement tolerance during delay
+          delay: 200,
+          tolerance: 5,
         },
       })
     );
 
-    // The entity's folder inside an entity form (UploadProvider formId), read at upload time
     const uploadFolder = useUploadFolder(name, storagePath);
 
-    // Upload function
-    const uploadFn = useCallback(
-      async (
-        file: File,
-        onProgress: (progress: number) => void
-      ): Promise<Picture> => {
-        const { fullBlob, thumbBlob } = await processImage(file, processing);
-        return uploadImage(fullBlob, thumbBlob, file.name, {
-          storagePath: uploadFolder(),
-          bucket,
-          onProgress: (p) => onProgress(p.progress),
-        });
-      },
-      [uploadFolder, bucket, processing]
-    );
-
-    const { files, addFiles, removeFile, reorderFiles } = useFileUpload({
-      name,
-      value,
-      onChange: onChange as (value: unknown) => void,
-      multiple,
-      maxFiles,
-      maxSize,
-      accept: IMAGE_ACCEPT_TYPES,
-      storagePath,
-      uploadFn,
-    });
-
-    // Handle file input
-    const handleFileInput = (e: ChangeEvent<HTMLInputElement>) => {
-      const inputFiles = Array.from(e.target.files || []);
-      if (inputFiles.length > 0) addFiles(inputFiles);
-      if (fileInputRef.current) fileInputRef.current.value = '';
+    const uploadFn = async (
+      file: File,
+      onProgress: (progress: number) => void,
+      signal?: AbortSignal
+    ): Promise<Picture> => {
+      const { fullBlob, thumbBlob } = await processImage(file, processing);
+      return uploadImage(fullBlob, thumbBlob, file.name, {
+        storagePath: uploadFolder(),
+        bucket,
+        onProgress: (p) => onProgress(p.progress),
+        signal,
+      });
     };
 
-    // Handle drop on dropzone (external file drops only)
-    const handleDrop = useCallback(
-      (e: DragEvent<HTMLDivElement>) => {
-        e.preventDefault();
-        e.stopPropagation();
-        if (e.dataTransfer.files.length > 0) {
-          addFiles(Array.from(e.dataTransfer.files));
-        }
-      },
-      [addFiles]
-    );
+    const { files, addFiles, replaceFile, removeFile, reorderFiles } =
+      useFileUpload({
+        name,
+        value,
+        onChange: onChange as (value: unknown) => void,
+        multiple,
+        maxFiles,
+        maxSize,
+        accept: IMAGE_ACCEPT_TYPES,
+        storagePath,
+        uploadFn,
+      });
 
-    // Handle drag end for reordering - delegates to store via reorderFiles
-    const handleDragEnd = useCallback(
-      (event: DragEndEvent) => {
-        const { active, over } = event;
+    const handleDragEnd = ({ active, over }: DragEndEvent) => {
+      if (!over || active.id === over.id) return;
+      const ids = files.map((f) => f.id);
+      const from = ids.indexOf(String(active.id));
+      const to = ids.indexOf(String(over.id));
+      if (from !== -1 && to !== -1) reorderFiles(arrayMove(ids, from, to));
+    };
 
-        if (over && active.id !== over.id) {
-          const oldIndex = files.findIndex((f) => f.id === active.id);
-          const newIndex = files.findIndex((f) => f.id === over.id);
-
-          if (oldIndex !== -1 && newIndex !== -1) {
-            const reorderedIds = arrayMove(
-              files.map((f) => f.id),
-              oldIndex,
-              newIndex
-            );
-            reorderFiles(reorderedIds);
-          }
-        }
-      },
-      [files, reorderFiles]
-    );
-
-    // ImageViewerDialog handlers
     const handleImageClick = (index: number) => {
       setSelectedIndex(index);
       setViewerOpen(true);
-    };
-
-    const handleViewerUpdate = (
-      index: number,
-      updates: Partial<ImageMetadata>
-    ) => {
-      console.log('Update image', index, updates);
     };
 
     const handleViewerDelete = (index: number) => {
@@ -436,14 +377,9 @@ const ImageFieldComponent = forwardRef<
       }
     };
 
-    const handleViewerNavigate = (index: number) => {
-      setSelectedIndex(index);
-    };
-
     const messageId = `${useId()}-message`;
     const showDropzone = multiple || files.length === 0;
 
-    // Expose methods via ref
     useImperativeHandle(
       ref,
       () => ({
@@ -453,9 +389,6 @@ const ImageFieldComponent = forwardRef<
       []
     );
 
-    // Convert files to ImageMetadata for viewer
-    const imagesForViewer = files.map(toImageMetadata);
-
     return (
       <Stack gap="tight">
         <Text level="body" textAlign="start">
@@ -463,54 +396,32 @@ const ImageFieldComponent = forwardRef<
           {required && '*'}
         </Text>
 
-        {/* Dropzone */}
         {showDropzone && (
-          <div
-            role="button"
-            tabIndex={0}
-            // role=button takes no aria-invalid (ARIA 1.2): described by the message only
-            aria-describedby={
+          <UploadDropzone
+            inputRef={fileInputRef}
+            onFiles={addFiles}
+            label={t(
+              multiple
+                ? 'image.upload.ariaLabelMultiple'
+                : 'image.upload.ariaLabelSingle'
+            )}
+            hint={t(
+              multiple
+                ? 'image.upload.dropzoneMultiple'
+                : 'image.upload.dropzoneSingle'
+            )}
+            describedBy={
               fieldMessageAria({ id: messageId, error, helperText })[
                 'aria-describedby'
               ]
             }
-            onClick={() => fileInputRef.current?.click()}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ')
-                fileInputRef.current?.click();
-            }}
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={handleDrop}
-            style={{
-              border: `var(--border-width) dashed ${error ? 'var(--destructive)' : 'var(--border)'}`,
-              borderRadius: 'var(--radius-surface)',
-              padding: 'var(--gap-lg)',
-              backgroundColor: 'var(--surface)',
-              cursor: 'pointer',
-              textAlign: 'center',
-            }}
-          >
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/*"
-              capture={capture}
-              multiple={multiple}
-              style={{ display: 'none' }}
-              onChange={handleFileInput}
-            />
-            <Stack align="center">
-              <Upload style={{ color: 'var(--muted-foreground)' }} />
-              <Text variant="muted" level="small">
-                {multiple
-                  ? t('image.upload.dropzoneMultiple')
-                  : t('image.upload.dropzoneSingle')}
-              </Text>
-            </Stack>
-          </div>
+            invalid={Boolean(error)}
+            accept={IMAGE_ACCEPT}
+            capture={capture}
+            multiple={multiple}
+          />
         )}
 
-        {/* Image Previews - Sortable with @dnd-kit */}
         {files.length > 0 && (
           <DndContext
             sensors={sensors}
@@ -521,13 +432,7 @@ const ImageFieldComponent = forwardRef<
               items={files.map((f) => f.id)}
               strategy={rectSortingStrategy}
             >
-              <div
-                style={{
-                  display: 'flex',
-                  flexWrap: 'wrap',
-                  gap: 'var(--gap-md)',
-                }}
-              >
+              <div style={TILES_STYLE}>
                 {files.map((file, index) => (
                   <SortableImageItem
                     key={file.id}
@@ -546,15 +451,15 @@ const ImageFieldComponent = forwardRef<
 
         <FieldMessage id={messageId} error={error} helperText={helperText} />
 
-        {/* Image Viewer Dialog */}
         <ImageViewerDialog
-          images={imagesForViewer}
+          images={files}
           selectedIndex={selectedIndex}
           open={viewerOpen}
           onClose={() => setViewerOpen(false)}
-          onUpdate={handleViewerUpdate}
+          onReplace={replaceFile}
+          processing={processing}
           onDelete={handleViewerDelete}
-          onNavigate={handleViewerNavigate}
+          onNavigate={setSelectedIndex}
           multiple={multiple}
         />
       </Stack>

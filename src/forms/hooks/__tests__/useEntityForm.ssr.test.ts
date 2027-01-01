@@ -7,15 +7,15 @@
  * a hydration mismatch and an empty-then-filled flash (shop /compte, 0.3.7).
  */
 
+import { draftAcknowledgementEntity as entity } from '@dndev/test-entities';
 import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { useController } from 'react-hook-form';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { callerAs } from '../../../__tests__/fixtures/callers';
 import { useFormStore } from '../../../stores';
 import { useEntityForm } from '../useEntityForm';
-import { draftAcknowledgementEntity as entity } from '@dndev/test-entities';
-import { callerAs } from '../../../__tests__/fixtures/callers';
 
 const record = { id: 'record-1', title: 'Stored title', address: { street: 'Stored street', city: 'Stored city' } };
 

@@ -5,9 +5,9 @@
  * demanded from an admin, never from a user (even when the user's form holds it).
  */
 
+import { conditionalAddressEntity } from '@dndev/test-entities';
 import { describe, expect, it } from 'vitest';
 
-import { conditionalAddressEntity } from '@dndev/test-entities';
 import { defineEntity } from '@donotdev/core';
 import type { Caller } from '@donotdev/core';
 

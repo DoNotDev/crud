@@ -1,5 +1,3 @@
-// packages/features/crud/src/forms/hooks/__tests__/useEntityForm.storedRow.test.ts
-
 /**
  * @fileoverview The edit form follows the stored row
  * @description Owner decision F3b (`docs/decisions/2026-12-04-crud-cache-ssot.html`):
@@ -13,14 +11,14 @@
  * @author AMBROISE PARK Consulting
  */
 
+import { draftAcknowledgementEntity as entity } from '@dndev/test-entities';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { useController } from 'react-hook-form';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { callerAs } from '../../../__tests__/fixtures/callers';
 import { useFormStore } from '../../../stores';
 import { useEntityForm } from '../useEntityForm';
-import { draftAcknowledgementEntity as entity } from '@dndev/test-entities';
-import { callerAs } from '../../../__tests__/fixtures/callers';
 
 vi.mock('@donotdev/components', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@donotdev/components')>()),
@@ -155,10 +153,8 @@ describe('useEntityForm follows the stored row while not edited', () => {
           (error: unknown) => error
         );
     });
-    // The optimistic overlay shows the save (and a field written meanwhile).
     rerender({ row: { ...stored, title: 'Mine', note: 'Overlay note' } });
     expect(result.current.getValues('note')).toBe('Overlay note');
-    // The save fails: the overlay goes, the stored row is back.
     await act(async () => {
       request.reject(new Error('refused'));
       await pending;
@@ -185,7 +181,6 @@ describe('useEntityForm follows the stored row while not edited', () => {
         shouldDirty: true,
       })
     );
-    // Overlay of the save in flight.
     rerender({ row: { ...stored, title: 'Submitted' } });
     expect(result.current.getValues()).toMatchObject({
       title: 'Submitted',
@@ -195,7 +190,6 @@ describe('useEntityForm follows the stored row while not edited', () => {
       request.resolve();
       await pending;
     });
-    // The patched cache row (the saved values) arrives.
     rerender({ row: { ...stored, title: 'Submitted' } });
     expect(result.current.getValues()).toMatchObject({
       title: 'Submitted',
@@ -236,7 +230,6 @@ describe('useEntityForm follows the stored row while not edited', () => {
     expect(result.current.getFieldState('title').isDirty).toBe(false);
     expect(result.current.getFieldState('note').isDirty).toBe(true);
     expect(result.current.record).toMatchObject({ id: 'record-2' });
-    // The first record's pending edit went to its own draft.
     expect(
       useFormStore.getState().loadDraft(draftKeyOf('record-1'))?.data
     ).toMatchObject({
@@ -308,7 +301,6 @@ describe('useEntityForm merge loop guard', () => {
   });
 
   it('a merge followed by a quiet re-render resets the count', () => {
-    // Two chains of 30 merges caused by re-renders, a quiet render between them.
     let budget = 30;
     const { result, rerender } = mountComputed(() => budget-- > 0);
     expect(result.current.getValues('note')).toBe('first settled');

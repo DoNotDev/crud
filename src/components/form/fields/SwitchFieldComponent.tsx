@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/form/fields/SwitchFieldComponent.tsx
-
 /**
  * @fileoverview Switch Field Component
  * @description Thin wrapper around Switch component for CRUD forms.
@@ -61,7 +59,6 @@ const SwitchFieldComponent: ComponentType<SwitchFieldComponentProps> = ({
   const id = useId();
   const handleChange = (checked: boolean) => {
     if (onChange) {
-      // Create a synthetic event with the checked value
       onChange({
         target: { checked },
       } as ChangeEvent<HTMLInputElement>);
@@ -70,8 +67,6 @@ const SwitchFieldComponent: ComponentType<SwitchFieldComponentProps> = ({
 
   return (
     <Stack gap="tight">
-      {/* [switch] label, like a checkbox. The track is muted while off, primary while on;
-          the label keeps its colour (muted text reads as disabled). */}
       <InlineFieldRow>
         <Switch
           checked={checked}

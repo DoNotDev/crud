@@ -125,19 +125,55 @@ describe('real FormStore domain lifecycle', () => {
   });
 });
 
+describe('submit timeout', () => {
+  it('counts from the last progress, not from the start of the submit', () => {
+    const store = useFormStore.getState();
+    store.startSubmit('a');
+    vi.advanceTimersByTime(40_000);
+    store.setUploading('a', 50);
+    vi.advanceTimersByTime(40_000);
+    store.setSubmitting('a');
+    vi.advanceTimersByTime(40_000);
+    expect(store.isLoading('a')).toBe(true);
+    vi.advanceTimersByTime(5_000);
+    expect(store.getStatus('a')).toBe('error');
+  });
+
+  it('ends an upload that no longer moves', () => {
+    const store = useFormStore.getState();
+    store.startSubmit('a');
+    store.setUploading('a', 50);
+    vi.advanceTimersByTime(30_000);
+    store.setUploading('a', 50);
+    vi.advanceTimersByTime(15_000);
+    expect(store.getStatus('a')).toBe('error');
+  });
+});
+
+describe('one entry of a map', () => {
+  it('leaves the state as it is when there is nothing to remove', () => {
+    const store = useFormStore.getState();
+    const before = useFormStore.getState();
+    store.clearDraft('none');
+    store.setChildEdits('none', null);
+    store.cleanup('none');
+    expect(useFormStore.getState()).toBe(before);
+  });
+});
+
 describe('drafts follow the sign-out', () => {
   it('clears every draft and bumps the epoch on sign-out, keeps them on sign-in', () => {
     const store = useFormStore.getState();
-    syncQueryCacheIdentity('u1'); // first identity: adopted, no change event
+    syncQueryCacheIdentity('u1');
     store.saveDraft('a', { title: 'A' }, 'Entity');
     store.saveDraft('b', { title: 'B' }, 'Entity');
     const epoch = useFormStore.getState().draftsEpoch;
-    syncQueryCacheIdentity(null); // sign-out
+    syncQueryCacheIdentity(null);
     expect(useFormStore.getState().drafts).toEqual({});
     expect(useFormStore.getState().draftsEpoch).toBe(epoch + 1);
     expect(JSON.parse(localStorage.getItem('dndev-form-drafts')!).state).toEqual({ drafts: {} });
     store.saveDraft('guest', { title: 'Guest' }, 'Entity');
-    syncQueryCacheIdentity('u2'); // sign-in
+    syncQueryCacheIdentity('u2');
     expect(store.loadDraft('guest')?.data).toEqual({ title: 'Guest' });
     expect(useFormStore.getState().draftsEpoch).toBe(epoch + 1);
   });

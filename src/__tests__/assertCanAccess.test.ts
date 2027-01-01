@@ -5,9 +5,6 @@ import type { ICrudAdapter } from '@donotdev/core';
 
 import { assertCanAccess } from '../CrudService.internal';
 
-// Real hasRestrictedVisibility + real defineEntity schemas: a direct adapter
-// (FirestoreAdapter: neither serverSideOnly nor dbLevelSecurity) serves entities whose
-// own fields are guest; the auto-added base fields do not make them restricted.
 const publicEntity = defineEntity({
   name: 'Brand',
   collection: 'brands',

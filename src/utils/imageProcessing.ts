@@ -1,5 +1,3 @@
-// packages/features/crud/src/utils/imageProcessing.ts
-
 /**
  * @fileoverview Image Processing Utilities
  * @description Client-side image processing for WebP conversion, resizing, and thumbnail generation.
@@ -14,7 +12,10 @@
 
 import * as v from 'valibot';
 
-import { IMAGE_PROCESSING_DEFAULTS, matchesFileSignature } from '@donotdev/core';
+import {
+  IMAGE_PROCESSING_DEFAULTS,
+  matchesFileSignature,
+} from '@donotdev/core';
 
 export interface ProcessedImage {
   fullBlob: Blob;
@@ -47,9 +48,17 @@ export interface ProcessImageOptions {
    * alpha channel of cut-out PNGs (packshots shown on a tinted surface).
    */
   background?: string;
-  /** Crop region from react-easy-crop (overrides automatic center crop) */
+  /** Clockwise rotation in degrees, applied before the crop (default: 0) */
+  rotation?: number;
+  /**
+   * Crop region from react-easy-crop, in pixels of the rotated image's bounding box
+   * (overrides automatic center crop)
+   */
   crop?: { x: number; y: number; width: number; height: number };
 }
+
+/** What the canvas draws from: the loaded image, or its rotated copy */
+type ImageSource = HTMLImageElement | HTMLCanvasElement;
 
 const unitInterval = v.pipe(v.number(), v.minValue(0.1), v.maxValue(1));
 const pixels = v.pipe(
@@ -61,7 +70,7 @@ const pixels = v.pipe(
 
 /**
  * Shape of `options.fieldSpecific.image` on `image` / `images` entity fields:
- * upload processing settings (crop excluded — that is a per-upload UI action).
+ * upload processing settings (crop and rotation excluded: per-upload UI actions).
  *
  * @example
  * ```ts
@@ -96,7 +105,7 @@ export const imageProcessingOptionsSchema = v.strictObject({
  */
 export function readImageProcessingOptions(
   fieldSpecific: unknown
-): Omit<ProcessImageOptions, 'crop'> | undefined {
+): Omit<ProcessImageOptions, 'crop' | 'rotation'> | undefined {
   if (typeof fieldSpecific !== 'object' || fieldSpecific === null)
     return undefined;
   const raw = (fieldSpecific as { image?: unknown }).image;
@@ -117,6 +126,7 @@ function optionsHash(options: ProcessImageOptions): string {
     quality: options.quality,
     thumbQuality: options.thumbQuality,
     background: options.background,
+    rotation: options.rotation,
     crop: options.crop,
   });
 }
@@ -141,8 +151,6 @@ export async function processImage(
   const fileCache = processedCache.get(file);
   if (fileCache?.has(hash)) return fileCache.get(hash)!;
 
-  // Defaults: IMAGE_PROCESSING_DEFAULTS (@donotdev/core), also the box the generated
-  // storage rules size the bucket limit from
   const {
     maxWidth = IMAGE_PROCESSING_DEFAULTS.maxWidth,
     maxHeight = IMAGE_PROCESSING_DEFAULTS.maxHeight,
@@ -152,6 +160,7 @@ export async function processImage(
     quality = IMAGE_PROCESSING_DEFAULTS.quality,
     thumbQuality = IMAGE_PROCESSING_DEFAULTS.thumbQuality,
     background = IMAGE_PROCESSING_DEFAULTS.background,
+    rotation = 0,
     crop,
   } = options;
 
@@ -167,15 +176,14 @@ export async function processImage(
 
     img.onload = async () => {
       try {
-        const sourceWidth = crop ? crop.width : img.width;
-        const sourceHeight = crop ? crop.height : img.height;
-        // 'original': keep the source ratio (no crop); otherwise center-crop to the target.
+        const source = rotation % 360 === 0 ? img : rotateImage(img, rotation);
+        const sourceWidth = crop ? crop.width : source.width;
+        const sourceHeight = crop ? crop.height : source.height;
         const keepRatio = aspectOption === 'original';
         const aspectRatio = keepRatio
           ? sourceWidth / sourceHeight
           : aspectOption;
 
-        // Calculate dimensions maintaining aspect ratio
         const { width: fullWidth, height: fullHeight } = calculateDimensions(
           sourceWidth,
           sourceHeight,
@@ -184,9 +192,8 @@ export async function processImage(
           aspectRatio
         );
 
-        // Generate full-size image
         const fullBlob = await resizeToWebP(
-          img,
+          source,
           fullWidth,
           fullHeight,
           aspectRatio,
@@ -195,7 +202,6 @@ export async function processImage(
           crop
         );
 
-        // Thumbnail: fixed box by default; with 'original', scaled to fit inside the box.
         const thumbSize = keepRatio
           ? calculateDimensions(
               sourceWidth,
@@ -206,7 +212,7 @@ export async function processImage(
             )
           : { width: thumbWidth, height: thumbHeight };
         const thumbBlob = await resizeToWebP(
-          img,
+          source,
           thumbSize.width,
           thumbSize.height,
           aspectRatio,
@@ -249,7 +255,6 @@ function calculateDimensions(
   maxHeight: number,
   targetAspectRatio: number
 ): { width: number; height: number } {
-  // Calculate to fit within max bounds
   let width = originalWidth;
   let height = originalHeight;
 
@@ -263,15 +268,12 @@ function calculateDimensions(
     height = maxHeight;
   }
 
-  // Adjust to target aspect ratio (center crop)
   const currentRatio = width / height;
 
   if (Math.abs(currentRatio - targetAspectRatio) > 0.01) {
     if (currentRatio > targetAspectRatio) {
-      // Too wide, adjust height
       height = width / targetAspectRatio;
     } else {
-      // Too tall, adjust width
       width = height * targetAspectRatio;
     }
   }
@@ -282,11 +284,31 @@ function calculateDimensions(
   };
 }
 
+/** Draws the image turned by `degrees` on a canvas the size of its rotated bounding box */
+function rotateImage(img: HTMLImageElement, degrees: number): ImageSource {
+  const angle = (degrees * Math.PI) / 180;
+  const sin = Math.abs(Math.sin(angle));
+  const cos = Math.abs(Math.cos(angle));
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+
+  if (!ctx) {
+    throw new Error('Failed to get canvas context');
+  }
+
+  canvas.width = Math.round(img.width * cos + img.height * sin);
+  canvas.height = Math.round(img.width * sin + img.height * cos);
+  ctx.translate(canvas.width / 2, canvas.height / 2);
+  ctx.rotate(angle);
+  ctx.drawImage(img, -img.width / 2, -img.height / 2);
+  return canvas;
+}
+
 /**
  * Resize on a canvas, then encode the pixels to WebP with {@link encodeWebP}
  */
 async function resizeToWebP(
-  img: HTMLImageElement,
+  img: ImageSource,
   targetWidth: number,
   targetHeight: number,
   aspectRatio: number,
@@ -304,7 +326,6 @@ async function resizeToWebP(
   canvas.width = targetWidth;
   canvas.height = targetHeight;
 
-  // Opaque fill by default (white); 'transparent' keeps the source alpha channel.
   if (background !== 'transparent') {
     ctx.fillStyle = background;
     ctx.fillRect(0, 0, targetWidth, targetHeight);
@@ -313,13 +334,11 @@ async function resizeToWebP(
   let sx: number, sy: number, sWidth: number, sHeight: number;
 
   if (crop) {
-    // Use provided crop coordinates
     sx = crop.x;
     sy = crop.y;
     sWidth = crop.width;
     sHeight = crop.height;
   } else {
-    // Calculate source dimensions to maintain aspect ratio
     const sourceRatio = img.width / img.height;
     sWidth = img.width;
     sHeight = img.height;
@@ -327,23 +346,17 @@ async function resizeToWebP(
     sy = 0;
 
     if (sourceRatio > aspectRatio) {
-      // Source is wider, crop width
       sWidth = img.height * aspectRatio;
       sx = (img.width - sWidth) / 2;
     } else if (sourceRatio < aspectRatio) {
-      // Source is taller, crop height
       sHeight = img.width / aspectRatio;
       sy = (img.height - sHeight) / 2;
     }
   }
 
-  // Draw image
   ctx.drawImage(img, sx, sy, sWidth, sHeight, 0, 0, targetWidth, targetHeight);
 
-  return encodeWebP(
-    ctx.getImageData(0, 0, targetWidth, targetHeight),
-    quality
-  );
+  return encodeWebP(ctx.getImageData(0, 0, targetWidth, targetHeight), quality);
 }
 
 /**
@@ -360,28 +373,4 @@ async function encodeWebP(image: ImageData, quality: number): Promise<Blob> {
     throw new Error('WebP encoder output is not WebP (no RIFF/WEBP signature)');
   }
   return new Blob([bytes], { type: 'image/webp' });
-}
-
-/**
- * Validate image file
- */
-export function validateImageFile(
-  file: File,
-  maxSizeBytes?: number
-): { valid: boolean; error?: string } {
-  // Check if it's an image
-  if (!file.type.startsWith('image/')) {
-    return { valid: false, error: 'File must be an image' };
-  }
-
-  // Check file size
-  if (maxSizeBytes && file.size > maxSizeBytes) {
-    const maxSizeMB = (maxSizeBytes / (1024 * 1024)).toFixed(1);
-    return {
-      valid: false,
-      error: `File size exceeds ${maxSizeMB}MB limit`,
-    };
-  }
-
-  return { valid: true };
 }

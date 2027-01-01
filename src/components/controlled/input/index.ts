@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/controlled/input/index.ts
-
 export { ControlledCheckboxField } from './ControlledCheckboxField';
 
 export { ControlledCurrencyField } from './ControlledCurrencyField';

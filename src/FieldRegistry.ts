@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/FieldRegistry.ts
 
 /**
  * @fileoverview Field Type Registry
@@ -126,7 +125,6 @@ class FieldRegistry {
       filterType,
     } = registration;
 
-    // Register UI components (internal cast safe — registry dispatches by type string)
     if (controlledComponent || uncontrolledComponent) {
       this.components.set(type, {
         controlled: controlledComponent as ComponentType<

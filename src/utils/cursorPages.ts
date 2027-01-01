@@ -1,5 +1,3 @@
-// packages/features/crud/src/utils/cursorPages.ts
-
 /**
  * @fileoverview List pages: client, auto, or numbered pages over a cursor read
  * @description The one page logic of the list reads (`useCrudList` / `useBaseCrudList`,
@@ -97,7 +95,10 @@ export function listRead(
   return { options: { ...queryOptions, limit, startAfter, count: true }, fromPage };
 }
 
-/** Page number (1-indexed) → the cursor its read starts after (null: the first page). */
+/**
+ * Page number (1-indexed) → the cursor its read starts after (null: the first page).
+ * Valid for one query and one page size only.
+ */
 export type CursorCache = Map<number, string | null>;
 
 /** The read of a page: where it starts and how many rows it asks for. */
@@ -113,6 +114,16 @@ export interface PageRead {
 /** A cursor cache knowing only the first page. */
 export function newCursorCache(): CursorCache {
   return new Map([[1, null]]);
+}
+
+/**
+ * Forgets every cursor but the first page's: the rows may have moved (refresh).
+ *
+ * @param cache - The cursors known (updated)
+ */
+export function forgetCursors(cache: CursorCache): void {
+  cache.clear();
+  cache.set(1, null);
 }
 
 /**

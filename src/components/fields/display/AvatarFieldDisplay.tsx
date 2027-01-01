@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/fields/display/AvatarFieldDisplay.tsx
-
 /**
  * @fileoverview AvatarFieldDisplay component
  * @description Displays image values as avatars
@@ -11,6 +9,8 @@
 
 import { Avatar, Text } from '@donotdev/components';
 import type { EntityField } from '@donotdev/core';
+
+import { translateLabel } from '../../../forms/utils';
 
 /** Box per `size`: sm / md the 48px touch target, lg 64px (inline: wins over the Avatar's 32px default) */
 const SIZE_STYLES = {
@@ -25,8 +25,7 @@ export interface AvatarFieldDisplayProps {
   /** Value to display (image URL) */
   value: string;
   /** Translation function */
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: t prop signature shared by field components; narrowing it is a breaking change for callers
-  t: (key: string, options?: Record<string, any>) => string;
+  t: (key: string, options?: Record<string, unknown>) => string;
   /** Additional CSS classes */
   className?: string;
   /** Size: `sm` / `md` 48px (touch target), `lg` 64px. @default 'md' */
@@ -61,11 +60,15 @@ export const AvatarFieldDisplay: React.ComponentType<
       .toUpperCase();
   };
 
+  const altText = config.label
+    ? translateLabel(config.label, t)
+    : t('crud:avatar.alt');
+
   return (
     <Avatar
       src={value}
-      alt={config.label || 'Avatar'}
-      fallback={getInitials(config.label || 'AV')}
+      alt={altText}
+      fallback={getInitials(altText)}
       className={className}
       style={SIZE_STYLES[size]}
     />

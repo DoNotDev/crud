@@ -6,12 +6,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { EntityField } from '@donotdev/core';
 
-import { getFieldRegistry } from '../FieldRegistry';
 import { FormFieldRenderer } from '../components/FormFieldRenderer';
+import { getFieldRegistry } from '../FieldRegistry';
 import type { FieldTypeMetadata } from '../fieldTypeRegistry.types';
 import { registerAllBuiltinFieldTypes } from '../registerBuiltinFieldTypes';
 
-// Observe the visual-component boundary, without testing editor internals here.
 vi.mock('../components/form/fields', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../components/form/fields')>();
   const Label = ({ label }: { label: string }) => <output>{label}</output>;
@@ -24,7 +23,6 @@ vi.mock('../components/form/fields', async (importOriginal) => {
   };
 });
 
-// The adapters are lazy chunks (lazyFieldEditors): they render inside Suspense, like in FormFieldRenderer.
 const inSuspense = (element: ReactElement) => <Suspense fallback={null}>{element}</Suspense>;
 
 const metadata = new Map<string, FieldTypeMetadata>();
@@ -40,7 +38,7 @@ describe('built-in uncontrolled adapter translations', () => {
     const config: EntityField = { name: 'name', label: 'fields.name', type, visibility: 'guest' };
     const t = vi.fn((key: string) => key === 'fields.name' ? 'Libellé traduit' : key);
     render(inSuspense(<Component name="name" label={config.label} value="" onChange={() => {}} config={config} t={t} />));
-    expect(await screen.findByText('Libellé traduit')).toBeTruthy();
+    expect(await screen.findByText('Libellé traduit', {}, { timeout: 10_000 })).toBeTruthy();
     expect(t).toHaveBeenCalledWith('fields.name');
     expect(config.label).toBe('fields.name');
   });

@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/fields/display/TextFieldDisplay.tsx
-
 /**
  * @fileoverview TextFieldDisplay component
  * @description Enhanced text field display with modern UX features
@@ -9,22 +7,22 @@
  * @author AMBROISE PARK Consulting
  */
 
-import { Copy, Mail, Calendar, Clock } from 'lucide-react';
-import { useState } from 'react';
+import { Mail, Calendar, Clock } from 'lucide-react';
 import type { ComponentType } from 'react';
 
 import {
   Skeleton,
   Badge,
   BADGE_VARIANT,
-  Button,
   Text,
   cn,
   CopyToClipboard,
   Stack,
 } from '@donotdev/components';
 import type { EntityField } from '@donotdev/core';
-import { getWeekFromISOString, getI18nInstance } from '@donotdev/core';
+import { dateTimeFormat, formatFieldText, getI18nInstance } from '@donotdev/core';
+
+import { translateFieldLabel } from '../../../forms/utils';
 
 export interface TextFieldDisplayProps {
   /** Field configuration */
@@ -32,8 +30,7 @@ export interface TextFieldDisplayProps {
   /** Value to display */
   value: string;
   /** Translation function */
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: t prop signature shared by field components; narrowing it is a breaking change for callers
-  t: (key: string, options?: Record<string, any>) => string;
+  t: (key: string, options?: Record<string, unknown>) => string;
   /** Additional CSS classes */
   className?: string;
   /** Whether the field is loading */
@@ -49,6 +46,12 @@ export interface TextFieldDisplayProps {
   /** Show field label */
   showLabel?: boolean;
 }
+
+const EMAIL_LINK_STYLE = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 'var(--gap-sm)',
+} as const;
 
 /**
  * Enhanced TextFieldDisplay with modern UX features
@@ -77,18 +80,6 @@ export const TextFieldDisplay: ComponentType<TextFieldDisplayProps> = ({
   maxLength = 50,
   showLabel = false,
 }) => {
-  const [copied, setCopied] = useState(false);
-
-  const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch (err) {
-      console.error('Failed to copy text:', err);
-    }
-  };
-
   const getFieldIcon = () => {
     switch (config.type) {
       case 'email':
@@ -100,49 +91,6 @@ export const TextFieldDisplay: ComponentType<TextFieldDisplayProps> = ({
         return <Clock />;
       default:
         return null;
-    }
-  };
-
-  const formatValue = (val: string) => {
-    if (!val) return null;
-
-    switch (config.type) {
-      case 'email':
-        return (
-          <a
-            href={`mailto:${val}`}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 'var(--gap-sm)',
-            }}
-            onMouseEnter={(e) =>
-              (e.currentTarget.style.textDecoration = 'underline')
-            }
-            onMouseLeave={(e) =>
-              (e.currentTarget.style.textDecoration = 'none')
-            }
-          >
-            {getFieldIcon()}
-            {val}
-          </a>
-        );
-      case 'month':
-        // YYYY-MM is a calendar month: read as written (UTC), never shifted by a zone
-        return new Date(val).toLocaleDateString(getI18nInstance()?.language, {
-          year: 'numeric',
-          month: 'long',
-          timeZone: 'UTC',
-        });
-      case 'week':
-        // Use the centralized date utility for week calculation
-        return getWeekFromISOString(val);
-      case 'time':
-        return new Date(`2000-01-01T${val}`).toLocaleTimeString(
-          getI18nInstance()?.language
-        );
-      default:
-        return val;
     }
   };
 
@@ -165,7 +113,7 @@ export const TextFieldDisplay: ComponentType<TextFieldDisplayProps> = ({
       <Stack gap="tight">
         {showLabel && (
           <Text as="span" variant="muted">
-            {config.label || config.name}
+            {translateFieldLabel(config.name, config, t)}
           </Text>
         )}
         <Text
@@ -180,8 +128,16 @@ export const TextFieldDisplay: ComponentType<TextFieldDisplayProps> = ({
     );
   }
 
-  const displayValue = formatValue(value);
-  const truncatedValue = getTruncatedValue(String(displayValue));
+  const locale = getI18nInstance()?.language;
+  const text =
+    config.type === 'month'
+      ? dateTimeFormat(locale, {
+          year: 'numeric',
+          month: 'long',
+          timeZone: 'UTC',
+        }).format(new Date(value))
+      : (formatFieldText(value, config, t, { locale }) ?? '');
+  const truncatedValue = getTruncatedValue(text);
 
   if (asBadge) {
     return (
@@ -206,15 +162,22 @@ export const TextFieldDisplay: ComponentType<TextFieldDisplayProps> = ({
     <Stack gap="tight">
       {showLabel && (
         <Text as="span" variant="muted">
-          {config.label || config.name}
+          {translateFieldLabel(config.name, config, t)}
         </Text>
       )}
       <Stack direction="row" align="center" gap="tight">
         <div
           className={cn('dndev-flex-1', className)}
-          title={truncate && value.length > maxLength ? value : undefined}
+          title={truncate && text.length > maxLength ? text : undefined}
         >
-          <Text as="span">{truncatedValue}</Text>
+          {config.type === 'email' ? (
+            <a href={`mailto:${value}`} style={EMAIL_LINK_STYLE}>
+              {getFieldIcon()}
+              {truncatedValue}
+            </a>
+          ) : (
+            <Text as="span">{truncatedValue}</Text>
+          )}
         </div>
         {showCopy && (
           <CopyToClipboard

@@ -1,5 +1,3 @@
-// packages/features/crud/src/utils/__tests__/clientListProcessing.test.ts
-
 /**
  * @fileoverview Tests for clientListProcessing
  * @description Unit tests for applyFilters, applySearch, getSearchableFields, applySort.
@@ -9,8 +7,6 @@
  * @author AMBROISE PARK Consulting
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-
 import {
   addressSearchEntity,
   filterProductEntity,
@@ -19,6 +15,8 @@ import {
   searchAutoEntity,
   searchFieldsEntity,
 } from '@dndev/test-entities';
+import { describe, it, expect, vi } from 'vitest';
+
 
 import type { FilterState } from '../../types';
 import {
@@ -28,7 +26,6 @@ import {
   getSearchableFields,
 } from '../clientListProcessing';
 
-// Mock fieldTypeRegistry — controls getFilterType for matchesFilter and isFilterable for clientListProcessing
 vi.mock('../../fieldTypeRegistry', () => ({
   getFilterType: vi.fn((type: string) => {
     const map: Record<string, string> = {
@@ -46,8 +43,6 @@ vi.mock('../../fieldTypeRegistry', () => ({
   }),
   isFilterable: vi.fn(() => false),
 }));
-
-// ─── Helpers ────────────────────────────────────────────────────────
 
 interface TestItem {
   id: string;
@@ -90,8 +85,6 @@ const items: TestItem[] = [
     createdAt: '2024-09-10',
   },
 ];
-
-// ─── applyFilters ───────────────────────────────────────────────────
 
 describe('applyFilters', () => {
   const entity = listItemEntity;
@@ -200,7 +193,6 @@ describe('applyFilters', () => {
   });
 
   it('defaults to text fieldType for unknown fields', () => {
-    // Entity has no "unknown" field config, so fieldConfig is undefined → defaults to 'text'
     const result = applyFilters(
       [{ id: '1', name: 'hello world' }] as TestItem[],
       { name: 'hello' },
@@ -209,8 +201,6 @@ describe('applyFilters', () => {
     expect(result).toHaveLength(1);
   });
 });
-
-// ─── getSearchableFields ────────────────────────────────────────────
 
 describe('getSearchableFields', () => {
   it('returns entity.search.fields when defined', () => {
@@ -241,7 +231,6 @@ describe('getSearchableFields', () => {
     expect(fields).not.toContain('internalId');
   });
 
-  // numericOnlyEntity hides the framework status (`visibility: 'technical'`), the only other text field.
   it('returns empty array when no searchable fields exist', () => {
     const entity = numericOnlyEntity;
     expect(getSearchableFields(entity)).toEqual([]);
@@ -257,15 +246,11 @@ describe('getSearchableFields', () => {
   });
 
   it('returns explicit empty array from search.fields', () => {
-    // search.fields is empty (searchAutoEntity) → falls through to auto-detect
     const entity = searchAutoEntity;
-    // Empty array means length 0 → auto-detect kicks in
     const fields = getSearchableFields(entity);
     expect(fields).toContain('name');
   });
 });
-
-// ─── applySearch ────────────────────────────────────────────────────
 
 describe('applySearch', () => {
   const entity = listItemEntity;
@@ -291,7 +276,6 @@ describe('applySearch', () => {
   });
 
   it('searches only declared search fields', () => {
-    // "active" is in status but not in searchable fields (name only)
     const result = applySearch(items, 'active', entity);
     expect(result).toHaveLength(0);
   });
@@ -334,7 +318,6 @@ describe('applySearch', () => {
   });
 
   it('falls back to all values when no searchable fields detected', () => {
-    // Entity with only number fields → no searchable fields → fallback to Object.values
     const numEntity = numericOnlyEntity;
     const numItems = [
       { id: '1', name: 'findme', count: 42 },
@@ -344,8 +327,6 @@ describe('applySearch', () => {
     expect(result).toHaveLength(1);
   });
 });
-
-// ─── applySort ──────────────────────────────────────────────────────
 
 describe('applySort', () => {
   it('sorts strings ascending by default', () => {
@@ -434,7 +415,6 @@ describe('applySort', () => {
       { id: '2', name: 'B', val: null },
     ];
     const result = applySort(withNulls, { field: 'val' });
-    // Both null → stable (order preserved)
     expect(result.map((i) => i.id)).toEqual(['1', '2']);
   });
 
@@ -454,36 +434,28 @@ describe('applySort', () => {
   });
 });
 
-// ─── Combined pipeline ─────────────────────────────────────────────
-
 describe('combined pipeline: filter → search → sort', () => {
   const entity = listItemEntity;
 
   it('chains filter, search, and sort', () => {
-    // Filter: only pending (exact single match)
     const filtered = applyFilters(items, { status: 'pending' }, entity);
-    expect(filtered).toHaveLength(1); // Delta
+    expect(filtered).toHaveLength(1);
 
-    // Search: 'del' in name
     const searched = applySearch(filtered, 'del', entity);
-    expect(searched).toHaveLength(1); // Delta
+    expect(searched).toHaveLength(1);
 
-    // Sort: by price descending (single item, trivial)
     const sorted = applySort(searched, { field: 'price', direction: 'desc' });
     expect(sorted.map((i) => i.name)).toEqual(['Delta']);
   });
 
   it('chains filter (range), search, and sort with multiple items', () => {
-    // Filter: price between 5 and 30
     const filters: FilterState = { price: { min: '5', max: '30' } };
     const filtered = applyFilters(items, filters, entity);
-    expect(filtered).toHaveLength(3); // Alpha(10), Beta(25), Delta(5)
+    expect(filtered).toHaveLength(3);
 
-    // Search: 'lph' in name (only matches Alpha)
     const searched = applySearch(filtered, 'lph', entity);
     expect(searched).toHaveLength(1);
 
-    // Sort: by price ascending (single item)
     const sorted = applySort(searched, { field: 'price' });
     expect(sorted.map((i) => i.name)).toEqual(['Alpha']);
   });

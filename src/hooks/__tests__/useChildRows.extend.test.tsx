@@ -1,19 +1,15 @@
-// packages/features/crud/src/hooks/__tests__/useChildRows.extend.test.tsx
-
+import { productCostEntity as secretEntity, productEntity, productOfferEntity as offerEntity } from '@dndev/test-entities';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { createElement, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { productCostEntity as secretEntity, productEntity, productOfferEntity as offerEntity } from '@dndev/test-entities';
 
+import { callerAs } from '../../__tests__/fixtures/callers';
 import { useEntityForm } from '../../forms/hooks/useEntityForm';
 import { useFormStore } from '../../stores';
 import { useChildRows } from '../useChildRows';
-import { callerAs } from '../../__tests__/fixtures/callers';
 
-// 1:1 extensions (`extend`): a record split across two tables read, edited and
-// saved as one, in useChildRows and useEntityForm.
 
 type Ops = {
   inserts?: Array<Record<string, unknown>>;
@@ -26,7 +22,6 @@ const { list, service } = vi.hoisted(() => ({
   service: {
     offers: [] as Array<Record<string, unknown> & { id: string }>,
     query: vi.fn(),
-    // A server: every row written, inserts get server ids (`srv-1`, ...).
     bulk: vi.fn(async (_collection: string, ops: Ops, _schemas?: unknown, _options?: unknown) => ({
       insertedIds: (ops.inserts ?? []).map((_row, index) => `srv-${index + 1}`),
       updatedIds: (ops.updates ?? []).map((update) => update.id),
@@ -97,7 +92,7 @@ describe('useChildRows extend', () => {
   it('lists every record without a parent and merges extensions (one batched read)', async () => {
     const { result } = renderHook(() => useChildRows(productEntity, undefined, { caller: callerAs('admin'), extend }), { wrapper });
     await waitFor(() => expect(result.current.loading).toBe(false));
-    expect(listOptions[0]).toBeUndefined(); // no parent: no where
+    expect(listOptions[0]).toBeUndefined();
     expect(result.current.joined).toBe(false);
     expect(service.query).toHaveBeenCalledOnce();
     expect(service.query.mock.calls[0]![1]).toMatchObject({
@@ -105,7 +100,6 @@ describe('useChildRows extend', () => {
     });
     expect(result.current.items[0]).toMatchObject({ offer: { id: 'o1', price: 10 }, 'offer.price': 10 });
     expect(result.current.items[1]).toMatchObject({ offer: null });
-    // No read access to the secret extension: no fields, no read, no error.
     expect(result.current.extensionFields.map((field) => field.name)).toEqual(['offer.price']);
     expect(result.current.items[0]).not.toHaveProperty('secret');
     expect(result.current.error).toBeNull();
@@ -128,7 +122,6 @@ describe('useChildRows extend', () => {
     expect(result.current.items[0]).toMatchObject({ offer: { price: 12 }, 'offer.price': 12 });
     expect(() => result.current.update('p1', { 'secret.cost': 1 })).toThrow(/not writable/);
     await act(async () => { await result.current.save(); });
-    // No product field changed: only the extension's write.
     expect(service.bulk).toHaveBeenCalledOnce();
     expect(service.bulk.mock.calls[0]![0]).toBe('product_offers');
     expect(service.bulk.mock.calls[0]![1]).toEqual({
@@ -255,7 +248,6 @@ describe('create retried after a refused extension', () => {
       result.current.setValue('name' as never, 'Serum' as never);
       result.current.setValue('offer.price' as never, 3 as never);
     });
-    // First try: the product is written (srv-1), its offer refused.
     service.bulk
       .mockImplementationOnce(async (_collection: string, ops: Ops) => ({
         insertedIds: (ops.inserts ?? []).map(() => 'srv-1'),

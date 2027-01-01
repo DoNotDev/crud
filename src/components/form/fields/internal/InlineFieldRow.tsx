@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/form/fields/internal/InlineFieldRow.tsx
-
 /**
  * @fileoverview Inline field row
  * @description Row for `[control] label` fields (switch, checkbox, consent) in CRUD forms.

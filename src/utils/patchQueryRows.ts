@@ -1,5 +1,3 @@
-// packages/features/crud/src/utils/patchQueryRows.ts
-
 /**
  * @fileoverview One cached query's rows after a write
  * @description Pure patch of one cached query of a collection (a list `{ items,
@@ -184,7 +182,6 @@ export function patchQueryRows(
     ? pageBounds(cached, options)
     : { before: false, after: false, full: false };
   const paged = bounds.before || bounds.after;
-  // The row was in this query's result (on another page when not held).
   const wasMember =
     previous !== null &&
     options !== null &&
@@ -202,8 +199,6 @@ export function patchQueryRows(
     : known;
 
   if (!row) {
-    // A patch of a row no cache knows: it is not here. It joins this query only if
-    // it changed a filtered field to a value that may now match.
     if (!options) return REFETCH;
     const touched = (options.where ?? []).filter(({ field }) => field in data);
     if (touched.length === 0) return cached;
@@ -218,7 +213,6 @@ export function patchQueryRows(
   if (member === undefined) return REFETCH;
   if (!member) {
     if (held) return withRows(cached, without(), -1);
-    // It left the result from another page: one row fewer.
     return paged && wasMember ? withRows(cached, rows, -1) : cached;
   }
   const orderBy = options?.orderBy ?? [];
@@ -230,7 +224,6 @@ export function patchQueryRows(
         0
       );
     }
-    // Its sort values changed: it moves, out of the page when its place is not on it.
     const rest = without();
     if (!paged) {
       const index = sortedIndex(rest, row, orderBy);
@@ -249,8 +242,6 @@ export function patchQueryRows(
   }
   if (!options) return REFETCH;
   if (paged) {
-    // It joins the result (+1) unless it was in it already, on another page; it shows
-    // here only when its place is among the loaded rows. Never a refetch.
     if (
       wasMember &&
       previous !== null &&

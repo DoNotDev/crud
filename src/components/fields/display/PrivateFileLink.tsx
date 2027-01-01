@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/components/fields/display/PrivateFileLink.tsx
 
 /**
  * @fileoverview PrivateFileLink component

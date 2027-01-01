@@ -1,5 +1,3 @@
-// packages/features/crud/src/__tests__/displayFormatters.test.tsx
-
 /**
  * @fileoverview Admin value display (audit 2026-11-25 #5, #11): compact price = amount
  * (+ discount badge), boolean check icon / translated Yes-No, select badges, images
@@ -35,7 +33,6 @@ const show = (result: string | ReactElement) =>
   render(<div data-testid="cell">{result}</div>).getByTestId('cell');
 
 describe('price display', () => {
-  // VAT-inclusive prices, declared by the field (owner decision 2026-11-25 V2)
   const price = field('price', {
     options: { fieldSpecific: { vatIncluded: true } },
   } as Partial<EntityField>);
@@ -182,5 +179,26 @@ describe('image display', () => {
     expect(pictureless.querySelector('[data-image-placeholder]')).toBeTruthy();
     cleanup();
     expect(show(formatValue(null, image, t, {})).textContent).toBe('—');
+  });
+});
+
+describe('file display', () => {
+  const linkOf = (type: string, value: unknown) =>
+    show(formatValue(value, field(type), t, {})).querySelector('a');
+
+  it.each([
+    ['file', 'javascript:alert(1)'],
+    ['document', { url: 'javascript:alert(1)', filename: 'a.pdf' }],
+    ['files', [{ url: 'javascript:alert(1)', filename: 'a.pdf' }]],
+  ])('%s never links to a script URL', (type, value) => {
+    expect(linkOf(type, value)?.getAttribute('href') ?? '').not.toContain('javascript:');
+  });
+
+  it('shows the name and size of a stored file, no size for an empty one', () => {
+    const link = linkOf('file', { url: 'https://cdn.test/a.pdf', filename: 'a.pdf', size: 2048 });
+    expect(link?.getAttribute('href')).toBe('https://cdn.test/a.pdf');
+    expect(link?.textContent).toMatch(/^a\.pdf\(2/);
+    cleanup();
+    expect(linkOf('file', { url: 'https://cdn.test/b.txt', filename: 'b.txt', size: 0 })?.textContent).toBe('b.txt');
   });
 });

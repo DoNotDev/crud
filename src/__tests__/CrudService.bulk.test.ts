@@ -1,5 +1,3 @@
-// packages/features/crud/src/__tests__/CrudService.bulk.test.ts
-
 /**
  * @fileoverview CrudService.bulk() — unit tests
  * @description Service-layer tests for the transactional bulk orchestration:
@@ -15,9 +13,6 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-// -----------------------------------------------------------------------------
-// Hoisted mocks — registered before `bulkImpl` is imported.
-// -----------------------------------------------------------------------------
 
 const {
   BulkCollisionErrorMock,
@@ -96,14 +91,12 @@ vi.mock('@donotdev/components', () => ({
 vi.mock('@donotdev/core', async () => ({
   ...await import('../../../../core/schemas/src/common/crud/bulk'),
   ...await import('../../../../core/schemas/src/common/crud/status'),
-  // The CRUD rules run for real (core/schemas crud/).
   ...await import('../../../../core/schemas/src/common/crud/create'),
   ...await import('../../../../core/schemas/src/common/crud/update'),
   ...await import('../../../../core/schemas/src/common/crud/prepared'),
   ...await import('../../../../core/schemas/src/common/crud/writer'),
   describeEntity: (await import('../../../../core/schemas/src/common/fieldSemantics')).describeEntity,
   guestCaller: (await import('../../../../core/utils/src/common/audience')).guestCaller,
-  // The entities the rules resolve by collection (shared test entities).
   ...await import('../../../../core/schemas/src/common/entityRegistry'),
   createSchemas: (await import('../../../../core/schemas/src/common/createSchema')).createSchemas,
   DoNotDevError: (await import('../../../../core/types/src/errors/errorClasses')).DoNotDevError,
@@ -125,17 +118,13 @@ vi.mock('@donotdev/core', async () => ({
   hasProvider: () => true,
   getProvider: vi.fn(),
   hasRestrictedVisibility: () => false,
-  // Schema validation is covered by its own tests; bulk orchestration only.
   validateWithSchema: (_schema: unknown, data: unknown) => data,
 }));
 
-// Stub the cache helpers so we don't need a real QueryClient.
 vi.mock('../CrudService.cache.js', () => ({
   updateListCaches: vi.fn(),
-  getItemFromListCache: vi.fn(),
   checkUniquenessFromCache: vi.fn(() => null),
   updateGetCache: vi.fn(),
-  // The cached row: the document cache of the test's query client.
   findCachedRow: vi.fn(
     (queryClient: { getQueryData: (key: unknown[]) => unknown }, collection: string, id: string) =>
       queryClient.getQueryData(['crud', collection, 'get', id]) ?? null
@@ -143,22 +132,16 @@ vi.mock('../CrudService.cache.js', () => ({
   invalidateCollectionImpl: vi.fn(() => Promise.resolve()),
 }));
 
-// -----------------------------------------------------------------------------
-// Subject under test — imported after mocks register.
-// -----------------------------------------------------------------------------
 
 import { eventEntity, piiEventEntity } from '@dndev/test-entities';
 
 import { createSchemas } from '../../../../core/schemas/src/common/createSchema';
+import { withTimeout as realWithTimeout } from '../../../../core/utils/src/common/withTimeout';
 import type { CrudService } from '../CrudService';
 import { bulkImpl } from '../CrudService.bulk';
-import { entitySchemasOf } from '../CrudService.writeRules';
 import { updateGetCache, updateListCaches } from '../CrudService.cache';
-import { withTimeout as realWithTimeout } from '../../../../core/utils/src/common/withTimeout';
+import { entitySchemasOf } from '../CrudService.writeRules';
 
-// -----------------------------------------------------------------------------
-// Helpers
-// -----------------------------------------------------------------------------
 
 interface Event {
   title: string;
@@ -183,7 +166,6 @@ function makeStoreState() {
 
 function makeQueryClient() {
   return {
-    // A stored row for every `get` key: the CRUD update rules run on it.
     getQueryData: vi.fn((key?: readonly unknown[]): Record<string, unknown> | null =>
       key?.[2] === 'get' ? { id: key[3], title: 'stored', status: 'available' } : null
     ),
@@ -251,12 +233,8 @@ function makeService(
   };
 }
 
-// The entity's schemas (createSchemas), as useCrud passes them.
 const schemas = createSchemas(eventEntity) as unknown as import('../types').EntityWriteSchemas<Event>;
 
-// -----------------------------------------------------------------------------
-// Tests
-// -----------------------------------------------------------------------------
 
 describe('CrudService.bulk()', () => {
   beforeEach(() => {
@@ -304,10 +282,8 @@ describe('CrudService.bulk()', () => {
     expect(toastMock).toHaveBeenCalledTimes(1);
     expect(toastMock.mock.calls[0][0]).toBe('success');
 
-    // Store saw all three buckets.
     expect(state.addOptimistic).toHaveBeenCalledTimes(2);
     expect(state.updateOptimistic).toHaveBeenCalledTimes(1);
-    // deleteOptimistic only fires when prev data exists; cold cache means 0.
     expect(state.confirmOptimistic).toHaveBeenCalledTimes(2);
     expect(state.confirmUpdate).toHaveBeenCalledWith('events', 'e1');
     expect(state.confirmDelete).toHaveBeenCalledWith('events', 'e2');
@@ -415,7 +391,6 @@ describe('CrudService.bulk()', () => {
     );
 
     expect(result.failed).toHaveLength(3);
-    // Insert 0 failed (reverted), insert 1 confirmed with the only real id
     expect(state.rejectOptimistic).toHaveBeenCalledTimes(1);
     expect(state.confirmOptimistic).toHaveBeenCalledTimes(1);
     expect(state.confirmOptimistic).toHaveBeenCalledWith(
@@ -450,22 +425,17 @@ describe('CrudService.bulk()', () => {
         schemas
       )
     ).rejects.toThrow('adapter exploded mid-way');
-    // Non-collision errors go through handleError with the bulk user message.
     expect(handleErrorMock).toHaveBeenCalledWith(
       expect.objectContaining({ message: 'adapter exploded mid-way' }),
       expect.objectContaining({ userMessage: 'Failed to bulk-write events' })
     );
 
-    // All three rollback store calls fired.
-    expect(state.rejectOptimistic).toHaveBeenCalledTimes(1); // 1 insert
+    expect(state.rejectOptimistic).toHaveBeenCalledTimes(1);
     expect(state.rejectUpdate).toHaveBeenCalledWith('events', 'e1');
     expect(state.rejectDelete).toHaveBeenCalledWith('events', 'e2');
-    // Loading cleared in finally.
     expect(state.setLoading).toHaveBeenCalledWith('events', false);
-    // Nothing patched into the queries; the collection is refetched.
     expect(updateListCaches).not.toHaveBeenCalled();
     expect(service.invalidateCollection).toHaveBeenCalledTimes(1);
-    // Error toast.
     expect(toastMock).toHaveBeenCalledWith('error', expect.any(String));
   });
 
@@ -542,9 +512,6 @@ describe('CrudService.bulk()', () => {
       .mockRejectedValue(new BulkNotImplementedErrorMock('test-adapter'));
     const { service } = makeService({ adapterBulk });
 
-    // Current impl funnels non-collision adapter errors through handleError.
-    // BulkNotImplementedError surfaces as the same Error instance via
-    // handleErrorMock (identity passthrough) so consumers can still inspect it.
     await expect(
       bulkImpl<Event>(service, 'events', { deletes: ['x'] }, schemas)
     ).rejects.toBeInstanceOf(BulkNotImplementedErrorMock);
@@ -763,7 +730,6 @@ describe('CrudService.bulk()', () => {
     }, schemas);
     expect(result.insertedIds).toEqual(['real-1']);
     expect(updateGetCache).toHaveBeenCalledWith(service, 'events', 'p', { id: 'p', title: 'after' }, 'update');
-    // Temporary id → server id, written patch, delete: in every cached query.
     expect(vi.mocked(updateListCaches).mock.calls.map(([, , id, data, op]) => [id, data, op])).toEqual([
       [expect.stringMatching(/^temp_/), null, 'delete'],
       ['real-1', { id: 'real-1', status: 'available', title: 'new' }, 'add'],
@@ -813,7 +779,6 @@ describe('CrudService.bulk()', () => {
     expect(adapterBulk).toHaveBeenCalledTimes(1);
   });
 
-  // An update of a cached stored draft (no status in the patch) is a draft write.
   it('selects PII fields of an update from the resulting status (cached stored draft)', async () => {
     const encryptPii = vi.fn((row: Record<string, unknown>) => row);
     const { service, queryClient } = makeService({ security: { encryptPii, checkRateLimit: vi.fn() } });
@@ -841,10 +806,8 @@ describe('CrudService.bulk()', () => {
       bulkImpl<Event>(service, 'events', { inserts: [{ title: 'A' }] }, schemas)
     ).rejects.toBe(collision);
 
-    // No error toast for collision (re-thrown before the generic handler).
     expect(toastMock).not.toHaveBeenCalledWith('error', expect.anything());
     expect(handleErrorMock).not.toHaveBeenCalled();
-    // Cleared at start, then set to the unwrapped collision error.
     expect(state.setError).toHaveBeenLastCalledWith('events', collision);
   });
 });

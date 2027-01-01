@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/components/controlled/input/ControlledPhoneField.tsx
 
 import type { ReactElement } from 'react';
 import { Controller } from 'react-hook-form';
@@ -23,7 +22,6 @@ export function ControlledPhoneField(
   const { control, fieldConfig, t, placeholder, required } = props;
 
   const { name, label, validation } = fieldConfig;
-  // The tel options of the entity field (default country, flags, preferred and allowed countries)
   const fieldSpecific = fieldSpecificOf<'tel'>(fieldConfig);
   const options = controlledFieldOptions(fieldConfig);
 

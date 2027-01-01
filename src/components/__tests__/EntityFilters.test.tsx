@@ -1,21 +1,19 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 
+import { adminOnlyFieldEntity, filterProductEntity, statusFilterEntity } from '@dndev/test-entities';
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest';
 
 import { defineEntity, useTranslation } from '@donotdev/core';
 
-import { EntityFilters } from '../EntityFilters';
-import { useCrudFilters } from '../../hooks/useCrudFilters';
-import { useCrudStore } from '../../CrudStore';
-import { adminOnlyFieldEntity, filterProductEntity, statusFilterEntity } from '@dndev/test-entities';
 import { callerAs } from '../../__tests__/fixtures/callers';
+import { useCrudStore } from '../../CrudStore';
+import { useCrudFilters } from '../../hooks/useCrudFilters';
+import { EntityFilters } from '../EntityFilters';
 
-// Mock dependencies - use importOriginal to avoid brittle manual re-exports
 vi.mock('@donotdev/core', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@donotdev/core')>();
-  // Keys as text; the chip format interpolates like the en locale ("{{label}}: {{value}}")
   const mockT = Object.assign(
     (key: string, options?: Record<string, unknown>) =>
       key === 'filters.chip' ? `${options?.label}: ${options?.value}` : key,
@@ -74,6 +72,7 @@ const FILTER_TYPES: Record<string, string> = {
   multiselect: 'multiselect',
   reference: 'reference',
   number: 'range',
+  year: 'range',
   rating: 'rating',
 };
 
@@ -121,7 +120,6 @@ describe('EntityFilters', () => {
     expect(screen.getByPlaceholderText('filter.contains')).toBeTruthy();
     expect(screen.queryByTestId('combobox-Title')).toBeNull();
     expect(screen.getAllByTestId(/^combobox-/).length).toBeGreaterThan(0);
-    // No active filter: no "Clear all filters" link
     expect(screen.queryByRole('button', { name: 'filter.clearAll' })).toBeNull();
   });
 
@@ -202,7 +200,6 @@ describe('EntityFilters', () => {
       <EntityFilters entity={ratedEntity} data={[{ id: '1', rating: 4, stock: 3 }]} hideSort />
     );
     const grid = container.querySelector('[data-cols]')!;
-    // Visible label (the floating label every filter has), not only aria-label
     expect(grid.textContent).toContain('Rating');
     const cells = Array.from(grid.children) as HTMLElement[];
     expect(cells).toHaveLength(2);
@@ -223,14 +220,12 @@ describe('EntityFilters', () => {
     const { container, unmount } = render(<EntityFilters entity={entity} data={data} />);
     const grid = container.querySelector('[data-cols]')!;
     expect(grid.textContent).toContain('filters.sort.label');
-    // Nothing chosen: the default, newest first
     expect(grid.textContent).toContain('filters.sort.newest');
     unmount();
     const hidden = render(<EntityFilters entity={entity} data={data} hideSort />);
     expect(hidden.container.textContent).not.toContain('filters.sort.label');
   });
 
-  // Owner 2026-12-01: the app's own sorts (a price from another table) join the select.
   it('offers the app\'s extraSorts after the entity\'s, and shows one when chosen', () => {
     const entity = defineEntity({
       name: 'SortedExtra',
@@ -262,7 +257,6 @@ describe('EntityFilters', () => {
   });
 });
 
-// ─── Options, availability, labels and chips ─────────────────────────
 
 describe('EntityFilters options and chips', () => {
   const skinEntity = filterProductEntity;
@@ -313,7 +307,6 @@ describe('EntityFilters options and chips', () => {
     const byValue = Object.fromEntries(
       optionsOf('Skin types').map((o) => [o.value, o])
     );
-    // row 2 carries the wildcard: counts for every option
     expect(byValue.dry).toMatchObject({ disabled: false, count: 2 });
     expect(byValue.oily).toMatchObject({ disabled: false, count: 3 });
     expect(byValue.sensitive).toMatchObject({ disabled: false, count: 1 });
@@ -371,7 +364,6 @@ describe('EntityFilters options and chips', () => {
     const byValue = Object.fromEntries(
       optionsOf('Skin types').map((o) => [o.value, o])
     );
-    // only rows 1 and 3 (type toner, not toner_pad)
     expect(byValue.dry).toMatchObject({ count: 1 });
     expect(byValue.sensitive).toMatchObject({ count: 0, disabled: true });
   });
@@ -380,8 +372,8 @@ describe('EntityFilters options and chips', () => {
     renderFilters();
     const options = optionsOf('Brand');
     expect(options).toEqual([
-      { value: 'b1', label: 'Brand One', count: 2 },
-      { value: 'b2', label: 'Brand Two', count: 1 },
+      { value: 'b1', label: 'Brand One', count: 2, disabled: false },
+      { value: 'b2', label: 'Brand Two', count: 1, disabled: false },
     ]);
   });
 
@@ -390,7 +382,6 @@ describe('EntityFilters options and chips', () => {
     expect(attr('Type', 'data-multiple')).toBe(true);
     expect(attr('Skin types', 'data-multiple')).toBe(true);
     expect(attr('Brand', 'data-multiple')).toBe(true);
-    // Free text: a "contains" input, not a dropdown of values
     expect(screen.queryByTestId('combobox-Size')).toBeNull();
   });
 
@@ -469,6 +460,90 @@ describe('EntityFilters options and chips', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe('typed ranges', () => {
+    const rangeEntity = defineEntity({
+      name: 'Ranged',
+      collection: 'filter_ranged',
+      fields: {
+        stock: { name: 'stock', label: 'Stock', type: 'number', visibility: 'guest', validation: {} },
+        built: { name: 'built', label: 'Built', type: 'year', visibility: 'guest', validation: {} },
+      },
+    });
+    const renderRange = (field: string, filters: Record<string, unknown>) => {
+      const set = vi.fn();
+      const state = (current: Record<string, unknown>) =>
+        vi.mocked(useCrudFilters).mockReturnValue({
+          filters: current,
+          setFilters: set,
+          showFavoritesOnly: false,
+          setShowFavoritesOnly: vi.fn(),
+        } as any);
+      state(filters);
+      const ui = () => (
+        <EntityFilters
+          entity={rangeEntity}
+          data={[{ id: '1', stock: 3, built: 1999 }, { id: '2', stock: 9, built: 2024 }]}
+          fieldsToFilter={[field]}
+        />
+      );
+      const { rerender } = render(ui());
+      return {
+        set,
+        follow: (current: Record<string, unknown>) => {
+          state(current);
+          rerender(ui());
+        },
+      };
+    };
+    const bound = (name: 'min' | 'max') =>
+      screen.getByPlaceholderText(`filter.${name}`) as HTMLInputElement;
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('shows what is typed before it applies, then follows the state', () => {
+      const { set, follow } = renderRange('stock', {});
+      fireEvent.change(bound('min'), { target: { value: '5' } });
+      expect(bound('min').value).toBe('5');
+      act(() => {
+        vi.advanceTimersByTime(250);
+      });
+      expect(set).toHaveBeenCalledWith({ stock: { min: '5', max: '' } });
+      follow({ stock: { min: '5', max: '' } });
+      expect(bound('min').value).toBe('5');
+      follow({});
+      expect(bound('min').value).toBe('');
+    });
+
+    it('a filter set while another is typed is kept', () => {
+      const { set, follow } = renderRange('stock', {});
+      fireEvent.change(bound('min'), { target: { value: '5' } });
+      follow({ type: ['toner'] });
+      act(() => {
+        vi.advanceTimersByTime(250);
+      });
+      expect(set).toHaveBeenCalledWith({
+        type: ['toner'],
+        stock: { min: '5', max: '' },
+      });
+    });
+
+    it('a last year can be typed once the first one is set', () => {
+      const { set } = renderRange('built', { built: { min: '2020', max: '' } });
+      fireEvent.change(bound('max'), { target: { value: '2' } });
+      expect(bound('max').value).toBe('2');
+      fireEvent.change(bound('max'), { target: { value: '2024' } });
+      act(() => {
+        vi.advanceTimersByTime(250);
+      });
+      expect(set.mock.calls).toEqual([[{ built: { min: '2020', max: '2024' } }]]);
+    });
   });
 
   it('text filters: show the stored text; emptied, the filter is removed', () => {
@@ -679,7 +754,6 @@ describe('EntityFilters options and chips', () => {
   });
 });
 
-// Chips were "{fieldLabel}: {value}" in every language: French needs a space before the colon.
 describe('EntityFilters chip format is localised (crud:filters.chip)', () => {
   const dir = resolve(__dirname, '../../../../../core/i18n/locales/lazy');
   const files = readdirSync(dir).filter((f) => /^crud_[a-z]+\.json$/.test(f));
@@ -698,7 +772,6 @@ describe('EntityFilters chip format is localised (crud:filters.chip)', () => {
   });
 });
 
-// Phone: the fields fold into one "Filters" button + Sheet (CSS picks the view).
 describe('EntityFilters collapseOnPhone', () => {
   beforeEach(() => {
     vi.mocked(useCrudFilters).mockReturnValue({
@@ -724,8 +797,6 @@ describe('EntityFilters collapseOnPhone', () => {
     expect(phone.querySelector('button')!.getAttribute('aria-label')).toBe('filters.buttonActive');
     expect(inline.querySelector('[data-cols]')).toBeTruthy();
     expect(phone.querySelector('[data-cols]')).toBeNull();
-    // Owner 2026-12-01: "Filters" and "Sort" side by side (the shop pattern); sort is a dropdown,
-    // not a field: no "Sort by" label on the phone row.
     const buttons = Array.from(phone.querySelectorAll('button')).map((b) => b.textContent);
     expect(buttons.some((text) => text?.includes('filters.button'))).toBe(true);
     expect(buttons.some((text) => text?.includes('filters.sort.button'))).toBe(true);

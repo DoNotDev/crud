@@ -1,5 +1,3 @@
-// packages/features/crud/src/workflows/index.ts
-
 /**
  * @fileoverview Workflow engine exports
  * @description Multi-step entity workflow: defineWorkflow, useEntityWorkflow, persistence.

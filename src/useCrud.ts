@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/useCrud.ts
 
 /**
  * @fileoverview useCrud Hook - THE Parent CRUD Hook
@@ -46,9 +45,6 @@ import type {
 } from './types';
 import { injectScope, injectScopeFilter } from './utils/scopeUtils';
 
-// =============================================================================
-// Module-level singletons (shared across all CRUD hooks)
-// =============================================================================
 export const EMPTY_DATA: Record<string, unknown> = {};
 export const EMPTY_OPTIMISTIC: Record<string, unknown> = {};
 
@@ -92,9 +88,6 @@ function readyCrudService(): CrudServiceInterface | null {
   return service;
 }
 
-// =============================================================================
-// Types
-// =============================================================================
 
 /** Options for the {@link useCrud} hook. */
 export interface UseCrudOptions<T> {
@@ -140,7 +133,6 @@ export interface UseCrudReturn<
   ) => Promise<BulkResult>;
 
 
-  // --- Internal getters for child hooks (useCrudList, useCrudCardList) ---
   /** @internal Collection name */
   _collection: string;
   /** @internal Generated schemas */
@@ -151,9 +143,6 @@ export interface UseCrudReturn<
   _scope: ScopeConfig | undefined;
 }
 
-// =============================================================================
-// Hook Implementation
-// =============================================================================
 
 /**
  * React hook for CRUD actions. It loads nothing by itself.
@@ -208,13 +197,8 @@ export function useCrud<
   entityOrCollectionOrKey: AnyEntity | string | 'status',
   options: UseCrudOptions<T> = {}
 ): FeatureStatus | UseCrudReturn<T> {
-  // ==========================================================================
-  // Feature consent check (Global)
-  // ==========================================================================
   const canProceed = useFeatureConsent(FRAMEWORK_FEATURES.CRUD);
 
-  // Status calculation (Global)
-  // This depends only on consent + global store state, NOT on specific entity
   const storeCrudService = useCrudStore((state) => state.crudService);
   const isInitializing = canProceed && !storeCrudService && !readyCrudService();
   const status: FeatureStatus = !canProceed
@@ -223,7 +207,6 @@ export function useCrud<
       ? FEATURE_STATUS.INITIALIZING
       : FEATURE_STATUS.READY;
 
-  // Determine collection and entity (safe for 'status' branch — uses fallback values)
   const isStatusCheck = entityOrCollectionOrKey === 'status';
   const entity =
     !isStatusCheck && typeof entityOrCollectionOrKey === 'object'
@@ -235,21 +218,16 @@ export function useCrud<
       ? entityOrCollectionOrKey
       : entityOrCollectionOrKey.collection;
 
-  // Extract scope configuration for multi-tenancy
   const scope = entity?.scope;
 
   const noCache = options.noCache ?? false;
   const staleTime = options.staleTime;
 
-  // Memoize cache options
   const cacheOptions: CacheOptions = useMemo(
     () => ({ noCache, staleTime }),
     [noCache, staleTime]
   );
 
-  // ==========================================================================
-  // Schema generation
-  // ==========================================================================
   const schemas: OperationSchemas | undefined = useMemo(() => {
     if (isStatusCheck) return undefined;
     if (options.schema) {
@@ -271,11 +249,8 @@ export function useCrud<
       return createSchemas(entity);
     }
     return undefined;
-    // Use options.schema object directly so a changed schema reference triggers recompute.
-    // entity?.name covers the auto-generated path (createSchemas).
   }, [isStatusCheck, options.schema, entity?.name, collection]);
 
-  // Dev-mode warning for missing schema (skip internal placeholders like __disabled_N__, __status__)
   if (
     process.env.NODE_ENV === 'development' &&
     !isStatusCheck &&
@@ -288,10 +263,6 @@ export function useCrud<
     );
   }
 
-  // ==========================================================================
-  // Store subscriptions
-  // ==========================================================================
-  // storeCrudService already defined above
   const storeLoading = useCrudStore(
     (state) => state.collections[collection]?.loading || false
   );
@@ -300,9 +271,6 @@ export function useCrud<
   );
 
 
-  // ==========================================================================
-  // Service initialization
-  // ==========================================================================
   useEffect(() => {
     if (!isClient()) return;
     if (!canProceed) return;
@@ -310,17 +278,12 @@ export function useCrud<
 
     const { crudService: existingService } = useCrudStore.getState();
 
-    // Provider configured: the service is already usable (readyCrudService); publish
-    // it to the store for subscribers.
     const ready = readyCrudService();
     if (ready) {
       if (!existingService) useCrudStore.getState().setCrudService(ready);
       return;
     }
 
-    // Already initialized — covers the React Strict Mode double-invocation where
-    // initPromise is null again after the first mount's finally{} block
-    // but service is already set (W7).
     const crudState = getCrudState();
     if (existingService) return;
     if (crudState.service) return;
@@ -328,8 +291,6 @@ export function useCrud<
 
     crudState.initPromise = (async () => {
       try {
-        // Re-check inside the async to guard against the TOCTOU window
-        // between the synchronous check above and the first await.
         if (crudState.service || useCrudStore.getState().crudService) {
           return;
         }
@@ -358,9 +319,6 @@ export function useCrud<
     })();
   }, [canProceed, collection, schemas ? 'hasSchema' : 'noSchema']);
 
-  // ==========================================================================
-  // Compute status & loading (single source of truth)
-  // ==========================================================================
   const loading = isInitializing || storeLoading;
   const isAvailable = status === FEATURE_STATUS.READY;
 
@@ -394,7 +352,6 @@ export function useCrud<
     ): Promise<Record<string, unknown> | undefined> => {
       const service = getCrudServiceInstance();
       if (!service || !writeSchemas) return undefined;
-      // Inject scope for multi-tenancy
       const scopedData = injectScope(setData, scope);
       return service.set(collection, id, scopedData, writeSchemas.create, {
         ...options,
@@ -445,7 +402,6 @@ export function useCrud<
     ): Promise<string> => {
       const service = getCrudServiceInstance();
       if (!service || !writeSchemas) return '';
-      // Inject scope for multi-tenancy
       const scopedData = injectScope(addData, scope);
       return service.add(collection, scopedData, writeSchemas.create, {
         ...options,
@@ -464,7 +420,6 @@ export function useCrud<
       const service = getCrudServiceInstance();
       if (!service || !schemas)
         return { insertedIds: [], updatedIds: [], deletedIds: [], failed: [] };
-      // Inject scope on inserts; updates/deletes are scope-checked server-side.
       const scopedOps: BulkOperations<T> = {
         inserts: ops.inserts?.map((row) => injectScope(row, scope)),
         updates: ops.updates,
@@ -489,10 +444,8 @@ export function useCrud<
       const service = getCrudServiceInstance();
       if (!service || !schemas) return [];
 
-      // Auto-inject scope filter for multi-tenancy
       const scopedQueryOptions = injectScopeFilter(queryOptions, scope);
 
-      // Full visible record: same read and cache entry as useCrudList / useCrudCardList
       const result = await service.query<T>(
         collection,
         scopedQueryOptions,
@@ -549,38 +502,23 @@ export function useCrud<
     await service.invalidateCollection(collection);
   }, [collection]);
 
-  // ==========================================================================
-  // Status-only check - early return AFTER all hooks (Rules of Hooks)
-  // ==========================================================================
   if (isStatusCheck) {
     return status;
   }
 
-  // ==========================================================================
-  // Graceful degradation - apps can work without CRUD feature
-  // ==========================================================================
   if (!isAvailable) {
-    // Return degraded API + internal getters (for child hooks)
     return {
       // why: DEGRADED_CRUD_API is one non-generic module constant; its stubs are valid for every T
       ...(DEGRADED_CRUD_API as unknown as UseCrudReturn<T>),
-      status, // keep actual status (degraded/error)
-      loading, // keep actual loading state
-      error, // keep actual error
-      // Override specific methods if needed, or rely on DEGRADED_CRUD_API defaults:
-      // get: async () => null,
-      // set: async () => {}, etc.
+      status,
+      loading,
+      error,
 
-      // Preserve subscription stubs from local scope if different,
-      // but DEGRADED_CRUD_API has them as () => () => {}.
-      // Local subscribe is:
       subscribe,
       subscribeToCollection,
       invalidate,
-      // Bulk returns a zeroed result when degraded — no server call.
       bulk: bulkFn,
 
-      // Internal getters for child hooks
       _collection: collection,
       _schemas: schemas,
       _cacheOptions: cacheOptions,
@@ -588,9 +526,6 @@ export function useCrud<
     };
   }
 
-  // ==========================================================================
-  // Return full API
-  // ==========================================================================
   return {
     status: FEATURE_STATUS.READY,
     loading,
@@ -607,7 +542,6 @@ export function useCrud<
     subscribeToCollection,
     invalidate,
     isAvailable: true,
-    // Internal getters for child hooks
     _collection: collection,
     _schemas: schemas,
     _cacheOptions: cacheOptions,

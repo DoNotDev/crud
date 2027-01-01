@@ -1,7 +1,3 @@
-// packages/features/crud/src/forms/__tests__/childRows.test.ts
-
-import { describe, expect, it } from 'vitest';
-
 import {
   apartmentEntity,
   editableModesEntity,
@@ -11,7 +7,10 @@ import {
   productOfferEntity as offerEntity,
   soldOrderLineEntity,
 } from '@dndev/test-entities';
+import { describe, expect, it } from 'vitest';
 
+
+import { callerAs } from '../../__tests__/fixtures/callers';
 import {
   EMPTY_CHILD_EDITS,
   applyChildEdits,
@@ -30,7 +29,6 @@ import {
 } from '../childRows';
 import type { ChildBulkWrite } from '../childRows';
 import { extensionFields, resolveExtensions } from '../extend';
-import { callerAs } from '../../__tests__/fixtures/callers';
 
 const saved = [
   { id: 'l1', orderId: 'o1', productId: 'p1', quantity: 1 },
@@ -156,14 +154,12 @@ describe('child rows validation and writes', () => {
     expect(errors).toEqual({
       n1: { productId: 'required' },
       l1: { quantity: 'invalid' },
-      // available row: a required field cleared is flagged
       l2: { quantity: 'required' },
     });
     expect(childEditsErrors({ entity: lineEntity, savedRows: stored }, { changes: { l1: { quantity: 4 } }, added: [], removed: [] }, callerAs('admin'))).toEqual({});
   });
 
   it('an edit keeping the status is an update: only the changed fields are checked', () => {
-    // Legacy row with a required field missing: editing another field does not flag it
     const legacy = new Map([['l1', { id: 'l1', orderId: 'o1', productId: null, quantity: 1, status: 'available' }]]);
     expect(childEditsErrors({ entity: lineEntity, savedRows: legacy }, {
       changes: { l1: { quantity: 3 } },
@@ -207,9 +203,6 @@ describe('child rows validation and writes', () => {
     }, callerAs('admin'))).toEqual({});
   });
 
-  // CRUD rules 2 and 5: only leaving a status that may hold an incomplete row (draft,
-  // deleted: STATUS_MATRIX holdIncomplete) checks the whole record; available → sold is
-  // an update of what changes, so the legacy empty productId is not checked.
   it('an edit from one visible status to another checks only what changes', () => {
     const legacy = new Map([['l1', { id: 'l1', orderId: 'o1', productId: null, quantity: 1, status: 'available' }]]);
     const sold = soldOrderLineEntity;
@@ -370,7 +363,6 @@ describe('child rows with a 1:1 extension', () => {
       n1: { 'offer.price': 'required' },
       p1: { 'offer.price': 'required' },
     });
-    // The stored extension supplies the untouched required values.
     expect(childEditsErrors(merged, { changes: { p1: { name: 'Renamed' } }, added: [], removed: [] }, callerAs('admin'))).toEqual({});
   });
 
@@ -417,7 +409,6 @@ describe('child rows from the entity descriptor', () => {
     expect(() => parentCollectionOf(editableModesEntity, 'title')).toThrow(/not a reference field/);
   });
 
-  // One status rule: an edit of a stored draft without a status change is a draft write.
   it('checks an edit of a stored draft with the draft schema (merged row)', () => {
     const drafts = new Map([['l1', { id: 'l1', orderId: 'o1', productId: null, quantity: 1, status: 'draft' }]]);
     expect(childEditsErrors({ entity: lineEntity, savedRows: drafts }, {

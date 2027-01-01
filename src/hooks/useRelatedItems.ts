@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/hooks/useRelatedItems.ts
 
 /**
  * @fileoverview useRelatedItems hook
@@ -74,10 +73,8 @@ export function useRelatedItems<T extends Record<string, unknown>>(
 
     return allItems
       .filter((item) => {
-        // Exclude current item
         if (item.id === currentId) return false;
 
-        // Check if item matches any of the specified fields
         return matchFields.some((fieldName) => {
           const fieldConfig = entity.fields[fieldName];
           if (!fieldConfig) return false;
@@ -85,10 +82,8 @@ export function useRelatedItems<T extends Record<string, unknown>>(
           const currentValue = currentItem[fieldName];
           const itemValue = item[fieldName];
 
-          // Skip if either value is null/undefined
           if (currentValue == null || itemValue == null) return false;
 
-          // Number fields: match within tolerance range
           if (
             fieldConfig.type === 'number' ||
             fieldConfig.type === 'range' ||
@@ -102,7 +97,6 @@ export function useRelatedItems<T extends Record<string, unknown>>(
             return Math.abs(numItem - numCurrent) <= range;
           }
 
-          // String/select fields: exact match
           return String(currentValue) === String(itemValue);
         });
       })

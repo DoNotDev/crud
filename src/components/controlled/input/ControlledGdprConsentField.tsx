@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/components/controlled/input/ControlledGdprConsentField.tsx
 
 import type { ChangeEvent, ReactElement } from 'react';
 import { Controller } from 'react-hook-form';
@@ -19,7 +18,6 @@ export function ControlledGdprConsentField(
 
   const { name, validation } = fieldConfig;
 
-  // Extract GDPR-specific options from fieldSpecific (typed via UIFieldOptions<gdprConsent>)
   const fieldSpecific = fieldSpecificOf<'gdprConsent'>(fieldConfig);
 
   const privacyPolicyPath =
@@ -32,7 +30,6 @@ export function ControlledGdprConsentField(
       control={control}
       rules={validation ? convertValidationRules(validation) : undefined}
       render={({ field, fieldState }) => {
-        // Handle both boolean (legacy) and object (new) formats
         const currentValue = field.value;
         const isChecked =
           typeof currentValue === 'object' && currentValue !== null
@@ -42,15 +39,13 @@ export function ControlledGdprConsentField(
         const handleChange = (e: ChangeEvent<HTMLInputElement>) => {
           const checked = e.target.checked;
           if (checked) {
-            // When checked, set object with metadata
-            const today = new Date().toISOString().split('T')[0]; // YYYY-MM-DD
+            const today = new Date().toISOString().split('T')[0];
             field.onChange({
               gdprConsent: true,
               gdprConsentDate: new Date().toISOString(),
               gdprConsentVersion: today,
             });
           } else {
-            // When unchecked, set false - validation rules from entity will handle required check
             field.onChange(false);
           }
         };

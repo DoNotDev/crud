@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/forms/hooks/useEntityField.ts
 
 /**
  * @fileoverview useEntityField hook
@@ -95,18 +94,14 @@ export function useEntityField<
 >(form: EntityFormReturn<E, Op, X>, fieldName: K): EntityFieldReturn<E, K> {
   const { entity, fields } = form;
 
-  // Get the field definition from entity
   const fieldDef = entity.fields[fieldName];
 
-  // Get field config (defineEntity ensures name/label are set)
   const config: EntityField = useMemo(() => {
-    // Typed callers cannot reach this (K is keyof the entity); only an erased entity type can.
     if (!fieldDef) {
       throw new Error(
         `useEntityField: entity "${entity.name}" has no field "${fieldName}".`
       );
     }
-    // defineEntity ensures name/label are set, but we ensure type safety
     return {
       ...fieldDef,
       name: fieldDef.name || fieldName,
@@ -114,7 +109,6 @@ export function useEntityField<
     } as EntityField;
   }, [fieldName, fieldDef]);
 
-  // The field as the form renders it (visible, editable, written), from the descriptor
   const renderable = useMemo(
     () => fields.find((f) => f.name === fieldName),
     [fields, fieldName]
@@ -122,7 +116,6 @@ export function useEntityField<
   const isVisible = renderable !== undefined;
   const isEditable = renderable?.editable ?? false;
 
-  // Use React Hook Form's useController for field state
   const { field, fieldState } = useController({
     name: fieldName,
     // why: form state is FormValues (the fields the form writes); useEntityField takes any
@@ -130,7 +123,6 @@ export function useEntityField<
     control: form.control as unknown as Control<InferEntityData<E>>,
   });
 
-  // Build meta object
   const meta = useMemo(
     () => ({
       error: fieldState.error?.message,
@@ -140,8 +132,6 @@ export function useEntityField<
     [fieldState.error?.message, fieldState.isTouched, fieldState.isDirty]
   );
 
-  // Display formatter: form state for written fields, the stored record for the others
-  // (technical, `editable: false`, role-denied: never in form state)
   const displayed = renderable?.written
     ? field.value
     : (form.record as Record<string, unknown> | undefined)?.[fieldName];

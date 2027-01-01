@@ -79,7 +79,6 @@ describe('lazy field editors table', () => {
       ).height;
     expect(height(2)).toBe('calc(1.75rem + 2 * 1.5rem)');
     expect(height(5)).toBe('calc(1.75rem + 5 * 1.5rem)');
-    // options computed from other fields' values are unknown here: two lines
     expect(
       fieldEditorPlaceholderStyle(
         field('radio', { validation: { options: () => [] } })

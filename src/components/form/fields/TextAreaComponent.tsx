@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/components/form/fields/TextAreaComponent.tsx
 
 /**
  * @fileoverview Text Area Component
@@ -10,7 +9,7 @@
  * @author AMBROISE PARK Consulting
  */
 
-import { useState, useId, useRef, useEffect } from 'react';
+import { useEffect, useId, useImperativeHandle, useRef } from 'react';
 import type { ChangeEvent, ComponentProps, ComponentType } from 'react';
 
 import {
@@ -22,6 +21,16 @@ import {
   FieldMessage,
   fieldMessageAria,
 } from '@donotdev/components';
+import { useTranslation } from '@donotdev/core';
+
+import { CharCount } from './internal/CharCount';
+
+const SPINNER_STYLE = {
+  insetInlineEnd: 'var(--gap-md)',
+  top: 'var(--gap-md)',
+} as const;
+
+const AUTO_RESIZE_STYLE = { resize: 'none' } as const;
 
 export interface TextAreaComponentProps extends Omit<
   ComponentProps<typeof Textarea>,
@@ -89,18 +98,21 @@ const TextAreaComponent: ComponentType<TextAreaComponentProps> = ({
   required = false,
   disabled = false,
   className,
+  ref,
   ...props
 }) => {
   const id = useId();
-  const [isFocused, setIsFocused] = useState(false);
+  const { t } = useTranslation('crud');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  // why: the textarea is mounted before the handle is read; RHF focuses it through this ref
+  useImperativeHandle(
+    ref,
+    () => textareaRef.current as HTMLTextAreaElement,
+    []
+  );
 
   const hasError = !!error;
-  const charCount = value.length;
-  const isNearLimit = maxLength && charCount > maxLength * 0.8;
-  const isOverLimit = maxLength && charCount > maxLength;
 
-  // Auto-resize functionality
   useEffect(() => {
     if (autoResize && textareaRef.current) {
       const textarea = textareaRef.current;
@@ -109,12 +121,8 @@ const TextAreaComponent: ComponentType<TextAreaComponentProps> = ({
     }
   }, [value, autoResize]);
 
-  const handleFocus = () => setIsFocused(true);
-  const handleBlur = () => setIsFocused(false);
-
   return (
     <Stack gap="tight">
-      {/* Textarea Container with FloatingLabel wrapper */}
       <FloatingLabel
         htmlFor={id}
         label={label}
@@ -128,8 +136,6 @@ const TextAreaComponent: ComponentType<TextAreaComponentProps> = ({
             id={id}
             value={value}
             onChange={onChange}
-            onFocus={handleFocus}
-            onBlur={handleBlur}
             disabled={disabled || loading}
             maxLength={maxLength}
             rows={autoResize ? 1 : rows}
@@ -147,43 +153,20 @@ const TextAreaComponent: ComponentType<TextAreaComponentProps> = ({
               className
             )}
             data-variant={hasError ? 'destructive' : undefined}
-            style={{
-              resize: autoResize ? 'none' : undefined,
-            }}
+            style={autoResize ? AUTO_RESIZE_STYLE : undefined}
             {...props}
           />
 
-          {/* Loading Spinner */}
           {loading && (
-            <div
-              className="dndev-absolute"
-              style={{
-                right: 'var(--gap-md)',
-                top: 'var(--gap-md)',
-              }}
-            >
-              <Spinner aria-label="Loading" />
+            <div className="dndev-absolute" style={SPINNER_STYLE}>
+              <Spinner aria-label={t('messages.loading')} />
             </div>
           )}
         </div>
       </FloatingLabel>
 
-      {/* Character Count */}
       {showCharCount && maxLength && (
-        <div
-          id={`${id}-count`}
-          style={{
-            fontSize: 'var(--font-size-xs)',
-            textAlign: 'right',
-            color: isOverLimit
-              ? 'var(--destructive)'
-              : isNearLimit
-                ? 'var(--warning)'
-                : 'var(--muted-foreground)',
-          }}
-        >
-          {charCount}/{maxLength}
-        </div>
+        <CharCount id={`${id}-count`} count={value.length} max={maxLength} />
       )}
 
       <FieldMessage

@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/components/form/fields/PriceFieldComponent.tsx
 
 /**
  * @fileoverview Price Field Component
@@ -13,7 +12,7 @@
 
 import { CirclePlus, CircleMinus } from 'lucide-react';
 import { useId, useState } from 'react';
-import type { ChangeEvent, ComponentType } from 'react';
+import type { ChangeEvent, ComponentType, CSSProperties } from 'react';
 
 import {
   Input,
@@ -56,7 +55,7 @@ export interface PriceFieldComponentProps {
   placeholder?: string;
   /** Default currency when value.currency is unset */
   defaultCurrency?: string;
-  /** Label for collapsible section */
+  /** Label of the button that opens the options (default: `crud:price.options`) */
   optionsTitle?: string;
   /** Allowed currencies in the select; when set, only these are shown (e.g. ['EUR'] for single-currency) */
   currencies?: string[];
@@ -78,6 +77,42 @@ const DEFAULT_CURRENCY_OPTIONS = [
   'KRW',
 ] as const;
 
+const AMOUNT_ROW_STYLE: CSSProperties = {
+  display: 'grid',
+  gridTemplateColumns: '1fr auto',
+  gap: 'var(--gap-sm)',
+  alignItems: 'end',
+};
+
+const TRIGGER_STYLE: CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  padding: 'var(--gap-sm)',
+  background: 'none',
+  border: 'none',
+  cursor: 'pointer',
+};
+
+const SINGLE_CURRENCY_ROW_STYLE: CSSProperties = {
+  display: 'grid',
+  gridTemplateColumns: 'auto 1fr',
+  gap: 'var(--gap-sm)',
+  alignItems: 'end',
+  paddingTop: 'var(--gap-md)',
+};
+
+const OPTIONS_ROW_STYLE: CSSProperties = {
+  ...SINGLE_CURRENCY_ROW_STYLE,
+  gridTemplateColumns: '1fr auto 1fr',
+};
+
+/** The number an input holds; null when it is empty or not a number. */
+function typedNumber(event: ChangeEvent<HTMLInputElement>): number | null {
+  const number = parseFloat(event.target.value);
+  return Number.isNaN(number) ? null : number;
+}
+
 const PriceFieldComponent: ComponentType<PriceFieldComponentProps> = ({
   label,
   info,
@@ -89,7 +124,7 @@ const PriceFieldComponent: ComponentType<PriceFieldComponentProps> = ({
   disabled = false,
   placeholder = '0',
   defaultCurrency = 'EUR',
-  optionsTitle = 'Price options',
+  optionsTitle,
   currencies: currenciesProp,
   defaultVatIncluded = false,
 }) => {
@@ -107,82 +142,36 @@ const PriceFieldComponent: ComponentType<PriceFieldComponentProps> = ({
   const amountLabel = `${label} (${getCurrencySymbol(effectiveCurrency)})`;
 
   const update = (partial: Partial<PriceValue>) => {
-    const amount =
-      partial.amount !== undefined ? partial.amount : (value?.amount ?? null);
-    let currencyVal =
-      partial.currency !== undefined
-        ? partial.currency
-        : (value?.currency ?? defaultCurrency);
-    if (!currencyOptions.includes(currencyVal)) {
-      currencyVal = effectiveCurrency;
-    }
-    const vat =
-      partial.vatIncluded !== undefined
-        ? partial.vatIncluded
-        : (value?.vatIncluded ?? defaultVatIncluded);
-    const discount =
-      partial.discountPercent !== undefined
-        ? partial.discountPercent
-        : (value?.discountPercent ?? 0);
+    const next = {
+      amount: value?.amount ?? null,
+      currency,
+      vatIncluded,
+      discountPercent,
+      ...partial,
+    };
     onChange({
-      amount: amount === null ? null : Number(amount),
-      currency: currencyVal,
-      vatIncluded: vat,
-      discountPercent: Number(discount),
-    });
-  };
-
-  const handleAmountChange = (e: ChangeEvent<HTMLInputElement>) => {
-    const raw = e.target.value;
-    if (raw === '' || raw === null) {
-      update({ amount: null });
-      return;
-    }
-    const num = parseFloat(raw);
-    update({ amount: isNaN(num) ? null : num });
-  };
-
-  const handleCurrencyChange = (v: string) => {
-    update({ currency: v || defaultCurrency });
-  };
-
-  const handleDiscountChange = (e: ChangeEvent<HTMLInputElement>) => {
-    const raw = e.target.value;
-    if (raw === '' || raw === null) {
-      update({ discountPercent: 0 });
-      return;
-    }
-    const num = parseFloat(raw);
-    update({
-      discountPercent: isNaN(num) ? 0 : num,
+      ...next,
+      currency: currencyOptions.includes(next.currency)
+        ? next.currency
+        : effectiveCurrency,
     });
   };
 
   const [optionsOpen, setOptionsOpen] = useState(false);
+  const OptionsIcon = optionsOpen ? CircleMinus : CirclePlus;
 
   return (
     <CollapsiblePrimitive open={optionsOpen} onOpenChange={setOptionsOpen}>
       <Stack>
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: '1fr auto',
-            gap: 'var(--gap-sm)',
-            alignItems: 'end',
-          }}
-        >
+        <div style={AMOUNT_ROW_STYLE}>
           <Input
             id={amountId}
             type="number"
             inputMode="decimal"
             label={amountLabel}
             info={info}
-            value={
-              value?.amount !== undefined && value?.amount !== null
-                ? value.amount
-                : ''
-            }
-            onChange={handleAmountChange}
+            value={value?.amount ?? ''}
+            onChange={(event) => update({ amount: typedNumber(event) })}
             disabled={disabled}
             placeholder={placeholder}
             required={required}
@@ -198,48 +187,32 @@ const PriceFieldComponent: ComponentType<PriceFieldComponentProps> = ({
           <CollapsibleTrigger asChild>
             <button
               type="button"
-              aria-label={optionsTitle}
+              aria-label={optionsTitle ?? t('price.options')}
               aria-expanded={optionsOpen}
               className="dndev-collapsible-trigger"
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                padding: 'var(--gap-sm)',
-                background: 'none',
-                border: 'none',
-                cursor: 'pointer',
-              }}
+              style={TRIGGER_STYLE}
             >
-              {optionsOpen ? (
-                <CircleMinus
-                  className="dndev-collapsible-icon"
-                  aria-hidden="true"
-                />
-              ) : (
-                <CirclePlus
-                  className="dndev-collapsible-icon"
-                  aria-hidden="true"
-                />
-              )}
+              <OptionsIcon
+                className="dndev-collapsible-icon"
+                aria-hidden="true"
+              />
             </button>
           </CollapsibleTrigger>
         </div>
         <CollapsibleContent className="dndev-collapsible-content">
           <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns:
-                currencyOptions.length > 1 ? '1fr auto 1fr' : 'auto 1fr',
-              gap: 'var(--gap-sm)',
-              alignItems: 'end',
-              paddingTop: 'var(--gap-md)',
-            }}
+            style={
+              currencyOptions.length > 1
+                ? OPTIONS_ROW_STYLE
+                : SINGLE_CURRENCY_ROW_STYLE
+            }
           >
             {currencyOptions.length > 1 && (
               <Select
                 value={effectiveCurrency}
-                onValueChange={handleCurrencyChange}
+                onValueChange={(next) =>
+                  update({ currency: next || defaultCurrency })
+                }
                 placeholder={defaultCurrency}
                 options={currencyOptions.map((c) => ({ value: c, label: c }))}
                 disabled={disabled}
@@ -263,7 +236,9 @@ const PriceFieldComponent: ComponentType<PriceFieldComponentProps> = ({
               max={100}
               step={1}
               value={discountPercent === 0 ? '' : discountPercent}
-              onChange={handleDiscountChange}
+              onChange={(event) =>
+                update({ discountPercent: typedNumber(event) ?? 0 })
+              }
               disabled={disabled}
               placeholder="0"
               label={t('price.discountLabel')}

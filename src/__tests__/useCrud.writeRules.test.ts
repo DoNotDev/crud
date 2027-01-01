@@ -1,5 +1,3 @@
-// packages/features/crud/src/__tests__/useCrud.writeRules.test.ts
-
 /**
  * @fileoverview useCrud set / add / update / remove — the CRUD rules
  * @description The hook applies no rule itself: it hands the payload as given to the
@@ -12,14 +10,10 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-
 import { eventEntity } from '@dndev/test-entities';
 
-// -----------------------------------------------------------------------------
-// Hoisted shared state — the fake service + spy.
-// -----------------------------------------------------------------------------
 
-const { bulkSpy, fakeService, setHasService, getCrudServiceInstanceMock, stored, validateSpy } =
+const { fakeService, setHasService, getCrudServiceInstanceMock, validateSpy } =
   vi.hoisted(() => {
     const validateSpy = vi.fn((_schema: unknown, data: unknown) => data);
     const stored: { row: Record<string, unknown> | undefined } = { row: undefined };
@@ -59,9 +53,6 @@ const { bulkSpy, fakeService, setHasService, getCrudServiceInstanceMock, stored,
     };
   });
 
-// -----------------------------------------------------------------------------
-// Mocks — registered before importing useCrud.
-// -----------------------------------------------------------------------------
 
 vi.mock('@donotdev/components', () => ({ toast: vi.fn() }));
 
@@ -117,7 +108,6 @@ vi.mock('@donotdev/core', async () => {
   };
 });
 
-// Stub the CrudStore — the hook subscribes to it; we return static values.
 vi.mock('../CrudStore', () => ({
   useCrudStore: Object.assign(
     (selector: (state: unknown) => unknown) =>
@@ -131,12 +121,10 @@ vi.mock('../CrudStore', () => ({
   ),
 }));
 
-// Short-circuit CrudService.getCrudService — we never need the real singleton.
 vi.mock('../CrudService', () => ({
   getCrudService: () => fakeService,
 }));
 
-// The hook reads the service via this internal getter — swap it with our spy.
 vi.mock('../useCrud', async (importOriginal) => {
   const mod = await importOriginal<typeof import('../useCrud')>();
   return {
@@ -145,17 +133,11 @@ vi.mock('../useCrud', async (importOriginal) => {
   };
 });
 
-// -----------------------------------------------------------------------------
-// Subject — React hook under test.
-// -----------------------------------------------------------------------------
 
 import { renderHook } from '@testing-library/react';
 
 import { useCrud } from '../useCrud';
 
-// -----------------------------------------------------------------------------
-// Tests
-// -----------------------------------------------------------------------------
 
 function api() {
   const { result } = renderHook(() => useCrud(eventEntity));
@@ -173,8 +155,6 @@ describe('useCrud — the CRUD rules run in the service, on the entity schemas',
     setHasService(true);
   });
 
-  // The service resolves the entity's schemas itself (`entitySchemasOf`); the hook passes
-  // the payload untouched (no default status, no validation) and the entity's schema.
   it('add, set, update hand the payload as given to the service', async () => {
     await api().add({ title: 'A', status: 'draft' } as never);
     await api().set('e1', { title: 'A' } as never);

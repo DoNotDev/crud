@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/components/controlled/select/ControlledRadioField.tsx
 
 import { useMemo } from 'react';
 import type { ReactElement } from 'react';
@@ -9,6 +8,7 @@ import type { FieldValues, Path } from 'react-hook-form';
 import { translateLabel } from '../../../forms/utils';
 import { RadioFieldComponent } from '../../form/fields';
 import { convertValidationRules, type ControlledFieldProps } from '../types';
+import { useDependentValue } from './useDependentValue';
 
 /**
  * ControlledRadioField - Explicit controlled component for radio inputs
@@ -24,14 +24,14 @@ export function ControlledRadioField(
 
   const { name, label, validation } = fieldConfig;
 
-  // dependsOn: watch only the parent field, not the entire form
   const dependsOn =
     'dependsOn' in fieldConfig ? fieldConfig.dependsOn : undefined;
   const dependsOnField = dependsOn ? dependsOn.field : undefined;
 
   const hasDynamicOptions = typeof validation?.options === 'function';
 
-  // Watch ONLY the parent field (scoped subscription, no cascade re-renders)
+  useDependentValue(name, dependsOnField, validation?.options);
+
   const parentValue = useWatch({
     control,
     // why: useWatch has no overload for an optional name; `disabled` skips the watch when there is no parent
@@ -39,7 +39,6 @@ export function ControlledRadioField(
     disabled: !dependsOnField,
   });
 
-  // Resolve options - support static arrays and dynamic functions
   const radioOptions = useMemo(() => {
     const options = validation?.options;
     if (!options) return [];
@@ -51,8 +50,6 @@ export function ControlledRadioField(
 
     return options;
   }, [validation?.options, hasDynamicOptions, dependsOnField, parentValue]);
-
-  // Translate option labels
 
   const translatedOptions = useMemo(() => {
     return radioOptions.map((opt) => ({

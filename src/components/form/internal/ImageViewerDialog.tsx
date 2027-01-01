@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/components/form/internal/ImageViewerDialog.tsx
 
 /**
  * @fileoverview Image Viewer Sheet Component
@@ -24,7 +23,7 @@ import {
   Maximize2,
   Grid3X3,
 } from 'lucide-react';
-import { useCallback, useEffect, useState, useRef } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import Cropper from 'react-easy-crop';
 import type { Area, Point } from 'react-easy-crop';
 
@@ -37,23 +36,28 @@ import {
   Slider,
   ToggleGroup,
 } from '@donotdev/components';
-import { useTranslation } from '@donotdev/core';
+import { handleError, useTranslation } from '@donotdev/core';
 
+import type { FileEntry } from '../../../stores/UploadStore';
 import { processImage } from '../../../utils/imageProcessing';
-import { createPreviewURL, revokePreviewURL } from '../../../utils/imageUtils';
-import type { ImageMetadata } from '../../../utils/imageUtils';
+import type { ProcessImageOptions } from '../../../utils/imageProcessing';
 
 export interface ImageViewerDialogProps {
   /** Array of images */
-  images: ImageMetadata[];
+  images: FileEntry[];
   /** Selected image index */
   selectedIndex: number;
   /** Open state */
   open: boolean;
   /** Close callback */
   onClose: () => void;
-  /** Update callback */
-  onUpdate: (index: number, updates: Partial<ImageMetadata>) => void;
+  /** Called with the cropped and rotated image, to put in place of image `id` */
+  onReplace: (id: string, file: File) => void;
+  /** The field's processing settings: the edit keeps its size limit and background */
+  processing?: Pick<
+    ProcessImageOptions,
+    'maxWidth' | 'maxHeight' | 'background'
+  >;
   /** Delete callback */
   onDelete: (index: number) => void;
   /** Navigate callback */
@@ -72,6 +76,20 @@ const ASPECT_RATIOS: Record<AspectRatioOption, number | undefined> = {
   '3:2': 3 / 2,
 };
 
+const CENTER: Point = { x: 0, y: 0 };
+
+/** The image's own bytes: the picked file, or a download when only the stored picture is known */
+async function sourceFile({ file, uploaded }: FileEntry): Promise<File> {
+  if (file.size > 0 || !uploaded || !('fullUrl' in uploaded)) return file;
+
+  const response = await fetch(uploaded.fullUrl);
+  if (!response.ok) {
+    throw new Error(`Image download failed (${response.status})`);
+  }
+  const blob = await response.blob();
+  return new File([blob], file.name, { type: blob.type });
+}
+
 /**
  * ImageViewerDialog - Side sheet for image viewing and editing
  * Uses react-easy-crop for smooth, touch-friendly cropping
@@ -81,68 +99,49 @@ export function ImageViewerDialog({
   selectedIndex,
   open,
   onClose,
-  onUpdate,
+  onReplace,
+  processing,
   onDelete,
   onNavigate,
   multiple = false,
 }: ImageViewerDialogProps) {
   const { t } = useTranslation('crud');
 
-  // Crop state
-  const [crop, setCrop] = useState<Point>({ x: 0, y: 0 });
+  const [crop, setCrop] = useState<Point>(CENTER);
   const [zoom, setZoom] = useState(1);
   const [rotation, setRotation] = useState(0);
   const [croppedAreaPixels, setCroppedAreaPixels] = useState<Area | null>(null);
   const [aspectRatio, setAspectRatio] = useState<AspectRatioOption>('free');
   const [showGrid, setShowGrid] = useState(true);
 
-  // UI state
   const [isEditing, setIsEditing] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
-
-  // Track original state for reset
-  const originalStateRef = useRef({
-    crop: { x: 0, y: 0 },
-    zoom: 1,
-    rotation: 0,
-  });
 
   const currentImage = images[selectedIndex];
   const canGoPrev = multiple && selectedIndex > 0;
   const canGoNext = multiple && selectedIndex < images.length - 1;
 
-  // Reset state when image changes
-  useEffect(() => {
-    if (currentImage) {
-      const initialState = { x: 0, y: 0 };
-      setCrop(initialState);
-      setZoom(1);
-      setRotation(currentImage.rotation * 90);
-      setAspectRatio('free');
-      setIsEditing(false);
-      setConfirmDelete(false);
-      originalStateRef.current = {
-        crop: initialState,
-        zoom: 1,
-        rotation: currentImage.rotation * 90,
-      };
-    }
-  }, [currentImage]);
+  const currentId = currentImage?.id;
 
-  // Crop complete handler
+  const handleReset = useCallback(() => {
+    setCrop(CENTER);
+    setZoom(1);
+    setRotation(0);
+  }, []);
+
+  useEffect(() => {
+    handleReset();
+    setCroppedAreaPixels(null);
+    setAspectRatio('free');
+    setIsEditing(false);
+    setConfirmDelete(false);
+  }, [currentId, handleReset]);
+
   const onCropComplete = useCallback((_: Area, croppedPixels: Area) => {
     setCroppedAreaPixels(croppedPixels);
   }, []);
 
-  // Reset to original state
-  const handleReset = useCallback(() => {
-    setCrop(originalStateRef.current.crop);
-    setZoom(originalStateRef.current.zoom);
-    setRotation(originalStateRef.current.rotation);
-  }, []);
-
-  // Quick rotation buttons
   const handleRotateLeft = useCallback(() => {
     setRotation((r) => (r - 90 + 360) % 360);
   }, []);
@@ -151,7 +150,6 @@ export function ImageViewerDialog({
     setRotation((r) => (r + 90) % 360);
   }, []);
 
-  // Zoom controls
   const handleZoomIn = useCallback(() => {
     setZoom((z) => Math.min(z + 0.25, 3));
   }, []);
@@ -162,51 +160,41 @@ export function ImageViewerDialog({
 
   const handleFitToView = useCallback(() => {
     setZoom(1);
-    setCrop({ x: 0, y: 0 });
+    setCrop(CENTER);
   }, []);
 
-  // Apply crop and save
   const handleApply = async () => {
     if (!currentImage || !croppedAreaPixels) return;
     setIsProcessing(true);
 
     try {
-      const processed = await processImage(currentImage.file, {
+      const file = await sourceFile(currentImage);
+      const { fullBlob } = await processImage(file, {
+        rotation,
         crop: croppedAreaPixels,
-        maxWidth: 2048,
-        maxHeight: 2048,
+        maxWidth: processing?.maxWidth ?? 2048,
+        maxHeight: processing?.maxHeight ?? 2048,
+        background: processing?.background,
         quality: 0.95,
       });
 
-      const newFile = new File([processed.fullBlob], currentImage.file.name, {
-        type: 'image/webp',
-      });
-
-      const newPreview = createPreviewURL(newFile);
-
-      // Revoke old preview
-      if (currentImage.previewURL.startsWith('blob:')) {
-        revokePreviewURL(currentImage.previewURL);
-      }
-
-      onUpdate(selectedIndex, {
-        file: newFile,
-        previewURL: newPreview,
-        uploaded: null,
-        uploadProgress: null,
-        error: null,
-        rotation: 0,
-      });
-
+      onReplace(
+        currentImage.id,
+        new File([fullBlob], file.name, { type: fullBlob.type })
+      );
       setIsEditing(false);
-    } catch (err) {
-      console.error('Failed to process image', err);
+    } catch (error) {
+      handleError(error, {
+        userMessage: t('image.editor.failed'),
+        context: { operation: 'image_edit' },
+        severity: 'error',
+        showNotification: true,
+      });
     } finally {
       setIsProcessing(false);
     }
   };
 
-  // Delete handler
   const handleDelete = useCallback(() => {
     onDelete(selectedIndex);
     setConfirmDelete(false);
@@ -217,7 +205,6 @@ export function ImageViewerDialog({
     }
   }, [selectedIndex, images.length, onDelete, onClose, onNavigate]);
 
-  // Keyboard navigation
   useEffect(() => {
     if (!open) return;
 
@@ -237,10 +224,10 @@ export function ImageViewerDialog({
 
   if (!currentImage) return null;
 
-  const isUploading =
-    currentImage.uploadProgress !== null && currentImage.uploadProgress < 100;
-  // Prefer full-res URL for viewer (uploaded.fullUrl), fall back to previewURL (blob or thumb)
-  const imageUrl = currentImage.uploaded?.fullUrl || currentImage.previewURL;
+  const { uploaded, previewURL } = currentImage;
+  const isUploading = currentImage.status === 'uploading';
+  const imageUrl =
+    (uploaded && 'fullUrl' in uploaded && uploaded.fullUrl) || previewURL;
 
   const sheetTitle = multiple
     ? t('image.editor.titleWithIndex', {
@@ -259,7 +246,6 @@ export function ImageViewerDialog({
       noSwipe={isEditing}
     >
       <Stack gap="large" style={{ height: '100%' }}>
-        {/* Image Preview Area */}
         <div
           style={{
             position: 'relative',
@@ -271,7 +257,6 @@ export function ImageViewerDialog({
           }}
         >
           {isEditing ? (
-            /* Cropper - Full interactive editor */
             <Cropper
               image={imageUrl}
               crop={crop}
@@ -297,7 +282,6 @@ export function ImageViewerDialog({
               }}
             />
           ) : (
-            /* Static preview with navigation */
             <>
               {canGoPrev && (
                 <Button
@@ -348,11 +332,8 @@ export function ImageViewerDialog({
           )}
         </div>
 
-        {/* Controls */}
         {isEditing ? (
-          /* Edit Mode Controls */
           <Stack>
-            {/* Aspect Ratio */}
             <Stack gap="tight">
               <Text level="small" variant="muted">
                 {t('image.editor.aspectRatio')}
@@ -372,7 +353,6 @@ export function ImageViewerDialog({
               />
             </Stack>
 
-            {/* Zoom */}
             <Stack gap="tight">
               <Stack direction="row" justify="between" align="center">
                 <Text level="small" variant="muted">
@@ -408,7 +388,6 @@ export function ImageViewerDialog({
               </Stack>
             </Stack>
 
-            {/* Rotation */}
             <Stack gap="tight">
               <Stack direction="row" justify="between" align="center">
                 <Text level="small" variant="muted">
@@ -444,7 +423,6 @@ export function ImageViewerDialog({
               </Stack>
             </Stack>
 
-            {/* Tools */}
             <Stack direction="row" gap="tight">
               <Button
                 variant={BUTTON_VARIANT.OUTLINE}
@@ -474,7 +452,6 @@ export function ImageViewerDialog({
               />
             </Stack>
 
-            {/* Apply / Cancel */}
             <Stack direction="row" style={{ marginTop: 'var(--gap-md)' }}>
               <Button
                 variant={BUTTON_VARIANT.OUTLINE}
@@ -497,9 +474,7 @@ export function ImageViewerDialog({
             </Stack>
           </Stack>
         ) : (
-          /* View Mode Controls */
           <Stack>
-            {/* Quick Actions */}
             <Stack direction="row" gap="tight" justify="center">
               <Button
                 variant={BUTTON_VARIANT.OUTLINE}
@@ -524,7 +499,6 @@ export function ImageViewerDialog({
               />
             </Stack>
 
-            {/* Delete */}
             {confirmDelete ? (
               <Stack
                 style={{

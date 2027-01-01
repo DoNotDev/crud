@@ -1,5 +1,3 @@
-// packages/features/crud/src/forms/FormNavigation.ts
-
 /**
  * @fileoverview Form navigation placeholder
  * @description crud has no router. `@donotdev/ui` fills this context (in

@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/components/CrudButton.tsx
 
 /**
  * @fileoverview CrudButton Component
@@ -81,10 +80,8 @@ function CrudButton<T = unknown>({
   children,
   ...actionButtonProps
 }: CrudButtonProps<T>) {
-  // Auto-detect CRUD availability - checks if CrudService is initialized
   const isAvailable = useCrudStore((state) => !!state.crudService);
 
-  // Compute disabled state based on CRUD-specific conditions
   const isDisabled = disabled || !isAvailable || (requiresAuth && !user);
 
   return (

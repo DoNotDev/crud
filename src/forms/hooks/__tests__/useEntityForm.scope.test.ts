@@ -6,13 +6,13 @@
  * injection a scoped create form could never pass once forms stopped defaulting to draft.
  */
 
+import { scopedEntity as scoped } from '@dndev/test-entities';
 import * as v from 'valibot';
 import { afterEach, describe, it, expect } from 'vitest';
 
 import { clearScopeProviders, createSchemas, registerScopeProvider } from '@donotdev/core';
 
 import { injectScope } from '../../../utils/scopeUtils';
-import { scopedEntity as scoped } from '@dndev/test-entities';
 
 
 const create = createSchemas(scoped).create;

@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/fields/display/TimestampFieldDisplay.tsx
-
 /**
  * @fileoverview TimestampFieldDisplay component
  * @description Displays timestamp values in read-only mode
@@ -12,7 +10,7 @@
 import type { ComponentType } from 'react';
 
 import { Text } from '@donotdev/components';
-import { formatTimeZoneFor, getI18nInstance } from '@donotdev/core';
+import { dateTimeFormat, formatTimeZoneFor, getI18nInstance } from '@donotdev/core';
 import type { EntityField } from '@donotdev/core';
 
 export interface TimestampFieldDisplayProps {
@@ -21,8 +19,7 @@ export interface TimestampFieldDisplayProps {
   /** Value to display */
   value: string | number;
   /** Translation function */
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: t prop signature shared by field components; narrowing it is a breaking change for callers
-  t: (key: string, options?: Record<string, any>) => string;
+  t: (key: string, options?: Record<string, unknown>) => string;
   /** Additional CSS classes */
   className?: string;
 }
@@ -36,7 +33,7 @@ export interface TimestampFieldDisplayProps {
  */
 export const TimestampFieldDisplay: ComponentType<
   TimestampFieldDisplayProps
-> = ({ config, value, t, className }) => {
+> = ({ value, className }) => {
   if (!value) {
     return (
       <Text as="span" variant="muted" className={className}>
@@ -48,11 +45,14 @@ export const TimestampFieldDisplay: ComponentType<
   try {
     const date = new Date(value);
     const locale = getI18nInstance()?.language;
-    // The app's zone (i18n.timeZone): the same text on the server and in the browser;
-    // a calendar date (YYYY-MM-DD) reads as written
     const timeZone = formatTimeZoneFor(value);
-    const formattedDate = date.toLocaleDateString(locale, { timeZone });
-    const formattedTime = date.toLocaleTimeString(locale, { timeZone });
+    const formattedDate = dateTimeFormat(locale, { timeZone }).format(date);
+    const formattedTime = dateTimeFormat(locale, {
+      hour: 'numeric',
+      minute: 'numeric',
+      second: 'numeric',
+      timeZone,
+    }).format(date);
 
     return (
       <div className={className}>
@@ -62,7 +62,7 @@ export const TimestampFieldDisplay: ComponentType<
         </Text>
       </div>
     );
-  } catch (error) {
+  } catch {
     return (
       <Text as="span" variant="muted" className={className}>
         -

@@ -1,5 +1,3 @@
-// packages/features/crud/src/CrudService.bulk.ts
-
 /**
  * @fileoverview CrudService bulk orchestration
  * @description Service-layer implementation of `bulk()` — many rows of
@@ -45,11 +43,11 @@ import { refetchRows } from './CrudService.cache';
 import {
   assertCanAccess,
   ensureAdapter,
-  getEntityName,
-  getPiiFields,
+  encryptPiiRow,
   rateLimitKey,
   shouldShowSuccessToast,
 } from './CrudService.internal';
+import { toastWrite } from './CrudService.write';
 import { callerSchemasOf, entitySchemasOf, storedRowsFor, writeCallerOf, writtenOf } from './CrudService.writeRules';
 import type { CrudServiceInternal, MutationOptions } from './types';
 
@@ -123,10 +121,6 @@ export async function bulkImpl<T extends Record<string, unknown>>(
   _schemas: BulkSchemas<T>,
   options?: MutationOptions
 ): Promise<BulkResult> {
-  // -------------------------------------------------------------------------
-  // 1. Collision detection — up front, before any side effect.
-  //    BulkCollisionError surfaces unwrapped so consumers can `instanceof` it.
-  // -------------------------------------------------------------------------
   const collision = detectBulkCollisions({
     inserts: ops.inserts as Array<{ id?: string; [k: string]: unknown }>,
     updates: ops.updates,
@@ -140,26 +134,12 @@ export async function bulkImpl<T extends Record<string, unknown>>(
   const updates = ops.updates ?? [];
   const deletes = ops.deletes ?? [];
 
-  // -------------------------------------------------------------------------
-  // 2. Empty short-circuit — zero wire contact, zero store mutation, zero
-  //    audit, zero toast, zero rate-limit. Contract BULK_CRUD_TODO §8.
-  // -------------------------------------------------------------------------
   if (inserts.length === 0 && updates.length === 0 && deletes.length === 0) {
     return { insertedIds: [], updatedIds: [], deletedIds: [], failed: [] };
   }
 
-  // -------------------------------------------------------------------------
-  // 3. Auto-initialize adapter + loading state. Match single-row mutations.
-  // -------------------------------------------------------------------------
-  await ensureAdapter(self);
+  const adapter = await ensureAdapter(self);
 
-  // -------------------------------------------------------------------------
-  // 4. CRUD rules (core/schemas crud/, as on the server) on each row: inserts by
-  //    `prepareCreate`, updates by `prepareUpdate` on their stored row (cache,
-  //    else read), each with its own schemas (rule 9: the caller read once for the
-  //    whole bulk, `writeCallerOf`, then `callerSchemasOf` per row).
-  //    Then the access gate with each row's schema.
-  // -------------------------------------------------------------------------
   const schemas = entitySchemasOf(collection);
   const touchedIds = [...updates.map((u) => u.id), ...deletes];
   const previousSnapshot = snapshotPreviousData<T>(
@@ -185,59 +165,34 @@ export async function bulkImpl<T extends Record<string, unknown>>(
   const preparedUpdates = updateRows.map(({ id, patch }, index) =>
     prepareUpdate(updateSchemas[index]!, { id, patch, stored: storedRows.get(id) })
   );
-  // The schema each row is written with.
   const insertSchemaOf = preparedInserts.map((prepared, index) => insertSchemas[index]![prepared.schemaKey]);
   const updateSchemaOf = preparedUpdates.map((prepared, index) => updateSchemas[index]![prepared.schemaKey]);
   const accessSchemas = new Set<dndevSchema<unknown>>([...insertSchemaOf, ...updateSchemaOf]);
-  // Deletes only: any schema of the entity carries its visibility metadata.
   if (accessSchemas.size === 0) accessSchemas.add(schemas.update);
-  for (const schema of accessSchemas) assertCanAccess(self.adapter, collection, schema);
+  for (const schema of accessSchemas) assertCanAccess(adapter, collection, schema);
 
-  // -------------------------------------------------------------------------
-  // 5. Rate limit — ONE check for the whole batch (BULK_CRUD_TODO §5).
-  // -------------------------------------------------------------------------
   if (self.security) {
     await self.security.checkRateLimit(rateLimitKey(self, collection), 'write');
   }
 
-  // -------------------------------------------------------------------------
-  // 6. What is written (the rules' `written`) + PII encryption per row.
-  // -------------------------------------------------------------------------
-  // Written rows in clear: what the caches take once confirmed.
   const writtenInserts = preparedInserts.map((prepared, index) => {
     const written = writtenOf(prepared, collection, 'bulk.insert');
-    // A caller id is a pre-minted id: the rules never write `id`.
     const clientId = (inserts[index] as Record<string, unknown>).id;
     return typeof clientId === 'string' ? { ...written, id: clientId } : written;
   });
-  const encryptedInserts: CrudCreateInput<T>[] = writtenInserts.map((row, index) => {
-    const insertPiiFields = getPiiFields(insertSchemaOf[index]!);
-    return (
-      insertPiiFields.length > 0 && self.security
-        ? self.security.encryptPii(row, insertPiiFields)
-        : row
-    ) as CrudCreateInput<T>;
-  });
+  const encryptedInserts = writtenInserts.map(
+    (row, index) => encryptPiiRow(self, insertSchemaOf[index], row) as CrudCreateInput<T>
+  );
 
   const writtenUpdates = preparedUpdates.map((prepared) =>
     writtenOf(prepared, collection, 'bulk.update')
   );
   const encryptedUpdates = writtenUpdates.map((patchRecord, index) => {
-    const updatePiiFields = getPiiFields(updateSchemaOf[index]!);
-    const encrypted = (
-      updatePiiFields.length > 0 && self.security
-        ? self.security.encryptPii(patchRecord, updatePiiFields)
-        : patchRecord
-    ) as Partial<T>;
-    // The version the patch was made from (optimistic locking), as the caller read it.
+    const patch = encryptPiiRow(self, updateSchemaOf[index], patchRecord) as Partial<T>;
     const { id, expectedUpdatedAt } = updates[index]!;
-    return { id, patch: encrypted, ...(expectedUpdatedAt !== undefined && { expectedUpdatedAt }) };
+    return { id, patch, ...(expectedUpdatedAt !== undefined && { expectedUpdatedAt }) };
   });
 
-  // -------------------------------------------------------------------------
-  // 7. Optimistic store + cache apply (CrudService.bulkCache): every applied op
-  //    is logged so the rows not written, or the whole batch, can be reverted.
-  // -------------------------------------------------------------------------
   const local = createBulkCache<T>(self, collection, {
     inserts,
     updates,
@@ -261,22 +216,12 @@ export async function bulkImpl<T extends Record<string, unknown>>(
     }
     local.apply();
 
-    // ---------------------------------------------------------------------
-    // 8. Adapter call — timeout without retry: a lost ack may already be committed.
-    // ---------------------------------------------------------------------
-    if (!self.adapter) {
-      throw new Error(
-        `[dndev] Adapter not initialized for "${collection}" bulk().`
-      );
-    }
-    const adapter = self.adapter;
     const payload: BulkOperations<T> = {
       inserts: encryptedInserts,
       updates: encryptedUpdates,
       deletes,
     };
     startedWrite = Promise.resolve().then(() =>
-      // The read schema: stored rows come back filtered for the requester (as `get`).
       adapter.bulk<T>(collection, payload, undefined, { readSchema: schemas.get })
     );
     const settled = () => {
@@ -290,29 +235,16 @@ export async function bulkImpl<T extends Record<string, unknown>>(
     } finally {
       if (!attempt.settled) attempt.late = true;
     }
-    // Validate completeness BEFORE any confirmation, success toast or audit.
     const result = validateBulkOutcome(payload, acknowledgement);
     committedResult = result;
 
-    // ---------------------------------------------------------------------
-    // 9. Partial success — confirm the rows the adapter wrote: patch each into
-    //    every cached query, then remove its overlay. Revert only the rows it
-    //    reports in `failed` (written rows are never undone).
-    // ---------------------------------------------------------------------
     local.confirm(result);
-    // A version conflict: nothing was written and the row changed since it was read:
-    // read it again (its caches only), so screens show the current values.
     const conflicted = result.failed.flatMap((failure) =>
       failure.op === 'update' && failure.code === 'conflict' ? [failure.id] : []
     );
     if (conflicted.length > 0) await refetchRows(self, collection, conflicted);
-    // insertedIds lists the inserts that succeeded, in input order
     const realInsertedIds = result.insertedIds;
 
-    // ---------------------------------------------------------------------
-    // 10. Audit — ONE entry with counts (BULK_CRUD_TODO §4).
-    //     Anomaly on `bulk.deletes` fires on the BULK count, not row count.
-    // ---------------------------------------------------------------------
     if (self.security) {
       self.security.audit({
         type: 'crud.bulk',
@@ -332,10 +264,6 @@ export async function bulkImpl<T extends Record<string, unknown>>(
       }
     }
 
-    // ---------------------------------------------------------------------
-    // 11. Toast — ONE: error when some rows failed (the caller lists them
-    //     from `failed`), else success if any op succeeded and not suppressed.
-    // ---------------------------------------------------------------------
     const anySucceeded =
       realInsertedIds.length +
         result.updatedIds.length +
@@ -343,25 +271,16 @@ export async function bulkImpl<T extends Record<string, unknown>>(
       0;
     if (result.failed.length > 0) {
       if (options?.showErrorToast !== false) {
-        const i18n = getI18nInstance();
         toast(
           'error',
-          i18n.t('messages.bulkPartialError', {
+          getI18nInstance().t('messages.bulkPartialError', {
             ns: 'crud',
             count: result.failed.length,
           })
         );
       }
     } else if (anySucceeded && shouldShowSuccessToast(self, options)) {
-      const i18n = getI18nInstance();
-      const entityName = getEntityName(collection);
-      toast(
-        'success',
-        i18n.t('messages.updateSuccess', {
-          ns: 'crud',
-          entity: entityName,
-        })
-      );
+      toastWrite('success', 'update', collection);
     }
 
     return {
@@ -372,30 +291,19 @@ export async function bulkImpl<T extends Record<string, unknown>>(
     };
   } catch (error) {
     if (committedResult) {
-      // A cache or store callback interrupted confirmation: settle the rest from
-      // the acknowledged outcome; the queries may be partly patched: refetch.
       local.settleInterrupted(committedResult);
-      try { handleError(new Error('Bulk post-commit side effect failed'), { context: { operation: 'bulk.postCommit' }, showNotification: false }); } catch { /* diagnostics are best effort */ }
+      try { handleError(new Error('Bulk post-commit side effect failed'), { context: { operation: 'bulk.postCommit' }, showNotification: false }); } catch {  }
       await reconcile(collection);
       return committedResult;
     }
-    // ---------------------------------------------------------------------
-    // 12. Unknown outcome — undo local optimistic state, not database writes.
-    //     Reverse order (deletes → updates → inserts) so cache
-    //     reconciliation matches the single-row rollback flows.
-    // ---------------------------------------------------------------------
     local.revert();
 
     if (startedWrite) {
-      // Queue late reconciliation behind this initial refetch. A timeout does
-      // not cancel the raw write; never wait for it or replay it here.
       await reconcile(collection);
     }
 
-    // BulkCollisionError from the adapter passes through unwrapped so callers
-    // can `instanceof` it. Other adapter errors get the standard wrap.
     if (error instanceof BulkCollisionError) {
-      try { self.store?.getState().setError(collection, error); } catch { /* subscribers must not replace the original error */ }
+      try { self.store?.getState().setError(collection, error); } catch {  }
       throw error;
     }
 
@@ -403,23 +311,20 @@ export async function bulkImpl<T extends Record<string, unknown>>(
     try {
       wrappedError = handleError(error, {
         userMessage: `Failed to bulk-write ${collection}`,
-        showNotification: true,
       });
-    } catch { /* preserve the write error */ }
+    } catch {  }
 
     try {
-      const i18n = getI18nInstance();
-      const entityName = getEntityName(collection);
-      toast('error', i18n.t('messages.updateError', { ns: 'crud', entity: entityName }));
-    } catch { /* preserve the write error */ }
+      toastWrite('error', 'update', collection);
+    } catch {  }
 
-    try { self.store?.getState().setError(collection, wrappedError as Error); } catch { /* subscribers must not replace the write error */ }
+    try { self.store?.getState().setError(collection, wrappedError as Error); } catch {  }
 
     throw wrappedError;
   } finally {
     if (self.store) {
       try { self.store.getState().setLoading(collection, false); } catch {
-        try { handleError(new Error('Bulk loading cleanup failed'), { context: { operation: 'bulk.cleanup' }, showNotification: false }); } catch { /* diagnostics are best effort */ }
+        try { handleError(new Error('Bulk loading cleanup failed'), { context: { operation: 'bulk.cleanup' }, showNotification: false }); } catch {  }
       }
     }
   }

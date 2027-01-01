@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/forms/hooks/useEntityForm.ts
 
 /**
  * @fileoverview useEntityForm hook
@@ -35,13 +34,16 @@ import { toast, ToastAction } from '@donotdev/components';
 import { statusOf, useAppConfig, useTranslation } from '@donotdev/core';
 import type {
   AnyEntity,
-  Caller,
   EntityExtensions,
   FieldOperation,
   FormValues,
   InferEntityRow,
 } from '@donotdev/core';
 
+import type { FormDraftStateRegistry } from './useFormDraftState';
+import { useCallerOption } from '../../hooks/useCallerOption';
+import { useExtensionRows } from '../../hooks/useExtensionRows';
+import { preloadFieldEditors } from '../../lazyFieldEditors';
 import {
   childRowsKey,
   NEW_RECORD_ID,
@@ -49,14 +51,15 @@ import {
   useFormStatus,
   useUploadProgress,
 } from '../../stores';
-import { preloadFieldEditors } from '../../lazyFieldEditors';
-import { baseVersion } from '../../stores/FormStore';
 import type { FormUploadTarget, JoinedRows } from '../../stores/FormStore';
-import { useCallerOption } from '../../hooks/useCallerOption';
-import { useExtensionRows } from '../../hooks/useExtensionRows';
+import { getLoadedUploadStore } from '../../stores/uploadStoreRef';
 import { getCrudServiceInstance } from '../../useCrud';
+import { injectScope } from '../../utils/scopeUtils';
+import { checkForBlobUrls, isStorageUrl } from '../../utils/uploadValidation';
 import {
   bulkSchemasOf,
+  countChildRows,
+  expectedVersion,
   hasChildEdits,
   isRecord,
   pickFields,
@@ -66,18 +69,14 @@ import {
 } from '../childRows';
 import {
   extensionFields,
-  extensionWritable,
+  extensionRowWritable,
   extensionsSignature,
   resolveExtensions,
   setAtPath,
   splitExtensionField,
   withoutLinkField,
 } from '../extend';
-import type { ResolvedExtension } from '../extend';
 import { useFormNavigation } from '../FormNavigation';
-import type { FormDraftStateRegistry } from './useFormDraftState';
-import { getLoadedUploadStore } from '../../stores/uploadStoreRef';
-import { checkForBlobUrls, isStorageUrl } from '../../utils/uploadValidation';
 import type {
   UseEntityFormOptions,
   EntityFormHandleSubmit,
@@ -86,35 +85,13 @@ import type {
   EntityFormSubmitOptions,
   EntityFormWriteResult,
 } from '../types';
-import { injectScope } from '../../utils/scopeUtils';
 import { getFieldsForOperation, translateFieldLabel } from '../utils';
-import { createConditionAwareResolver, getFormConditionStates } from '../utils/conditionAwareResolver';
-import { refusalMessage } from '../utils/refusalMessage';
 import {
   buildInitialFromRecord,
   buildSchemaDefaults,
 } from '../utils/buildInitialValues';
-
-/** Unprefixed field names of an extension's prefixed set. */
-const unprefixed = (names: ReadonlySet<string>): Set<string> =>
-  new Set([...names].map((name) => splitExtensionField(name)?.[1] ?? name));
-
-/** Field names the form writes for an extension (unprefixed: its values live under its key). */
-const extensionStateFields = (
-  ext: ResolvedExtension,
-  caller: Caller,
-  operation: 'create' | 'edit',
-  row?: Readonly<Record<string, unknown>>
-): Set<string> => unprefixed(extensionWritable(ext, caller, operation, row));
-
-/**
- * Optimistic locking of an update (`BulkOperations.updates[].expectedUpdatedAt`): the
- * version of the stored row the form reflects, exactly as read. None without one.
- */
-function expectedVersion(row: unknown): { expectedUpdatedAt?: string } {
-  const version = baseVersion(row);
-  return typeof version === 'string' ? { expectedUpdatedAt: version } : {};
-}
+import { createConditionAwareResolver, getFormConditionStates } from '../utils/conditionAwareResolver';
+import { refusalMessage } from '../utils/refusalMessage';
 
 /**
  * Deep merge draft values onto base values.
@@ -149,7 +126,6 @@ function stripBlobUrls(data: unknown): unknown {
   }
   if (typeof data === 'object') {
     const obj = data as Record<string, unknown>;
-    // Picture object — null it out if fullUrl is a blob
     if ('fullUrl' in obj && typeof obj['fullUrl'] === 'string') {
       if (!isStorageUrl(obj['fullUrl'])) return null;
       return obj;
@@ -249,7 +225,6 @@ export function useEntityForm<
   entity: E,
   options: UseEntityFormOptions<E, Op, X> = {}
 ): EntityFormReturn<E, Op, X> {
-  // Submitted values (`onValid`) are keyed by Op; form state covers both operations
   type Values = FormValues<E, Op, X>;
   type State = EntityFormState<E, X>;
   type FormDefaults = DefaultValues<State>;
@@ -266,21 +241,17 @@ export function useEntityForm<
     extend,
   } = options;
   const navigation = useFormNavigation();
-  // This form's key in FormStore (its editor, open record and joined rows).
   const formKey = useId();
 
-  // A guest when not given (most restrictive); stable across renders
   const caller = useCallerOption(callerProp);
 
-  // 1:1 extensions (`extend`): fields prefixed `key.`, read and written with the record.
   const extendSignature = extensionsSignature(extend);
   const extensions = useMemo(
     () => resolveExtensions(entity, extend, caller).filter((ext) => ext.readable),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- why: `extend` is usually an object literal; its signature identifies it
+     
     [entity, extendSignature, caller]
   );
 
-  // The app's own database errors (`publish_blocked`) in the form's message.
   const errorsNamespace = useAppConfig().crud?.errorsNamespace;
   const { t: entityT } = useTranslation([
     entity.namespace,
@@ -290,10 +261,8 @@ export function useEntityForm<
   ]);
   const t = tProp ?? entityT;
 
-  // Determine operation from prop or defaultValues presence
   const operation = operationProp ?? (defaultValues ? 'edit' : 'create');
 
-  // The extension rows of the edited record (one read per extension).
   const documentId = (defaultValues as { id?: string } | undefined)?.id;
   const extensionRows = useExtensionRows(
     extensions,
@@ -309,30 +278,21 @@ export function useEntityForm<
   const extensionState = extensions
     .map((ext) => `${ext.key}:${extensionOperation(ext.key)}`)
     .join('|');
-  // Initialization waits for the extension rows like for the record.
   const loading =
     loadingProp || Object.values(extensionRows).some((rows) => rows.loading);
 
-  // Store selectors for form status (only when formId provided)
   const formStatus = useFormStatus(formId ?? '');
   const uploadProgress = useUploadProgress(formId ?? '');
 
   // why: on edit, defaultValues is the stored row (EntityFormDefaultValues); read as a plain record
   const recordDefaults = defaultValues as Record<string, unknown> | undefined;
-  // Status the form starts from: the stored row's (edit) or the caller's default
-  // (create); a status the viewer may not edit is not in form state. The resolver
-  // and the default writer both read it (same write schema).
   const baseStatus = statusOf(recordDefaults);
-  // Fields the form writes (form state, local draft, default writer payload).
-  // Owner / tenant rules read the stored row; one set per list of names (a refetch of
-  // the same row keeps it).
   const ownWrittenNames = [...writableFields(entity, caller, operation, recordDefaults)].join('|');
   const ownWritten = useMemo(
     () => new Set(ownWrittenNames === '' ? [] : ownWrittenNames.split('|')),
     [ownWrittenNames]
   );
 
-  // Error messages read the latest translator; the resolver stays stable across renders.
   const tRef = useRef(t);
   tRef.current = t;
   const dynamicResolver = useMemo((): Resolver<State, unknown, Values> => {
@@ -351,14 +311,12 @@ export function useEntityForm<
       resolverOptions
     );
     if (extensions.length === 0) return own;
-    // Each extension validates its own values (`values[key]`, link field excluded:
-    // the record sets it), errors nested under the key like its field names.
     const extensionResolvers = extensions.map((ext) => ({
       key: ext.key,
       resolve: createConditionAwareResolver<Record<string, unknown>>(
         withoutLinkField(ext),
         extensionOperation(ext.key),
-        extensionStateFields(ext, caller, extensionOperation(ext.key), extensionRowOf(ext.key)),
+        extensionRowWritable(ext, caller, extensionOperation(ext.key), extensionRowOf(ext.key)),
         { caller, rules: ext.entity },
         errorT
       ),
@@ -367,7 +325,6 @@ export function useEntityForm<
       const result = await own(values, context, resolverOptions);
       const errors: Record<string, unknown> = { ...result.errors };
       const merged: Record<string, unknown> = { ...result.values };
-      // The extension validates all its fields: `names` lists the record form's paths.
       const extensionOptions: ResolverOptions<Record<string, unknown>> = {
         criteriaMode: resolverOptions.criteriaMode,
         fields: resolverOptions.fields,
@@ -385,18 +342,14 @@ export function useEntityForm<
         ? { values: {}, errors }
         : { values: merged, errors: {} }) as Awaited<ReturnType<Resolver<State, unknown, Values>>>;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- why: extensionOperation is derived from extensionState, listed
+     
   }, [entity, operation, ownWritten, recordDefaults, extensions, extensionState, caller]);
-  // Initial values builders: schema-only for create, schema+record for edit,
-  // projected onto the fields the form writes.
   const schemaDefaults = useMemo(
     () => buildSchemaDefaults(entity, ownWritten),
     [entity, ownWritten]
   );
 
   const initialValues = useMemo((): Record<string, unknown> | undefined => {
-    // Defer initialization while data is loading to prevent stale defaultValues
-    // from triggering draft restoration against the wrong document ID.
     if (loading) return undefined;
 
     const own = (() => {
@@ -413,27 +366,21 @@ export function useEntityForm<
         return schemaDefaults;
       }
 
-      // Create mode uses schema defaults as base, then applies caller defaults
-      // (e.g. status: 'draft' in InquiryForm) as the final override, written fields only.
       return pickFields({ ...schemaDefaults, ...recordDefaults }, ownWritten);
     })();
     if (!own || extensions.length === 0) return own;
-    // Extensions under their key: the stored row, or its schema defaults when missing,
-    // projected onto the extension fields the form writes.
     const withExtensions: Record<string, unknown> = { ...own };
     extensions.forEach((ext, index) => {
       const extRow = extensionRowList[index];
-      const extFields = extensionStateFields(ext, caller, extRow ? 'edit' : 'create', extRow);
+      const extFields = extensionRowWritable(ext, caller, extRow ? 'edit' : 'create', extRow);
       withExtensions[ext.key] = extRow
         ? buildInitialFromRecord(ext.entity, extRow, { fields: extFields, keepId: true })
         : buildSchemaDefaults(ext.entity, extFields);
     });
     return withExtensions;
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- why: extensionRowList holds the extension rows (stable references)
+     
   }, [loading, operation, schemaDefaults, entity, recordDefaults, ownWritten, caller, extensions, ...extensionRowList]);
 
-  // form.record: the current stored row (the record and its extension rows under their
-  // key, optimistic overlay applied: both reads merge it).
   const storedRecord = useMemo((): InferEntityRow<E> | undefined => {
     if (operation !== 'edit' || loading || !recordDefaults) return undefined;
     const withExtensions: Record<string, unknown> = { ...recordDefaults };
@@ -443,7 +390,7 @@ export function useEntityForm<
     });
     // why: the stored row as read (defaultValues on edit), plus its extension rows under their keys
     return withExtensions as InferEntityRow<E>;
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- why: extensionRowList holds the extension rows (stable references)
+     
   }, [operation, loading, recordDefaults, extensions, ...extensionRowList]);
 
   /**
@@ -459,33 +406,21 @@ export function useEntityForm<
       const raw = values[ext.key];
       if (!isRecord(raw)) continue;
       const extOperation = extensionOperation(ext.key);
-      const extValues = pickFields(raw, extensionStateFields(ext, caller, extOperation, extensionRowOf(ext.key)));
-      // An existing extension row is validated as an update (its id included).
+      const extValues = pickFields(raw, extensionRowWritable(ext, caller, extOperation, extensionRowOf(ext.key)));
       if (extOperation === 'edit' && Object.hasOwn(raw, 'id')) extValues.id = raw.id;
       projected[ext.key] = extValues;
     }
     return projected;
   };
 
-  // Initialize React Hook Form with the initial values known at mount (create: schema
-  // + caller defaults, edit: the record), so the server render and the first client
-  // render show the same values (no hydration mismatch, no empty-then-filled flash).
-  // A record that arrives later (loading, async edit) is applied by reset below.
   const formMethods = useForm<State, unknown, Values>({
     defaultValues: initialValues as FormDefaults,
     mode,
     resolver: dynamicResolver,
     shouldUnregister: false,
-    // The invalid submit focuses the first invalid control itself (scrollToFirstError):
-    // DOM order, skipping hidden / disabled / inert ones, then scrolls it into view.
-    // React Hook Form's own focus follows registration order and needs each field's
-    // ref on a focusable element, which composite fields (address, price, files) lack.
     shouldFocusError: false,
   });
 
-  // The upload fields inside `UploadProvider formId` store their files under this form's
-  // entity (an extension's for its `key.field` fields), its row owner (the owner field's
-  // value, read at upload time) and caller (useUploadFolder)
   const { getValues } = formMethods;
   useEffect(() => {
     if (!formId) return;
@@ -493,8 +428,6 @@ export function useEntityForm<
       entity,
       caller,
       extensions: Object.fromEntries(extensions.map((ext) => [ext.key, ext.entity])),
-      // The form's value (an admin may set the owner), else the stored row's (an owner field
-      // the form does not write, `createdById`); `key.field` for an extension
       getValue: (path) => {
         // why: a dotted path into form state, RHF's own lookup
         const value: unknown = getValues(path as never);
@@ -508,13 +441,6 @@ export function useEntityForm<
     return () => useFormStore.getState().setUploadTarget(formId, null, target);
   }, [formId, entity, caller, extensions, getValues, storedRecord]);
 
-  // Watch without rendering or validating the entire form on every keystroke.
-  // Only a visibility/requiredness transition revalidates the affected control, and only
-  // once the user has met it (touched, edited, already in error) or sent the form: a field
-  // that becomes required is not flagged before then (the `onTouched` rule). Hiding a field
-  // always clears its error.
-  // The same subscription schedules the draft autosave (FormStore debounce): watch, not
-  // useWatch, so a keystroke never re-renders the form tree.
   useEffect(() => {
     let previous = getFormConditionStates(entity, formMethods.getValues());
     let mounted = true;
@@ -529,8 +455,6 @@ export function useEntityForm<
           pending.clear();
           await formMethods.trigger(names);
           if (!mounted) return;
-          // An older validation can finish after a field became invisible.
-          // Clear it now; the queued pass will validate the latest snapshot too.
           for (const state of getFormConditionStates(entity, formMethods.getValues())) {
             if (!state.visible) formMethods.clearErrors(state.name as Path<State>);
           }
@@ -547,7 +471,6 @@ export function useEntityForm<
       );
       previous = next;
       for (const state of changed) {
-        // Condition state names come directly from this entity's field map.
         const name = state.name as Path<State>;
         if (!state.visible) formMethods.clearErrors(name);
         const field = formMethods.getFieldState(name);
@@ -562,35 +485,15 @@ export function useEntityForm<
     };
   }, [entity, formMethods, formKey]);
 
-  // keepDirtyValues (the merge below) reads formState.dirtyFields: subscribe it here
-  // (a read during render subscribes the proxy), not through whichever field
-  // Controllers happen to be mounted.
-  const { dirtyFields: _mergeDirtyFields } = formMethods.formState;
-
-  // ============================================================================
-  // Draft session (FormStore editor of this form)
-  // ============================================================================
-
-  // Draft key: create uses the base key, edit includes the record id (a distinct
-  // suffix without one, never the create key). formId scopes the draft so several
-  // forms on the same record keep separate drafts.
   const keyBase = `${entity.name.toLowerCase()}-form-draft${formId ? `-${formId}` : ''}`;
   const draftKey =
     operation === 'create' ? keyBase : documentId ? `${keyBase}-${documentId}` : `${keyBase}-edit`;
-  // Child rows of the record join this form (useChildRows): their edits live in
-  // FormStore under this form's key and are saved in its draft. A create form is
-  // open on NEW_RECORD_ID: its rows are written after the record, with the id the
-  // server assigned.
   const openRecordId = operation === 'edit' ? documentId : NEW_RECORD_ID;
 
-  // A changed field, for the page (`isDirty`) and the draft alike. Not `formState.isDirty`: it
-  // compares whole value objects, where the `undefined` key a displayed empty control adds
-  // (`nameI18n.en`) counts as a change.
   const hasDirtyField = () =>
     Object.keys(formMethods.getValues()).some(
       (name) => formMethods.getFieldState(name as Path<State>).isDirty
     );
-  // Read in render: React Hook Form renders again only for the state a component reads.
   void formMethods.formState.dirtyFields;
 
   /**
@@ -615,11 +518,6 @@ export function useEntityForm<
     useFormStore.getState().discardEdits(formKey);
   };
 
-  // Every commit, the store follows the form (FormStore.follow): another draft key, or
-  // loaded again, opens it (edits never carry from one record to another). Edit, new
-  // stored row (refetch, patched cache, optimistic overlay): React Hook Form's merge,
-  // `keepDirtyValues`: untouched fields take it, the user's edits stay, errors, touched
-  // fields and submit state are kept.
   useEffect(() => {
     const decision = useFormStore.getState().follow(formKey, {
       draftKey: initialValues ? draftKey : null,
@@ -649,10 +547,6 @@ export function useEntityForm<
     }
   });
 
-  // A restored draft is checked after the commit that restored it, once the page's
-  // useFormDraftState slots registered (in effects after this hook's). Without an edit
-  // it is cleared; otherwise announced. Based on an older version of the stored row: a
-  // conflict, never a silent edit base; the warning stays until kept or discarded.
   const check = useFormStore((state) => state.editors[formKey]?.check);
   useEffect(() => {
     if (!check || !useFormStore.getState().checkRestored(formKey) || !toasts) return;
@@ -668,18 +562,14 @@ export function useEntityForm<
       ),
       duration: conflict ? Infinity : 8000,
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- why: runs once per restored draft; the rest is read at check time
+     
   }, [check]);
 
-  // Page state saved in this form's draft (useFormDraftState slots).
   const draftState = useMemo<FormDraftStateRegistry>(
     () => ({ formKey }),
     [formKey]
   );
 
-  // ============================================================================
-  // Upload Orchestration (when formId provided)
-  // ============================================================================
 
   /**
    * Upload pending files and validate no blob URLs remain.
@@ -690,7 +580,6 @@ export function useEntityForm<
   ): Promise<Record<string, unknown> | null> => {
     if (!formId) return {};
 
-    // Not loaded: no file field ever mounted, so nothing to upload
     const useUploadStore = getLoadedUploadStore();
     if (!useUploadStore) return {};
 
@@ -699,26 +588,23 @@ export function useEntityForm<
 
     if (!uploadStore.hasPendingUploads(formId)) return {};
 
-    // Start progress sync: poll UploadStore and push to FormStore (5x/sec)
+    let shown = 0;
     const progressInterval = setInterval(() => {
       const progress = useUploadStore.getState().getTotalProgress(formId);
+      if (progress === shown) return;
+      shown = progress;
       useFormStore.getState().setUploading(formId, progress);
     }, 200);
 
     try {
-      // Set uploading state
       formStore.setUploading(formId, 0);
 
-      // Upload all files (thread AbortSignal for cancellation)
       await uploadStore.uploadAll(formId, signal);
 
-      // Check for abort after upload completes
       if (signal?.aborted) return null;
 
-      // Read results directly from the store (synchronous, no React round-trip)
       return useUploadStore.getState().getResults(formId);
     } catch (error) {
-      // Set field-level RHF errors for failed uploads
       const uploadState = useUploadStore.getState();
       const formUploads = uploadState.uploads[formId];
       if (formUploads) {
@@ -810,9 +696,6 @@ export function useEntityForm<
     }
   };
 
-  // ============================================================================
-  // Joined child rows: writes, validation, default writer
-  // ============================================================================
 
   /** Extensions this form writes: updated when their row exists, else inserted. */
   const writableExtensions = () =>
@@ -850,18 +733,13 @@ export function useEntityForm<
   ): Promise<void> => {
     for (const ext of writableExtensions()) {
       const extOperation = extensionOperation(ext.key);
-      const allowed = new Set(
-        [...extensionWritable(ext, caller, extOperation, extensionRowOf(ext.key))].map(
-          (name) => splitExtensionField(name)?.[1] ?? name
-        )
-      );
+      const extRow = extensionRowOf(ext.key);
+      const allowed = extensionRowWritable(ext, caller, extOperation, extRow);
       const raw = data[ext.key];
       const values = normalizePriceFields(
         ext.entity,
         pickFields(isRecord(raw) ? raw : {}, allowed)
       );
-      const extRow = extensionRowOf(ext.key);
-      // The version of the extension row the form reflects now (the same row, maybe merged since).
       const reflected =
         useFormStore.getState().editor(formKey).reflected.extensions[extensions.indexOf(ext)];
       const result = await writeQuiet(
@@ -904,7 +782,6 @@ export function useEntityForm<
   const writePending = async (
     writeOptions: { recordId?: string } = {}
   ): Promise<void> => {
-    // During a submit: what it carries (it then knows writePending was called).
     const { submit } = useFormStore.getState().editor(formKey);
     if (submit) useFormStore.getState().updateEditor(formKey, { submit: { ...submit, wrote: true } });
     const rows = submit?.rows ?? useFormStore.getState().joinedRows(formKey);
@@ -918,8 +795,6 @@ export function useEntityForm<
       }
       if (writableExtensions().length > 0) await writeExtensions(data, recordId);
     }
-    // Each list after its parent: this record's lists, then the lists of their rows'
-    // rows, linked to the server ids of the rows the same Save inserted.
     let refused = 0;
     const serverIds: Record<string, string> = {};
     const notWritten = new Set<string>();
@@ -927,7 +802,6 @@ export function useEntityForm<
     let pending = [...rows.filter(ownRecord), ...rows.filter((entry) => !ownRecord(entry))];
     const localIds = new Set(rows.flatMap((entry) => entry.edits.added.map((row) => row.id)));
     while (pending.length > 0) {
-      // A list is ready once its parent is this record, a saved row, or a row already written (or refused).
       const ready = pending.filter(
         (entry) =>
           ownRecord(entry) ||
@@ -941,9 +815,8 @@ export function useEntityForm<
         const { key, collection, field, writer, edits } = entry;
         const parentId = ownRecord(entry) ? recordId : (serverIds[entry.recordId] ?? (localIds.has(entry.recordId) ? null : entry.recordId));
         if (parentId === null) {
-          // Its parent row was refused: nothing written, the edits stay (and its rows' rows).
           for (const row of edits.added) notWritten.add(row.id);
-          refused += edits.added.length + Object.keys(edits.changes).length + edits.removed.length;
+          refused += countChildRows(edits);
           continue;
         }
         const result = await writer.write(edits, parentId);
@@ -958,7 +831,6 @@ export function useEntityForm<
         const next = current ? settleChildEdits(current, result) : null;
         const left = next && hasChildEdits(next) ? next : null;
         if (!ownRecord(entry) && parentId && parentId !== entry.recordId) {
-          // The parent row now has its server id: what is left moves under it.
           store.setChildEdits(key, null);
           store.setChildEdits(childRowsKey(formKey, parentId, collection, field), left);
         } else {
@@ -966,10 +838,7 @@ export function useEntityForm<
         }
       }
     }
-    // Lists whose parent row is in none of the lists written: not written, the edits stay.
-    for (const { edits } of pending) {
-      refused += edits.added.length + Object.keys(edits.changes).length + edits.removed.length;
-    }
+    for (const { edits } of pending) refused += countChildRows(edits);
     if (refused > 0) throw new Error(t('crud:messages.bulkPartialError', { count: refused }));
   };
 
@@ -1012,14 +881,12 @@ export function useEntityForm<
   const writeRecord = async (
     data: Record<string, unknown>
   ): Promise<EntityFormWriteResult> => {
-    // The fields the form writes: inputs editable for the viewer, computed fields, companions.
     const values = pickFields(data, ownWritten);
     if (operation === 'edit' && !documentId) {
       throw new Error(
         `useEntityForm(${entity.name}): the default writer needs defaultValues.id in edit mode.`
       );
     }
-    // Create retried after the record was written (an extension refused): update it, never insert it again.
     const existingId =
       operation === 'edit' ? documentId : useFormStore.getState().editor(formKey).createdId;
     const result = await writeQuiet(
@@ -1030,7 +897,6 @@ export function useEntityForm<
               {
                 id: existingId,
                 patch: values,
-                // Edit: the version of the stored row the form reflects (a create retry has none).
                 ...(operation === 'edit' &&
                   expectedVersion(useFormStore.getState().editor(formKey).reflected.record)),
               },
@@ -1047,9 +913,6 @@ export function useEntityForm<
     return { id: recordId };
   };
 
-  // ============================================================================
-  // Wrapped handleSubmit with upload orchestration
-  // ============================================================================
 
   const originalHandleSubmit = formMethods.handleSubmit;
 
@@ -1059,63 +922,43 @@ export function useEntityForm<
     submitOptions?: EntityFormSubmitOptions
   ) => {
     return async (e?: React.BaseSyntheticEvent): Promise<Awaited<TResult> | undefined> => {
-      // onValid's result, as React Hook Form resolves it (undefined when not reached).
       let result: Awaited<TResult> | undefined;
       e?.preventDefault?.();
-      // React clears currentTarget after the event handler yields.
       const submitTarget = e?.currentTarget;
 
-      // Submit lock (FormStore editor): no concurrent submissions
       const submitting = () => !!useFormStore.getState().editor(formKey).submit;
       if (submitting()) {
         console.warn('[useEntityForm] BLOCKED by mutex');
         return;
       }
 
-      // Capture the editor before the resolver can yield. Parsed/normalized payloads
-      // are not the editor baseline (hidden fields and upload controls may differ).
       const submittedValues = structuredClone(formMethods.getValues());
-      // Joined child rows submitted with the fields (validated in the same step).
       const rows = useFormStore.getState().joinedRows(formKey);
 
-      // 1. Validate FIRST — before any loading state.
-      //    RHF triggers field-level errors, button stays idle, user fixes and retries.
       await originalHandleSubmit(
         async (data, event) => {
-          // Double-check the lock inside RHF callback (guard against race)
           if (submitting()) return;
-          // Invalid joined rows block the Save, like invalid fields, before any leave.
           if (reportRowIssues(rows)) return;
           const controller = useFormStore.getState().lockSubmit(formKey, rows);
           let returnPath: string | null = null;
 
           try {
-            // 2. Upload files if needed (only after validation passes)
             if (formId) useFormStore.getState().startSubmit(formId);
 
             const uploadResults = await uploadPendingFiles(controller.signal);
             if (uploadResults === null) {
-              // uploadPendingFiles already sets field-level RHF errors
-              // and FormStore error on failure
               return;
             }
 
-            // Check abort after uploads
             if (controller.signal.aborted) return;
 
-            // 3. Submit — optimistic, caller handles rollback on error
             if (formId) useFormStore.getState().setSubmitting(formId);
 
-            // Merge validated data with upload results from the store.
-            // Upload results are read synchronously from UploadStore — no
-            // React state round-trip, no timing dependency on getValues().
             const validatedData = data as Record<string, unknown>;
             const mergedData: Record<string, unknown> = withUploads(
               validatedData,
               uploadResults
             );
-            // Normalize price fields: { amount: null, ... } → null so DB never stores 0€ by default.
-            // (Backend-generated fields never reach here: not in form state, not in the write schemas.)
             const cleanedData = normalizePriceFields(entity, mergedData);
             for (const ext of extensions) {
               const extValues = cleanedData[ext.key];
@@ -1124,11 +967,8 @@ export function useEntityForm<
               }
             }
 
-            // Final gate: reject blob URLs regardless of upload state.
-            // Catches draft-restored blobs, standalone mode, and race conditions.
             const blobPaths = checkForBlobUrls(cleanedData);
             if (blobPaths.length > 0) {
-              // Paths are internal: logged for the developer, never shown to the user.
               console.warn('[useEntityForm] blob URLs at', blobPaths.join(', '));
               if (formId) useFormStore.getState().setError(formId, t('crud:form.reuploadFiles'));
               return;
@@ -1136,18 +976,11 @@ export function useEntityForm<
 
             if (controller.signal.aborted) return;
 
-            // Upload controls replace pending previews with stored assets in RHF.
-            // Acknowledge that normalization, not later live edits or other payload
-            // transforms. Clone before the request yields so this baseline stays fixed.
             const acknowledgedValues = withUploads(
               submittedValues as Record<string, unknown>,
               structuredClone(uploadResults)
             );
-            // The draft is written now: the debounce may not have fired yet, and the
-            // page can unmount before the server answers. A failed save then reopens
-            // with every edit; success clears it below.
             useFormStore.getState().writeSubmit(formKey, cleanedData);
-            // Optimistic leave: go now, come back if the write rejects.
             const leaveFor =
               submitOptions && 'successPath' in submitOptions
                 ? submitOptions.successPath
@@ -1164,8 +997,6 @@ export function useEntityForm<
               ? await onValid(cleanedData as Values, event)
               : // why: without onValid, TResult is its default (EntityFormWriteResult), what the default writer returns
                 ((await writeRecord(cleanedData)) as Awaited<TResult>);
-            // Joined rows: onValid does not receive them, so it must call writePending().
-            // The form's extensions are in onValid's values: the app writes them, or calls it.
             const unread = rows.map(({ collection }) => collection);
             if (unread.length > 0 && !useFormStore.getState().editor(formKey).submit?.wrote) {
               console.error(
@@ -1174,19 +1005,13 @@ export function useEntityForm<
               throw new Error(t('crud:childRows.notSaved'));
             }
             const currentValues = formMethods.getValues();
-            // Acknowledge the submitted editor plus upload normalization without
-            // moving controls. Then recompute dirty fields against that baseline.
-            // keepValues alone retains stale dirtyFields in RHF.
             formMethods.reset(acknowledgedValues as FormDefaults, { keepValues: true });
             formMethods.reset(currentValues as FormDefaults, { keepDefaultValues: true });
-            // Later edits stay local, visible and recoverable; none: the draft goes.
             useFormStore.getState().submitSucceeded(formKey);
 
             if (formId) useFormStore.getState().setSuccess(formId);
           } catch (error) {
-            // Back to the record left on submit: the kept draft restores the edits.
             if (returnPath !== null) navigation?.navigate(returnPath);
-            // Server rejected — reset to idle, caller shows the error
             if (formId) {
               useFormStore.getState().setError(
                 formId,
@@ -1197,16 +1022,12 @@ export function useEntityForm<
             throw error;
           } finally {
             useFormStore.getState().unlockSubmit(formKey, controller);
-            // Safety net: never leave formStatus in a loading state. Early returns
-            // (abort, upload failure) and unexpected throws can skip setSuccess/setError.
             if (formId && useFormStore.getState().isLoading(formId)) {
               useFormStore.getState().reset(formId);
             }
           }
         },
         (validationErrors) => {
-          // Validation failed — NEVER silent. Log, toast (unless opted out), scroll.
-          // RHF keeps only the fields that have an error (cleared ones are unset)
           const errorFields = Object.keys(validationErrors).filter(
             (k) => k !== 'root'
           );
@@ -1230,7 +1051,6 @@ export function useEntityForm<
             duration: 8000,
           });
 
-          // Joined rows are validated in the same step: report them too.
           reportRowIssues(rows);
           scrollToFirstError(validationErrors, submitTarget);
           onInvalid?.(validationErrors);
@@ -1240,9 +1060,6 @@ export function useEntityForm<
     };
   };
 
-  // ============================================================================
-  // Reset, cleanup, cancel
-  // ============================================================================
 
   /** Discard back to the initial values (create: empty or defaults). */
   const resetForm = () => discard(initialValues);
@@ -1255,13 +1072,12 @@ export function useEntityForm<
     }
   };
 
-  // Unmount: the pending autosave is written, the open record closed (FormStore).
   useEffect(
     () => () => {
       cleanup();
       useFormStore.getState().closeEditor(formKey);
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- why: unmount only (formKey is stable)
+     
     []
   );
 
@@ -1274,19 +1090,13 @@ export function useEntityForm<
     }
   };
 
-  // ============================================================================
-  // Field filtering
-  // ============================================================================
 
-  // Edit: show all schema fields (not just keys in defaultValues) so fields
-  // removed from DB or null still appear with type defaults.
   const ownFields = getFieldsForOperation(entity, {
     operation,
     caller,
     row: recordDefaults,
     availableFields: undefined,
   });
-  // Extension fields, prefixed `key.` (update when the extension exists, else insert).
   const fields =
     extensions.length === 0
       ? ownFields
@@ -1297,14 +1107,11 @@ export function useEntityForm<
           ),
         ];
 
-  // The form's lazy editors start loading now, not when each field first renders
-  // (fields in a hidden step, a tab or behind a condition are in `fields` too).
   const editorTypes = fields.map((field) => field.config.type).join(',');
   useEffect(() => {
     preloadFieldEditors(editorTypes.split(','));
   }, [editorTypes]);
 
-  // Track whether the user has interacted with the form (touched or submitted)
   const hasUserInteracted =
     formMethods.formState.isSubmitted ||
     Object.keys(formMethods.formState.touchedFields || {}).length > 0;
@@ -1325,7 +1132,6 @@ export function useEntityForm<
     uploadProgress: formId ? uploadProgress : 0,
     cleanup,
     cancel,
-    // Form state helpers
     isDirty: hasDirtyField(),
     hasUserInteracted,
     resetForm,

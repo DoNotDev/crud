@@ -1,5 +1,3 @@
-// packages/features/crud/src/utils/queryMembership.ts
-
 /**
  * @fileoverview Query membership of a cached row
  * @description Pure functions that tell, from a query's own options, whether a row
@@ -9,8 +7,11 @@
  *
  * Exact or nothing: every answer the backends could give differently is `undefined`
  * ("cannot tell"), and the caller then refetches that one query instead of guessing.
- * - Comparable values: strings, numbers, booleans, each against its own type. Strings
- *   compare by code unit (Firestore's order, SQL's "C" collation).
+ * - Comparable values: strings, numbers, booleans, each against its own type. Databases
+ *   order text differently (Firestore by UTF-8 bytes, SQL by the column's collation), so
+ *   two strings compare only where those orders agree: equal, one the start of the other,
+ *   or first differing on ASCII digits / letters in the same order with and without case
+ *   (ids and ISO dates do). Any other pair: cannot tell.
  * - A missing field (`undefined`) is absent: it matches no filter but `==` / `in`
  *   comparisons fail on it, as in Firestore and SQL (`NULL`). A `null` field is a value
  *   the backends treat differently under `!=` / `not-in` and in sort order: cannot tell.
@@ -50,10 +51,6 @@ function inList(value: Scalar, list: readonly Scalar[]): boolean | undefined {
   return list.every((item) => typeof item === typeof value) ? false : undefined;
 }
 
-/**
- * Order of two field values, or undefined when the backends could order them
- * differently (null, mixed types, objects).
- */
 /** Printable ASCII and controls only: lower-cased the same by JS and every SQL collation. */
 const ASCII = /^[\x00-\x7f]*$/;
 
@@ -67,11 +64,32 @@ function containsAnyCase(text: string, part: string): boolean | undefined {
   return text.toLowerCase().includes(part.toLowerCase());
 }
 
+const ASCII_ALNUM = /^[0-9A-Za-z]$/;
+
+/** Order of two strings, or undefined when a collation could order them otherwise. */
+function compareText(a: string, b: string): number | undefined {
+  if (a === b) return 0;
+  let at = 0;
+  while (at < a.length && a[at] === b[at]) at++;
+  const x = a[at];
+  const y = b[at];
+  if (x === undefined) return -1;
+  if (y === undefined) return 1;
+  if (!ASCII_ALNUM.test(x) || !ASCII_ALNUM.test(y)) return undefined;
+  const byCode = x < y ? -1 : 1;
+  const lowerX = x.toLowerCase();
+  const lowerY = y.toLowerCase();
+  if (lowerX === lowerY) return undefined;
+  return (lowerX < lowerY ? -1 : 1) === byCode ? byCode : undefined;
+}
+
+/**
+ * Order of two field values, or undefined when the backends could order them
+ * differently (null, mixed types, objects, some texts).
+ */
 function compareValues(a: unknown, b: unknown): number | undefined {
   if (typeof a === 'number' && typeof b === 'number') return a - b;
-  if (typeof a === 'string' && typeof b === 'string') {
-    return a < b ? -1 : a > b ? 1 : 0;
-  }
+  if (typeof a === 'string' && typeof b === 'string') return compareText(a, b);
   if (typeof a === 'boolean' && typeof b === 'boolean') {
     return Number(a) - Number(b);
   }

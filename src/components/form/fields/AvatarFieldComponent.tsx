@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/form/fields/AvatarFieldComponent.tsx
-
 /**
  * @fileoverview AvatarFieldComponent
  * @description Input field for avatar URLs with preview
@@ -22,6 +20,8 @@ import {
 } from '@donotdev/components';
 import type { EntityField } from '@donotdev/core';
 
+import { translateLabel } from '../../../forms/utils';
+
 export interface AvatarFieldComponentProps extends Omit<
   ComponentProps<typeof Input>,
   'value' | 'onChange'
@@ -37,8 +37,7 @@ export interface AvatarFieldComponentProps extends Omit<
   /** Helper text under the field while there is no error */
   helperText?: string;
   /** Translation function */
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: t prop signature shared by field components; narrowing it is a breaking change for callers
-  t: (key: string, options?: Record<string, any>) => string;
+  t: (key: string, options?: Record<string, unknown>) => string;
 }
 
 /**
@@ -69,13 +68,17 @@ export const AvatarFieldComponent: ComponentType<AvatarFieldComponentProps> = ({
       .toUpperCase();
   };
 
+  const altText = config.label
+    ? translateLabel(config.label, t)
+    : t('crud:avatar.alt');
+
   return (
     <Stack>
       <Stack direction="row" align="center">
         <Avatar
           src={value}
-          alt={config.label || 'Avatar'}
-          fallback={getInitials(config.label || 'AV')}
+          alt={altText}
+          fallback={getInitials(altText)}
           style={{
             height: 'var(--touch-target)',
             width: 'var(--touch-target)',
@@ -85,7 +88,7 @@ export const AvatarFieldComponent: ComponentType<AvatarFieldComponentProps> = ({
           <Input
             type="url"
             className={cn('dndev-w-full', className)}
-            placeholder={t('common.enterAvatarUrl')}
+            placeholder={t('crud:avatar.urlPlaceholder')}
             value={value}
             onChange={(e) => onChange(e.target.value)}
             {...fieldMessageAria({

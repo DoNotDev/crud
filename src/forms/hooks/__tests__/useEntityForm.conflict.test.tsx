@@ -1,5 +1,3 @@
-// packages/features/crud/src/forms/hooks/__tests__/useEntityForm.conflict.test.tsx
-
 /**
  * @fileoverview Optimistic locking: a stale save is refused, never written
  * @description Owner decision K5 (`docs/decisions/2026-12-04-crud-known-risks.html`).
@@ -26,10 +24,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getQueryClient } from '@donotdev/core';
 import type { QueryClient } from '@donotdev/core';
 
+import { callerAs } from '../../../__tests__/fixtures/callers';
 import { useFormStore } from '../../../stores';
 import { useCrudDoc } from '../../../useCrudDoc';
 import { useEntityForm } from '../useEntityForm';
-import { callerAs } from '../../../__tests__/fixtures/callers';
 
 type Row = Record<string, unknown> & { id: string; updatedAt: string };
 type Ops = {
@@ -51,7 +49,6 @@ const { backend, adapter } = vi.hoisted(() => {
       return row ? { ...row } : null;
     }),
     query: vi.fn(async () => ({ items: [...backend.rows.values()].map((row) => ({ ...row })) })),
-    // A version-checking backend: a stale expected version refuses the row.
     bulk: vi.fn(async (_collection: string, ops: Ops) => {
       const updatedIds: string[] = [];
       const updatedRows: Row[] = [];
@@ -114,7 +111,6 @@ function mountTab() {
 }
 
 beforeEach(() => {
-  // The app's client: the one the CRUD service patches and refetches.
   client = getQueryClient();
   backend.version = 0;
   backend.writes = [];
@@ -148,14 +144,12 @@ describe('useEntityForm optimistic locking (two tabs)', () => {
     await waitFor(() => expect(result.current.form.getValues('title')).toBe('Price 10'));
     const openedVersion = backend.rows.get('record-1')!.updatedAt;
 
-    // Tab A saves a new title meanwhile: the stored row moves on.
     backend.rows.set('record-1', {
       ...backend.rows.get('record-1')!,
       title: 'Price 23',
       updatedAt: backend.nextVersion(),
     });
 
-    // Tab B edits the note and saves its whole form (title still "Price 10").
     act(() => result.current.form.setValue('note', 'My note', { shouldDirty: true }));
     let error: unknown;
     await act(async () => {
@@ -164,21 +158,17 @@ describe('useEntityForm optimistic locking (two tabs)', () => {
       });
     });
 
-    // Refused with the version it was opened from, exactly (microseconds), never written.
     expect(adapter.bulk.mock.calls[0]![1]).toMatchObject({
       updates: [{ id: 'record-1', expectedUpdatedAt: openedVersion }],
     });
     expect(backend.writes).toEqual([]);
     expect(backend.rows.get('record-1')).toMatchObject({ title: 'Price 23', note: 'Old note' });
-    // The form's message for a conflict (t('crud:form.conflict')).
     expect(String(error)).toMatch(/form\.conflict/);
 
-    // The record was read again: the untouched title shows the current value, the note edit stays.
     await waitFor(() => expect(result.current.form.getValues('title')).toBe('Price 23'));
     expect(result.current.form.getValues('note')).toBe('My note');
     expect(result.current.form.getFieldState('note').isDirty).toBe(true);
 
-    // Saved again: the current version, the current title, the note.
     await act(async () => {
       await result.current.form.handleSubmit()();
     });

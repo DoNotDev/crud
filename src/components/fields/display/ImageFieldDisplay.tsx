@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/fields/display/ImageFieldDisplay.tsx
-
 /**
  * @fileoverview ImageFieldDisplay component
  * @description Displays image values as avatars
@@ -14,6 +12,8 @@ import type { ComponentType } from 'react';
 import { Avatar, Text } from '@donotdev/components';
 import type { EntityField } from '@donotdev/core';
 
+import { translateLabel } from '../../../forms/utils';
+
 /** Box per `size`: sm / md the 48px touch target, lg 64px (inline: wins over the Avatar's 32px default) */
 const SIZE_STYLES = {
   sm: { width: 'var(--touch-target)', height: 'var(--touch-target)' },
@@ -27,8 +27,7 @@ export interface ImageFieldDisplayProps {
   /** Value to display (image URL) */
   value: string;
   /** Translation function */
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: t prop signature shared by field components; narrowing it is a breaking change for callers
-  t: (key: string, options?: Record<string, any>) => string;
+  t: (key: string, options?: Record<string, unknown>) => string;
   /** Additional CSS classes */
   className?: string;
   /** Size: `sm` / `md` 48px (touch target), `lg` 64px. @default 'md' */
@@ -67,11 +66,15 @@ export const ImageFieldDisplay: ComponentType<ImageFieldDisplayProps> = ({
       .toUpperCase();
   };
 
+  const altText = config.label
+    ? translateLabel(config.label, t)
+    : t('crud:image.alt.fallback');
+
   return (
     <Avatar
       src={value}
-      alt={config.label || 'Image'}
-      fallback={getInitials(config.label || 'IMG')}
+      alt={altText}
+      fallback={getInitials(altText)}
       className={className}
       style={SIZE_STYLES[size]}
     />

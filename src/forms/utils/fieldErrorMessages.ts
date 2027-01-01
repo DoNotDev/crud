@@ -1,5 +1,3 @@
-// packages/features/crud/src/forms/utils/fieldErrorMessages.ts
-
 /**
  * @fileoverview Translated messages of entity form errors
  * @description `createSchemas` (`@donotdev/core`, shared with the server) carries English
@@ -119,7 +117,6 @@ export function translateFieldErrors<E extends Record<string, unknown>>(
 ): E {
   const translated: Record<string, unknown> = {};
   for (const [name, error] of Object.entries(errors)) {
-    // An i18n companion (`<name>` translations) is checked like its field.
     const owner =
       entity.fields[name] ??
       Object.entries(entity.fields).find(([fieldName]) => i18nFieldName(fieldName) === name)?.[1];

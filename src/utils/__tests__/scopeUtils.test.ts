@@ -1,5 +1,3 @@
-// packages/features/crud/src/utils/__tests__/scopeUtils.test.ts
-
 /**
  * @fileoverview Tests for injectScope, injectScopeFilter, getCurrentScopeValue
  * @description Unit tests with mocked getScopeValue from @donotdev/core.
@@ -128,10 +126,6 @@ describe('getCurrentScopeValue', () => {
   });
 });
 
-// ============================================================================
-// EDGE CASES - injectScope
-// ============================================================================
-
 describe('injectScope - edge cases', () => {
   afterEach(() => vi.clearAllMocks());
 
@@ -171,10 +165,6 @@ describe('injectScope - edge cases', () => {
     );
   });
 });
-
-// ============================================================================
-// EDGE CASES - injectScopeFilter
-// ============================================================================
 
 describe('injectScopeFilter - edge cases', () => {
   afterEach(() => vi.clearAllMocks());
@@ -238,10 +228,6 @@ describe('injectScopeFilter - edge cases', () => {
     );
   });
 });
-
-// ============================================================================
-// EDGE CASES - getCurrentScopeValue
-// ============================================================================
 
 describe('getCurrentScopeValue - edge cases', () => {
   afterEach(() => vi.clearAllMocks());

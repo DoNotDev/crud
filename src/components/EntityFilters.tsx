@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/components/EntityFilters.tsx
 
 /**
 
@@ -40,13 +39,11 @@ import { useMemo, useState, useRef, useEffect } from 'react';
 
 import {
   Button,
-  Calendar,
   Combobox,
   DropdownMenu,
   FloatingLabel,
   Grid,
   Input,
-  Popover,
   Rating,
   RangeInput,
   ScrollArea,
@@ -59,14 +56,9 @@ import {
 } from '@donotdev/components';
 import type { GridCols } from '@donotdev/components';
 import type { AnyEntity, Caller, EntityField } from '@donotdev/core';
-import {
-  useTranslation,
-  handleError,
-  formatDate,
-  isFieldVisible,
-} from '@donotdev/core';
+import { useTranslation, isFieldVisible, labelOrder } from '@donotdev/core';
 
-import { DateFilter, type DateFilterValue } from './DateFilter';
+import { DateFilter } from './DateFilter';
 import { YearFilter } from './YearFilter';
 import { getFilterType, isFilterable } from '../fieldTypeRegistry';
 import { translateFieldLabel, translateLabel } from '../forms/utils';
@@ -76,18 +68,16 @@ import { useCrudSort } from '../hooks/useCrudSort';
 import { useReferenceResolver } from '../hooks/useReferenceResolver';
 import type { CrudExtraSort, CrudSortChoice, FilterState } from '../types';
 import { useCrudCardList } from '../useCrudCardList';
-import { applyFilters } from '../utils/clientListProcessing';
-import {
-  getSortOptions,
-  sortOptionId,
-} from '../utils/entitySortOptions';
+import { matchesFieldFilter } from '../utils/clientListProcessing';
+import { getSortOptions, sortOptionId } from '../utils/entitySortOptions';
 import {
   coversEveryOption,
-  matchesFilter,
+  numericValueOf,
+  OPTION_FILTER_TYPES,
+  rangeKindOf,
   storedOptionsOf,
 } from '../utils/matchesFilter';
 
-// Re-export for backward compatibility
 export { matchesFilter } from '../utils/matchesFilter';
 
 /** Narrowest inline filter column: labels and values stay readable. */
@@ -142,6 +132,23 @@ const RESERVED_STYLE = { visibility: 'hidden' } as const;
 /** Debounce of typed filters (contains text, min / max) before they apply. */
 const TYPED_FILTER_DELAY_MS = 250;
 
+/** At most this many choices of a field without declared options (references, free values). */
+const MAX_UNDECLARED_OPTIONS = 100;
+
+/** A range filter without bounds. */
+const NO_RANGE: { min?: string; max?: string } = {};
+
+/** `drafts` without the draft of one field. */
+const withoutDraft = <V,>(
+  drafts: Record<string, V>,
+  fieldName: string
+): Record<string, V> => {
+  const { [fieldName]: _, ...others } = drafts;
+  return others;
+};
+
+/** Rows per stored option of a field, and those standing for every option. */
+type OptionCounts = { byValue: Map<string, number>; everyOption: number };
 
 /** Option `{ value, label }` of a select / multiselect field (`validation.options`). */
 type FieldOption = { value: string; label: string };
@@ -277,9 +284,7 @@ export interface EntityFiltersProps<
  * - The number of items matching the active filters under the filters (`hideCount` turns it off)
  * - A sort select ending the filters (`hideSort` turns it off; `useCrudSort`, `entity.sortFields`)
  * - URL sync of the entity collection's state (`urlSync`, CRUD.md "Filters")
-
  */
-
 export function EntityFilters<
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: interface-typed records have no implicit index signature; Record<string, unknown> would reject them
   T extends Record<string, any> & { id: string } = Record<string, any> & {
@@ -304,47 +309,34 @@ export function EntityFilters<
 
   const { t: tCrud, i18n } = useTranslation('crud');
 
-  // Entity + crud namespaces so translateLabel can resolve crud:status.* etc.
-  // `language`: option lists sort in the UI language (same order on server and client)
   const { t, language } = useTranslation([entity.namespace, 'crud']);
 
-  // Get current locale for date formatting
   const locale = i18n?.language || 'en';
 
-  // Fetch data automatically (self-contained like EntityFormRenderer/EntityDisplayRenderer)
-  // If data prop is provided, use it (for cases where parent already has data)
-  // Let TypeScript infer the type from useCrudCardList to ensure type safety
   const { data: fetchedData } = useCrudCardList(entity, {
-    enabled: !dataProp, // Only fetch if data not provided
+    enabled: !dataProp,
   });
   // why: fetched items are untyped entity records; T is the caller-declared row shape (useCrudCardList returns items with id)
   const data = (dataProp ?? (fetchedData?.items || [])) as T[];
 
-  // Get filters from CrudStore (self-contained like EntityFormRenderer/EntityDisplayRenderer)
   const { filters, setFilters } = useCrudFilters({
     collection: filterKey ?? entity.collection,
     urlSync,
     entity,
   });
 
-  // Sort the visitor picks (same key as the filters), beside the filters
   const { sort: sortChoice, setSort } = useCrudSort({
     collection: filterKey ?? entity.collection,
     entity,
   });
 
-  // Draft state for range text inputs — decoupled from store for debounced writes
   const [draftRanges, setDraftRanges] = useState<
     Record<string, { min: string; max: string }>
   >({});
-  // Local slider positions for smooth drag — committed to store on pointer-up
   const [sliderDrafts, setSliderDrafts] = useState<
     Record<string, [number, number]>
   >({});
-  // Text typed in a "contains" filter, until it applies (debounced)
   const [draftTexts, setDraftTexts] = useState<Record<string, string>>({});
-  // Typed filters ("contains" text, range min / max) apply after a pause: one pending
-  // timer per field, cancelled by a newer keystroke, the field's clear or Clear all
   const typedTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const applyAfterTyping = (fieldName: string, apply: () => void) => {
     clearTimeout(typedTimers.current[fieldName]);
@@ -355,47 +347,55 @@ export function EntityFilters<
     delete typedTimers.current[fieldName];
   };
 
-  // Cleanup timers on unmount
   useEffect(
     () => () => Object.values(typedTimers.current).forEach(clearTimeout),
     []
   );
 
-  // Debounced handler for "contains" typing (per field): the draft shows the
-  // typed text, then leaves once the filter holds it.
-  const handleTextInputChange = (fieldName: string, text: string) => {
-    setDraftTexts((prev) => ({ ...prev, [fieldName]: text }));
-    applyAfterTyping(fieldName, () => {
-      handleFilterChange(fieldName, text.trim() === '' ? undefined : text);
-      setDraftTexts((prev) => {
-        const next = { ...prev };
-        delete next[fieldName];
-        return next;
-      });
-    });
+  const latestFilters = useRef(filters);
+  useEffect(() => {
+    latestFilters.current = filters;
+  }, [filters]);
+
+  const handleFilterChange = (
+    fieldName: string,
+    value: FilterState[string] | undefined
+  ) => {
+    const { [fieldName]: _, ...others } = latestFilters.current;
+    const isEmpty =
+      !value ||
+      (typeof value === 'object' &&
+        (Array.isArray(value) ? value.length === 0 : !value.min && !value.max));
+    setFilters(isEmpty ? others : { ...others, [fieldName]: value });
   };
 
-  // Debounced handler for RangeInput typing (250ms per field)
+  const handleTextInputChange = (fieldName: string, text: string) => {
+    setDraftTexts((prev) => ({ ...prev, [fieldName]: text }));
+    applyAfterTyping(fieldName, () =>
+      applyNow(fieldName, text.trim() === '' ? undefined : text)
+    );
+  };
+
   const handleRangeInputChange = (
     fieldName: string,
     min: string,
     max: string
   ) => {
     setDraftRanges((prev) => ({ ...prev, [fieldName]: { min, max } }));
-    applyAfterTyping(fieldName, () => {
-      handleFilterChange(fieldName, { min, max });
-    });
+    applyAfterTyping(fieldName, () => applyNow(fieldName, { min, max }));
   };
 
-  // Determine which fields to show filters for
-
-  // Exclude non-filterable field types:
-
-  // - File types: objects (Picture/FileAsset), not strings
-
-  // - Complex objects: geopoint, map, array (need special filtering logic)
-
-  // - UI-only: hidden, submit, reset (not real data fields)
+  /** Apply a filter at once: what was being typed or dragged gives way to it. */
+  const applyNow = (
+    fieldName: string,
+    value: FilterState[string] | undefined
+  ) => {
+    cancelTyping(fieldName);
+    setDraftRanges((prev) => withoutDraft(prev, fieldName));
+    setSliderDrafts((prev) => withoutDraft(prev, fieldName));
+    setDraftTexts((prev) => withoutDraft(prev, fieldName));
+    handleFilterChange(fieldName, value);
+  };
 
   const fieldsToShow = useMemo(() => {
     const candidateFields =
@@ -405,16 +405,14 @@ export function EntityFilters<
 
     return candidateFields.filter((fieldName) => {
       const fieldConfig = entity.fields[fieldName];
-
-      const fieldType = fieldConfig?.type || 'text';
-
-      if (!isFilterable(fieldType)) return false;
-      if (!isFieldVisible(fieldConfig?.visibility, caller)) return false;
-      return true;
+      return (
+        !!fieldConfig &&
+        isFilterable(fieldConfig.type || 'text') &&
+        isFieldVisible(fieldConfig.visibility, caller)
+      );
     });
   }, [fieldsToFilter, entity.listFields, entity.fields, caller]);
 
-  // Reference filters: labels of the referenced documents (same lookup as list cells)
   const hasReferenceFilter = fieldsToShow.some(
     (fieldName) =>
       getFilterType(entity.fields[fieldName]?.type || 'text') === 'reference'
@@ -441,199 +439,76 @@ export function EntityFilters<
     return option ? translateLabel(option.label, t) : value;
   };
 
-  // Pre-compute filtered datasets for each field (excluding that field from filters)
-
-  // This memoizes the actual results, not just the function
-
-  const filteredDataPerField = useMemo(() => {
-    const result: Record<string, T[]> = {};
-
-    fieldsToShow.forEach((fieldName) => {
-      // Apply all filters except the current field
-
-      const otherFilters = Object.fromEntries(
-        Object.entries(filters).filter(([key]) => key !== fieldName)
+  /**
+   * One pass over the rows: how many match every filter, and per option field, its options
+   * counted over the rows matching the other filters.
+   */
+  const { matchingCount, optionCounts } = useMemo(() => {
+    const counts: Record<string, OptionCounts> = {};
+    for (const fieldName of fieldsToShow) {
+      const filterType = getFilterType(
+        entity.fields[fieldName]?.type || 'text'
       );
-
-      if (Object.keys(otherFilters).length === 0) {
-        result[fieldName] = data;
-
-        return;
+      if (filterType && OPTION_FILTER_TYPES.has(filterType)) {
+        counts[fieldName] = { byValue: new Map(), everyOption: 0 };
       }
+    }
+    const optionFields = Object.keys(counts);
+    const active = Object.entries(filters);
+    let matching = 0;
 
-      result[fieldName] = data.filter((item) => {
-        return Object.entries(otherFilters).every(
-          ([filterFieldName, filterValue]) => {
-            const itemValue = item[filterFieldName];
-
-            const fieldConfig = entity.fields[filterFieldName];
-
-            const fieldType = fieldConfig?.type || 'text';
-
-            return matchesFilter(
-              itemValue,
-              filterValue,
-              fieldType,
-              fieldConfig?.filter
-            );
-          }
-        );
-      });
-    });
-
-    return result;
-  }, [data, filters, entity.fields, fieldsToShow]);
-
-  // Compute min/max for ALL number/date fields ONCE
-
-  const minMaxValues = useMemo(() => {
-    const result: Record<
-      string,
-      { min: number; max: number } | { min: string; max: string }
-    > = {};
-
-    fieldsToShow.forEach((fieldName) => {
-      const fieldConfig = entity.fields[fieldName];
-
-      if (!fieldConfig) return;
-
-      const fieldType = fieldConfig.type || 'text';
-
-      const filterType = getFilterType(fieldType);
-
-      if (!filterType) {
-        // Skip this field instead of crashing - log warning
-
-        handleError(
-          new Error(
-            `Field type "${fieldType}" not registered in field type registry`
-          ),
-
-          {
-            userMessage: `Field type "${fieldType}" is missing from registry`,
-
-            context: {
-              fieldType,
-
-              fieldName,
-
-              operation: 'minmax_computation',
-
-              fix: 'Add to registerBuiltinFieldTypes.ts or registerFieldType()',
-            },
-
-            severity: 'warning',
-          }
-        );
-
-        return; // Skip this field
+    for (const item of data) {
+      const refusing: string[] = [];
+      for (const [fieldName, value] of active) {
+        if (matchesFieldFilter(item, fieldName, value, entity)) continue;
+        if (refusing.push(fieldName) > 1) break;
       }
+      if (refusing.length > 1) continue;
+      if (refusing.length === 0) matching += 1;
 
-      const isYear = filterType === 'range' && fieldType === 'year';
-
-      const isDate =
-        filterType === 'range' &&
-        !isYear &&
-        (fieldType === 'date' ||
-          fieldType === 'datetime-local' ||
-          fieldType === 'timestamp' ||
-          fieldType === 'time' ||
-          fieldType === 'week' ||
-          fieldType === 'month');
-
-      const isNumber = filterType === 'range' && !isDate && !isYear;
-
-      const isPrice = fieldType === 'price';
-
-      if (isNumber || isYear || isPrice) {
-        // For numbers/price/year: get actual min/max from non-null values (price: use value.amount)
-
-        const nums = data
-
-          .map((item) => item[fieldName])
-
-          .filter((val) => val !== null && val !== undefined && val !== '')
-
-          .map((val) =>
-            isPrice && typeof val === 'object' && val !== null
-              ? Number((val as { amount?: number }).amount)
-              : typeof val === 'number'
-                ? val
-                : Number(val)
-          )
-
-          .filter((n) => !isNaN(n));
-
-        if (nums.length > 0) {
-          result[fieldName] = {
-            min: Math.min(...nums),
-
-            max: Math.max(...nums),
-          };
+      for (const fieldName of refusing.length === 0 ? optionFields : refusing) {
+        const count = counts[fieldName];
+        if (!count) continue;
+        const stored = storedOptionsOf(item[fieldName]);
+        if (
+          coversEveryOption(stored, entity.fields[fieldName]?.filter?.wildcard)
+        ) {
+          count.everyOption += 1;
+          continue;
         }
-      } else if (isDate) {
-        // For dates: get actual min/max from non-null values only
-
-        const dates = data
-
-          .map((item) => item[fieldName])
-
-          .filter((val) => val !== null && val !== undefined && val !== '')
-
-          .map((v) => (v instanceof Date ? v : new Date(v as string)))
-
-          .filter((d) => !isNaN(d.getTime()));
-
-        if (dates.length > 0) {
-          const minDate = new Date(Math.min(...dates.map((d) => d.getTime())));
-
-          const maxDate = new Date(Math.max(...dates.map((d) => d.getTime())));
-
-          const minStr = minDate.toISOString().split('T')[0]; // YYYY-MM-DD
-
-          const maxStr = maxDate.toISOString().split('T')[0];
-
-          result[fieldName] = {
-            min: minStr || '',
-
-            max: maxStr || '',
-          };
+        for (const value of new Set(stored)) {
+          count.byValue.set(value, (count.byValue.get(value) ?? 0) + 1);
         }
       }
-    });
+    }
+    return { matchingCount: matching, optionCounts: counts };
+  }, [data, filters, entity, fieldsToShow]);
 
-    return result;
+  /** Lowest and highest value in the data, per number, price and year field. */
+  const numberBounds = useMemo(() => {
+    const bounds: Record<string, { min: number; max: number }> = {};
+    for (const fieldName of fieldsToShow) {
+      const fieldType = entity.fields[fieldName]?.type || 'text';
+      if (
+        getFilterType(fieldType) !== 'range' ||
+        rangeKindOf(fieldType) !== 'number'
+      ) {
+        continue;
+      }
+      let min = Infinity;
+      let max = -Infinity;
+      for (const item of data) {
+        const stored: unknown = item[fieldName];
+        if (stored === null || stored === undefined || stored === '') continue;
+        const value = numericValueOf(stored);
+        if (value < min) min = value;
+        if (value > max) max = value;
+      }
+      if (min <= max) bounds[fieldName] = { min, max };
+    }
+    return bounds;
   }, [data, entity.fields, fieldsToShow]);
 
-  // Update filter value helper
-  const handleFilterChange = (
-    fieldName: string,
-    value: string | { min?: string; max?: string } | string[] | undefined
-  ) => {
-    const next = { ...filters };
-
-    if (!value || value === '') {
-      delete next[fieldName];
-    } else if (Array.isArray(value)) {
-      next[fieldName] = value;
-    } else if (typeof value === 'object' && 'min' in value) {
-      // For range filters: delete if both min and max are empty
-      const hasMin = value.min && value.min !== '';
-      const hasMax = value.max && value.max !== '';
-
-      if (!hasMin && !hasMax) {
-        delete next[fieldName];
-      } else {
-        next[fieldName] = value;
-      }
-    } else {
-      next[fieldName] = value;
-    }
-
-    setFilters(next);
-  };
-
-  // Clear all filters, and what is still being typed or dragged (texts, ranges)
   const handleClearFilters = () => {
     Object.keys(typedTimers.current).forEach(cancelTyping);
     setDraftTexts({});
@@ -642,542 +517,293 @@ export function EntityFilters<
     setFilters({});
   };
 
-  // Generate filter UI
+  const compareLabels = labelOrder(language);
 
-  const filterElements = useMemo(() => {
-    if (fieldsToShow.length === 0) return null;
+  /** The choices of an option field with their counts; declared ones without a row end the list, disabled. */
+  const optionsFor = (fieldName: string, fieldConfig: EntityField) => {
+    const wildcard = fieldConfig.filter?.wildcard;
+    const { byValue, everyOption } = optionCounts[fieldName] ?? {
+      byValue: new Map<string, number>(),
+      everyOption: 0,
+    };
+    const choice = (value: string, label: string) => {
+      const count = (byValue.get(value) ?? 0) + everyOption;
+      return { value, label, count, disabled: count === 0 };
+    };
+    const declared = (
+      getFilterType(fieldConfig.type || 'text') === 'reference'
+        ? []
+        : declaredOptionsOf(fieldConfig)
+    ).filter((option) => option.value !== wildcard);
 
-    return fieldsToShow.map((fieldName) => {
-      const fieldConfig = entity.fields[fieldName];
-
-      if (!fieldConfig) return null;
-
-      const label = translateFieldLabel(fieldName, fieldConfig, t);
-
-      const fieldType = fieldConfig.type || 'text';
-
-      const filterType = getFilterType(fieldType);
-
-      if (!filterType) {
-        // Skip this field instead of crashing - log warning
-
-        handleError(
-          new Error(
-            `Field type "${fieldType}" not registered in field type registry`
-          ),
-
-          {
-            userMessage: `Field type "${fieldType}" is missing from registry`,
-
-            context: {
-              fieldType,
-
-              fieldName,
-
-              operation: 'filter_ui_render',
-
-              fix: 'Add to registerBuiltinFieldTypes.ts or registerFieldType()',
-            },
-
-            severity: 'warning',
-          }
+    if (declared.length > 0) {
+      return declared
+        .map((option) => choice(option.value, translateLabel(option.label, t)))
+        .sort(
+          (a, b) =>
+            Number(a.disabled) - Number(b.disabled) ||
+            compareLabels(a.label, b.label)
         );
+    }
+    return [...byValue.keys()]
+      .filter((value) => value !== wildcard)
+      .map((value) => choice(value, optionLabel(fieldConfig, value)))
+      .sort((a, b) => compareLabels(a.label, b.label))
+      .slice(0, MAX_UNDECLARED_OPTIONS);
+  };
 
-        return null; // Skip rendering this filter
-      }
+  const renderRange = (
+    fieldName: string,
+    label: string,
+    fieldConfig: EntityField,
+    range: { min?: string; max?: string }
+  ) => {
+    const fieldType = fieldConfig.type || 'text';
+    const kind = rangeKindOf(fieldType);
 
-      const isYear = filterType === 'range' && fieldType === 'year';
-
-      const isDate =
-        filterType === 'range' &&
-        !isYear &&
-        (fieldType === 'date' ||
-          fieldType === 'datetime-local' ||
-          fieldType === 'timestamp' ||
-          fieldType === 'time' ||
-          fieldType === 'week' ||
-          fieldType === 'month');
-
-      const isNumber = filterType === 'range' && !isDate && !isYear;
-
-      const isSelect = filterType === 'select';
-
-      const isMultiSelect = filterType === 'multiselect';
-
-      const isReference = filterType === 'reference';
-
-      const filterValue = filters[fieldName];
-
-      const isRangeFilter =
-        typeof filterValue === 'object' &&
-        filterValue !== null &&
-        'min' in filterValue;
-
-      const rangeFilter = isRangeFilter
-        ? (filterValue)
-        : { min: '', max: '' };
-      // Rating: clickable stars (click = min rating, click same = clear), labelled like the others
-      if (filterType === 'rating') {
-        const max = fieldConfig.validation?.max ?? 5;
-        const currentRating =
-          typeof filterValue === 'string' && filterValue !== ''
-            ? Number(filterValue)
-            : 0;
-
-        return (
-          <div key={fieldName} style={FILTER_CELL_STYLE}>
-            <FloatingLabel label={label}>
-              <Rating
-                value={currentRating}
-                max={max}
-                aria-label={label}
-                onChange={(value) => {
-                  handleFilterChange(
-                    fieldName,
-                    value === currentRating ? undefined : String(value)
-                  );
-                }}
-              />
-            </FloatingLabel>
-          </div>
-        );
-      }
-
-      // Number/Currency/Year: Min/Max inputs + Slider (2 rows)
-
-      if (isNumber) {
-        const minMax = minMaxValues[fieldName] as
-          | { min: number; max: number }
-          | undefined;
-
-        const sliderMin = minMax?.min ?? 0;
-
-        const sliderMax = minMax?.max ?? 100;
-
-        const currentMin = rangeFilter.min
-          ? Number(rangeFilter.min)
-          : sliderMin;
-
-        const currentMax = rangeFilter.max
-          ? Number(rangeFilter.max)
-          : sliderMax;
-
-        return (
-          <Stack key={fieldName} gap="tight" style={FILTER_CELL_STYLE}>
-            {/* First row: Min/Max inputs */}
-
-            <RangeInput
-              type="number"
-              label={label}
-              minPlaceholder={tCrud('filter.min')}
-              maxPlaceholder={tCrud('filter.max')}
-              minValue={draftRanges[fieldName]?.min ?? rangeFilter.min ?? ''}
-              maxValue={draftRanges[fieldName]?.max ?? rangeFilter.max ?? ''}
-              actualMin={sliderMin}
-              actualMax={sliderMax}
-              onChange={(min, max) =>
-                handleRangeInputChange(fieldName, min, max)
-              }
-              onClear={() => {
-                cancelTyping(fieldName);
-                setDraftRanges((prev) => {
-                  const n = { ...prev };
-                  delete n[fieldName];
-                  return n;
-                });
-                setSliderDrafts((prev) => {
-                  const n = { ...prev };
-                  delete n[fieldName];
-                  return n;
-                });
-                handleFilterChange(fieldName, undefined);
-              }}
-            />
-
-            {/* Second row: Slider */}
-
-            <Slider
-              key={`${fieldName}-${rangeFilter.min ?? ''}-${rangeFilter.max ?? ''}`}
-              value={sliderDrafts[fieldName] ?? [currentMin, currentMax]}
-              min={sliderMin}
-              max={sliderMax}
-              step={1}
-              onValueChange={(values) =>
-                setSliderDrafts((prev) => ({
-                  ...prev,
-                  [fieldName]: values as [number, number],
-                }))
-              }
-              onValueCommit={(values) => {
-                setDraftRanges((prev) => ({
-                  ...prev,
-                  [fieldName]: {
-                    min: String(values[0]),
-                    max: String(values[1]),
-                  },
-                }));
-                handleFilterChange(fieldName, {
-                  min: String(values[0]),
-                  max: String(values[1]),
-                });
-              }}
-            />
-          </Stack>
-        );
-      }
-
-      // Year: dedicated year range filter with Combobox dropdowns
-      if (isYear) {
-        const yearMinMax = minMaxValues[fieldName] as
-          | { min: number; max: number }
-          | undefined;
-        return (
-          <div key={fieldName} style={FILTER_CELL_STYLE}>
-            <YearFilter
-              label={label}
-              value={isRangeFilter ? rangeFilter : undefined}
-              onChange={(newValue) => handleFilterChange(fieldName, newValue)}
-              tCrud={tCrud}
-              minYear={
-                yearMinMax?.min ??
-                fieldConfig.validation?.min
-              }
-              maxYear={
-                yearMinMax?.max ??
-                fieldConfig.validation?.max
-              }
-            />
-          </div>
-        );
-      }
-
-      // Date: DateFilter component (open-ended From/To range covers all use cases)
-      // Note: datetime-local, timestamp, and time fields also use DateFilter (date part only)
-      if (isDate) {
-        // Map datetime field types to 'date' for DateFilter (we only filter by date, not time)
-        const dateFilterFieldType: 'date' | 'week' | 'month' =
-          fieldType === 'week' || fieldType === 'month'
-            ? (fieldType as 'week' | 'month')
-            : 'date';
-
-        // Convert filter value to DateFilterValue format (always range format)
-        // Extract date part only (ignore time if present in datetime fields)
-        const dateFilterValue: DateFilterValue | undefined = (() => {
-          if (!filterValue) return undefined;
-
-          // Always expect range format: { min?: string; max?: string }
-          if (typeof filterValue === 'object' && 'min' in filterValue) {
-            const range = filterValue;
-            return {
-              min: range.min ? range.min.split('T')[0] || '' : '',
-              max: range.max ? range.max.split('T')[0] || '' : '',
-            };
-          }
-
-          // Fallback: treat string as single date (set both min and max to same value)
-          if (typeof filterValue === 'string') {
-            const dateOnly = filterValue.split('T')[0] || '';
-            return { min: dateOnly, max: dateOnly };
-          }
-
-          return undefined;
-        })();
-
-        return (
-          <div key={fieldName} style={FILTER_CELL_STYLE}>
-            <DateFilter
-              label={label}
-              fieldType={dateFilterFieldType}
-              value={dateFilterValue}
-              locale={locale}
-              onChange={(newValue) => {
-                // Convert DateFilterValue back to filter format (always range)
-                if (!newValue) {
-                  handleFilterChange(fieldName, undefined);
-                  return;
-                }
-
-                // Always range format - just pass date strings directly
-                if (typeof newValue === 'object' && 'min' in newValue) {
-                  handleFilterChange(fieldName, {
-                    min: newValue.min || '',
-                    max: newValue.max || '',
-                  });
-                }
-              }}
-              tCrud={tCrud}
-            />
-          </div>
-        );
-      }
-
-      // Text / address (not select / multiselect / reference): "contains" (case-insensitive substring), typed
-      if (!isSelect && !isMultiSelect && !isReference) {
-        return (
-        <div key={fieldName} style={FILTER_CELL_STYLE}>
-          <Input
-            label={label}
-            type="search"
-            icon={Search}
-            value={
-              draftTexts[fieldName] ??
-              (typeof filterValue === 'string' ? filterValue : '')
-            }
-            placeholder={tCrud('filter.contains')}
-            onChange={(e) => handleTextInputChange(fieldName, e.target.value)}
-          />
-        </div>
+    if (kind === 'date') {
+      return (
+        <DateFilter
+          label={label}
+          value={{
+            min: range.min?.split('T')[0],
+            max: range.max?.split('T')[0],
+          }}
+          locale={locale}
+          onChange={(value) => handleFilterChange(fieldName, value)}
+          tCrud={tCrud}
+        />
       );
-      }
+    }
 
-      // Select / multiselect / reference: Combobox with FloatingLabel
+    const shown = draftRanges[fieldName] ?? range;
+    const bounds = numberBounds[fieldName];
 
-      // Declared options (select, multiselect); the wildcard is never a choice
-      const wildcard = fieldConfig.filter?.wildcard;
+    if (fieldType === 'year') {
+      return (
+        <YearFilter
+          label={label}
+          value={shown}
+          onChange={(value) =>
+            value
+              ? handleRangeInputChange(
+                  fieldName,
+                  value.min ?? '',
+                  value.max ?? ''
+                )
+              : applyNow(fieldName, undefined)
+          }
+          tCrud={tCrud}
+          minYear={bounds?.min ?? fieldConfig.validation?.min}
+          maxYear={bounds?.max ?? fieldConfig.validation?.max}
+        />
+      );
+    }
 
-      const selectEntityOptions =
-        isSelect || isMultiSelect
-          ? declaredOptionsOf(fieldConfig).filter(
-              (opt) => opt.value !== wildcard
-            )
-          : [];
+    const { min, max } = bounds ?? { min: 0, max: 100 };
+    const input = (
+      <RangeInput
+        type={kind}
+        label={label}
+        minPlaceholder={tCrud('filter.min')}
+        maxPlaceholder={tCrud('filter.max')}
+        minValue={shown.min ?? ''}
+        maxValue={shown.max ?? ''}
+        actualMin={kind === 'number' ? min : undefined}
+        actualMax={kind === 'number' ? max : undefined}
+        onChange={(from, to) => handleRangeInputChange(fieldName, from, to)}
+        onClear={() => applyNow(fieldName, undefined)}
+      />
+    );
+    if (kind === 'time') return input;
 
-      // Faceted counts from the rows matching the other filters, per stored value
-      // (array values: per item). A row covering every option (wildcard) counts for each.
+    return (
+      <Stack gap="tight">
+        {input}
+        <Slider
+          key={`${range.min ?? ''}-${range.max ?? ''}`}
+          value={
+            sliderDrafts[fieldName] ?? [
+              range.min ? Number(range.min) : min,
+              range.max ? Number(range.max) : max,
+            ]
+          }
+          min={min}
+          max={max}
+          step={1}
+          onValueChange={([from = min, to = max]) =>
+            setSliderDrafts((prev) => ({ ...prev, [fieldName]: [from, to] }))
+          }
+          onValueCommit={([from = min, to = max]) =>
+            applyNow(fieldName, { min: String(from), max: String(to) })
+          }
+        />
+      </Stack>
+    );
+  };
 
-      const filteredDataExcludingField =
-        filteredDataPerField[fieldName] || data;
+  const renderFilter = (fieldName: string, fieldConfig: EntityField) => {
+    const label = translateFieldLabel(fieldName, fieldConfig, t);
+    const filterType = getFilterType(fieldConfig.type || 'text');
+    const filterValue = filters[fieldName];
+    const text = typeof filterValue === 'string' ? filterValue : '';
 
-      const valueCounts = new Map<string, number>();
+    if (filterType === 'rating') {
+      const current = Number(text);
+      return (
+        <FloatingLabel label={label}>
+          <Rating
+            value={current}
+            max={fieldConfig.validation?.max ?? 5}
+            aria-label={label}
+            onChange={(value) =>
+              handleFilterChange(
+                fieldName,
+                value === current ? undefined : String(value)
+              )
+            }
+          />
+        </FloatingLabel>
+      );
+    }
 
-      let wildcardCount = 0;
-
-      filteredDataExcludingField.forEach((item) => {
-        const stored = storedOptionsOf(item[fieldName]);
-        if (coversEveryOption(stored, wildcard)) {
-          wildcardCount += 1;
-          return;
-        }
-        new Set(stored).forEach((value) =>
-          valueCounts.set(value, (valueCounts.get(value) ?? 0) + 1)
-        );
-      });
-
-      const countOf = (value: string) =>
-        (valueCounts.get(value) ?? 0) + wildcardCount;
-
-      // Build options: show all from entity definition, disable ones not in filtered data
-
-      // Sort: available (not disabled) first, then disabled, both alphabetically
-
-      const options: Array<{
-        value: string;
-
-        label: string;
-
-        disabled?: boolean;
-
-        count?: number;
-      }> = [];
-
-      if (selectEntityOptions.length > 0) {
-        const translated = selectEntityOptions.map((opt) => ({
-          value: opt.value,
-          label: translateLabel(opt.label, t),
-          count: countOf(opt.value),
-        }));
-
-        const byLabel = (a: { label: string }, b: { label: string }) =>
-          a.label.localeCompare(b.label, language, { sensitivity: 'base' });
-
-        // Available options first, then disabled ones, each sorted by label
-        translated
-          .filter((opt) => opt.count > 0)
-          .sort(byLabel)
-          .forEach((opt) => options.push({ ...opt, disabled: false }));
-
-        translated
-          .filter((opt) => opt.count === 0)
-          .sort(byLabel)
-          .forEach((opt) => options.push({ ...opt, disabled: true }));
-      } else {
-        // No declared options: the values present in the data (references: labelled)
-        Array.from(valueCounts.keys())
-          .filter((value) => value !== wildcard)
-          .map((value) => ({
-            value,
-            label: isReference ? optionLabel(fieldConfig, value) : value,
-            count: countOf(value),
-          }))
-          .sort((a, b) =>
-            a.label.localeCompare(b.label, language, { sensitivity: 'base' })
-          )
-          .slice(0, 100) // Limit to 100 options
-          .forEach((opt) => options.push(opt));
-      }
-
-      // Select / radio / multiselect / reference: several values (OR within the
-      // field, exact per value); the state is an array. A string state (set by code)
-      // reads as one selected value. No "any" option: an empty selection is "any".
-      const selectedValues = Array.isArray(filterValue)
+    if (filterType === 'range') {
+      const range =
+        typeof filterValue === 'object' && !Array.isArray(filterValue)
           ? filterValue
-          : typeof filterValue === 'string' && filterValue !== ''
-            ? [filterValue]
-            : [];
+          : rangeKindOf(fieldConfig.type || 'text') === 'date' && text
+            ? { min: text, max: text }
+            : NO_RANGE;
+      return renderRange(fieldName, label, fieldConfig, range);
+    }
 
-        return (
-          <div key={fieldName} style={FILTER_CELL_STYLE}>
-            <Combobox
-              label={label}
-              value={selectedValues}
-              onValueChange={(value) => {
-                const arr = (Array.isArray(value) ? value : [value]).filter(
-                  (v): v is string => typeof v === 'string' && v !== ''
-                );
-                handleFilterChange(fieldName, arr.length > 0 ? arr : undefined);
-              }}
-              options={options}
-              placeholder={tCrud('filter.placeholder')}
-              selectedLabel={tCrud('filters.selected', {
-                count: selectedValues.length,
-              })}
-              multiple
-              clearable
-              clearLabel={tCrud('filter.clear')}
-            />
-          </div>
-        );
-    });
-  }, [
-    fieldsToShow,
+    if (filterType && OPTION_FILTER_TYPES.has(filterType)) {
+      const selected = Array.isArray(filterValue)
+        ? filterValue
+        : text
+          ? [text]
+          : [];
+      return (
+        <Combobox
+          label={label}
+          value={selected}
+          onValueChange={(value) =>
+            handleFilterChange(
+              fieldName,
+              [value]
+                .flat()
+                .filter((v): v is string => typeof v === 'string' && v !== '')
+            )
+          }
+          options={optionsFor(fieldName, fieldConfig)}
+          placeholder={tCrud('filter.placeholder')}
+          selectedLabel={tCrud('filters.selected', { count: selected.length })}
+          multiple
+          clearable
+          clearLabel={tCrud('filter.clear')}
+        />
+      );
+    }
 
-    entity.fields,
-
-    data,
-
-    filters,
-
-    t,
-
-    tCrud,
-
-    filteredDataPerField,
-
-    referenceData,
-
-    draftTexts,
-
-    language,
-  ]);
+    return (
+      <Input
+        label={label}
+        type="search"
+        icon={Search}
+        value={draftTexts[fieldName] ?? text}
+        placeholder={tCrud('filter.contains')}
+        onChange={(e) => handleTextInputChange(fieldName, e.target.value)}
+      />
+    );
+  };
 
   const activeFilterCount = Object.keys(filters).length;
-  const hasActiveFilters = activeFilterCount > 0;
 
-  // Build active filter pills
-  const filterPills = useMemo(() => {
-    if (!hasActiveFilters) return null;
-
-    const pills: React.ReactNode[] = [];
-
-    Object.entries(filters).forEach(([fieldName, value]) => {
-      const fieldConfig = entity.fields[fieldName];
-      if (!fieldConfig) return;
-      const fieldLabel = translateFieldLabel(fieldName, fieldConfig, t);
-
-      if (typeof value === 'string') {
-        // String filter: option / reference label, free text as typed
-        const displayValue = optionLabel(fieldConfig, value);
-        pills.push(
-          <Tag
-            key={fieldName}
-            size="sm"
-            variant="outline"
-            removeLabel={tCrud('form.remove')}
-            onRemove={() => handleFilterChange(fieldName, undefined)}
-          >
-            {tCrud('filters.chip', { label: fieldLabel, value: displayValue })}
-          </Tag>
-        );
-      } else if (Array.isArray(value)) {
-        // Multi-select: one tag per value
-        value.forEach((v, i) => {
-          pills.push(
-            <Tag
-              key={`${fieldName}-${i}`}
-              size="sm"
-              variant="outline"
-              removeLabel={tCrud('form.remove')}
-              onRemove={() => {
-                const next = value.filter((_, idx) => idx !== i);
-                handleFilterChange(
-                  fieldName,
-                  next.length > 0 ? next : undefined
-                );
-              }}
-            >
-              {tCrud('filters.chip', { label: fieldLabel, value: optionLabel(fieldConfig, v) })}
-            </Tag>
-          );
-        });
-      } else if (typeof value === 'object' && 'min' in value) {
-        // Range filter
-        const range = value;
-        const parts: string[] = [];
-        if (range.min) parts.push(range.min);
-        if (range.max) parts.push(range.max);
-        const displayRange = parts.join(' - ');
-        if (displayRange) {
-          pills.push(
-            <Tag
-              key={fieldName}
-              size="sm"
-              variant="outline"
-              removeLabel={tCrud('form.remove')}
-              onRemove={() => handleFilterChange(fieldName, undefined)}
-            >
-              {tCrud('filters.chip', { label: fieldLabel, value: displayRange })}
-            </Tag>
-          );
-        }
-      }
-    });
-
-    return pills.length > 0 ? pills : null;
-  }, [filters, entity.fields, t, tCrud, hasActiveFilters, referenceData]);
-
-  // Items matching the active filters: the same matching as the lists (`applyFilters`)
-  const matchingCount = useMemo(
-    () => applyFilters(data, filters, entity).length,
-    [data, filters, entity]
+  const renderPill = (
+    key: string,
+    fieldName: string,
+    value: string,
+    remove: () => void
+  ) => (
+    <Tag
+      key={key}
+      size="sm"
+      variant="outline"
+      removeLabel={tCrud('form.remove')}
+      onRemove={remove}
+    >
+      {tCrud('filters.chip', {
+        label: translateFieldLabel(fieldName, entity.fields[fieldName], t),
+        value,
+      })}
+    </Tag>
   );
 
-  // After every hook (rules of hooks): nothing to filter or sort → nothing rendered
-  const validFilterElements = (filterElements ?? []).filter(Boolean);
-  if (validFilterElements.length === 0) return null;
+  const filterPills = Object.entries(filters).flatMap(([fieldName, value]) => {
+    const fieldConfig = entity.fields[fieldName];
+    if (!fieldConfig) return [];
+    if (Array.isArray(value)) {
+      return value.map((option, i) =>
+        renderPill(
+          `${fieldName}-${i}`,
+          fieldName,
+          optionLabel(fieldConfig, option),
+          () =>
+            handleFilterChange(
+              fieldName,
+              value.filter((_, other) => other !== i)
+            )
+        )
+      );
+    }
+    const text =
+      typeof value === 'string'
+        ? optionLabel(fieldConfig, value)
+        : [value.min, value.max].filter(Boolean).join(' - ');
+    if (!text) return [];
+    return [
+      renderPill(fieldName, fieldName, text, () =>
+        applyNow(fieldName, undefined)
+      ),
+    ];
+  });
 
-  // The entity's sorts, then the app's own (`extraSorts`), each with its label
-  const sortChoices: { id: string; sort: CrudSortChoice; label: string }[] = hideSort
-    ? []
-    : [
-        ...getSortOptions(entity).map((option) => ({
-          id: option.id,
-          sort: option.sort,
-          label:
-            option.kind === 'fieldAsc' || option.kind === 'fieldDesc'
-              ? tCrud(`filters.sort.${option.kind}`, {
-                  field: translateFieldLabel(
-                    option.sort.field,
-                    entity.fields[option.sort.field],
-                    t
-                  ),
-                })
-              : tCrud(`filters.sort.${option.kind}`),
-        })),
-        ...extraSorts.map(({ label, field, direction }) => {
-          const sort = { field, direction };
-          return { id: sortOptionId(sort), sort, label };
-        }),
-      ];
+  if (fieldsToShow.length === 0) return null;
+
+  const filterCells = fieldsToShow.flatMap((fieldName) => {
+    const fieldConfig = entity.fields[fieldName];
+    return fieldConfig ? (
+      <div key={fieldName} style={FILTER_CELL_STYLE}>
+        {renderFilter(fieldName, fieldConfig)}
+      </div>
+    ) : (
+      []
+    );
+  });
+
+  const sortChoices: { id: string; sort: CrudSortChoice; label: string }[] =
+    hideSort
+      ? []
+      : [
+          ...getSortOptions(entity).map((option) => ({
+            id: option.id,
+            sort: option.sort,
+            label:
+              option.kind === 'fieldAsc' || option.kind === 'fieldDesc'
+                ? tCrud(`filters.sort.${option.kind}`, {
+                    field: translateFieldLabel(
+                      option.sort.field,
+                      entity.fields[option.sort.field],
+                      t
+                    ),
+                  })
+                : tCrud(`filters.sort.${option.kind}`),
+          })),
+          ...extraSorts.map(({ label, field, direction }) => {
+            const sort = { field, direction };
+            return { id: sortOptionId(sort), sort, label };
+          }),
+        ];
 
   const sortSelect = hideSort ? null : (
     <Select
@@ -1187,12 +813,13 @@ export function EntityFilters<
         const picked = sortChoices.find((choice) => choice.id === id);
         if (picked) setSort(picked.sort);
       }}
-      options={sortChoices.map((choice) => ({ value: choice.id, label: choice.label }))}
+      options={sortChoices.map((choice) => ({
+        value: choice.id,
+        label: choice.label,
+      }))}
     />
   );
 
-  // Phone: sort is its own dropdown beside the "Filters" button (the shop pattern), the choices
-  // checked like a select's; picking one applies it.
   const sortMenu = hideSort ? null : (
     <DropdownMenu
       contentAlign="end"
@@ -1221,13 +848,11 @@ export function EntityFilters<
 
   const renderContent = (gridCols: GridCols, withSort: boolean) => (
     <Stack direction="column" gap="tight">
-      {/* "Clear all filters" as a small link, then the active filter tags. Always in the layout:
-          the first active filter does not push the fields and the results down. */}
       <Stack direction="row" gap="tight" align="center" wrap="wrap">
         <Button
           variant="link"
           onClick={handleClearFilters}
-          style={filterPills ? undefined : RESERVED_STYLE}
+          style={filterPills.length > 0 ? undefined : RESERVED_STYLE}
         >
           {tCrud('filter.clearAll')}
         </Button>
@@ -1235,7 +860,7 @@ export function EntityFilters<
       </Stack>
 
       <Grid cols={gridCols}>
-        {validFilterElements}
+        {filterCells}
         {withSort && sortSelect && (
           <div style={FILTER_CELL_STYLE}>{sortSelect}</div>
         )}
@@ -1255,11 +880,8 @@ export function EntityFilters<
 
   const inlineContent = renderContent(cols ?? INLINE_FILTER_COLS, true);
 
-  // Phone: a "Filters" button opening the fields in a Sheet, and the sort dropdown beside it
-  // (owner 2026-12-01: the pattern every shop app uses). CSS picks the view (utilities
-  // `dndev-phone-only` / `dndev-hide-phone`), so the server HTML is final.
   const content =
-    collapseOnPhone && validFilterElements.length > 1 ? (
+    collapseOnPhone && filterCells.length > 1 ? (
       <div>
         <div className="dndev-phone-only">
           <Stack direction="row" gap="tight" align="center">
@@ -1274,7 +896,9 @@ export function EntityFilters<
                   badge={activeFilterCount}
                   aria-label={
                     activeFilterCount > 0
-                      ? tCrud('filters.buttonActive', { count: activeFilterCount })
+                      ? tCrud('filters.buttonActive', {
+                          count: activeFilterCount,
+                        })
                       : tCrud('filters.button')
                   }
                 >
@@ -1293,8 +917,6 @@ export function EntityFilters<
       inlineContent
     );
 
-  // Inline: the count adds no height, it sits in the gap below the filters. On purpose
-  // (owner order, see COUNT_IN_GAP_STYLE): not a layout bug, do not move it into the flow.
   return countText ? (
     <>
       {content}

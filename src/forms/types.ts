@@ -1,5 +1,3 @@
-// packages/features/crud/src/forms/types.ts
-
 /**
  * @fileoverview Form type exports
  * @description Type utilities for type-safe form building with entity definitions.
@@ -19,7 +17,6 @@ import type {
   FieldValues,
 } from 'react-hook-form';
 
-import type { FormDraftStateRegistry } from './hooks/useFormDraftState';
 import type {
   AnyEntity,
   Caller,
@@ -38,10 +35,10 @@ import type {
   dndevSchema,
 } from '@donotdev/core';
 
+import type { FormDraftStateRegistry } from './hooks/useFormDraftState';
 import type { RenderableField } from './utils';
 import type { FormStatus } from '../stores/FormStore';
 
-// Re-export commonly needed types for convenience
 export type {
   AnyEntity,
   Entity,
@@ -489,7 +486,7 @@ export interface EntityFormReturn<
  */
 export interface EntityFieldReturn<
   E extends AnyEntity,
-  K extends keyof InferEntityData<E>,
+  _K extends keyof InferEntityData<E>,
 > {
   /**
    * React Hook Form field props (value, onChange, onBlur, etc.)

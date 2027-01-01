@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/fields/display/__tests__/AvatarImageFieldDisplay.test.tsx
-
 import { cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -9,7 +7,7 @@ import ImageFieldDisplay from '../ImageFieldDisplay';
 afterEach(cleanup);
 
 const t = (key: string) => key;
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: only label is read
+ 
 const config = { label: 'Jane Doe' } as any;
 
 // Regression: `size` mapped to Tailwind-style classes no CSS defines

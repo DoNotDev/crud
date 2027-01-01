@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/workflows/useEntityWorkflow.ts
 
 /**
  * @fileoverview useEntityWorkflow hook
@@ -55,6 +54,13 @@ export interface EntityWorkflowReturn {
   allData: Record<string, unknown>;
   /** Navigate to next step (validates current step first) */
   goNext: (currentStepData?: Record<string, unknown>) => Promise<boolean>;
+  /**
+   * `goNext` for a form's submit: throws why the step was refused (the text or message of
+   * its `validation`, else `crud:form.saveFailed`) or what `onComplete` threw, so the form
+   * shows it instead of "Saved".
+   * @since 0.5.3
+   */
+  submitStep: (currentStepData?: Record<string, unknown>) => Promise<void>;
   /** Navigate to previous step */
   goPrevious: () => void;
   /** Skip current step (only if allowSkip is true) */
@@ -77,6 +83,9 @@ export interface EntityWorkflowReturn {
   prefillStep: (stepId: string, values: Record<string, unknown>) => void;
 }
 
+/** How a step ended: passed, or why it did not. */
+type StepOutcome = { ok: true } | { ok: false; error: unknown };
+
 /**
  * Orchestrate a multi-step entity workflow.
  *
@@ -92,16 +101,13 @@ export function useEntityWorkflow(
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
 
-  // Step data store (keyed by step id)
   const [stepData, setStepData] = useState<
     Record<string, Record<string, unknown>>
   >(() => {
-    // Try to restore persisted state
     if (config.persist) {
       const persisted = loadWorkflowState(config.persistKey ?? config.id);
       if (persisted) return persisted.stepData;
     }
-    // Distribute defaultValues across steps
     if (defaultValues) {
       const distributed: Record<string, Record<string, unknown>> = {};
       for (const step of config.steps) {
@@ -122,7 +128,6 @@ export function useEntityWorkflow(
     return {};
   });
 
-  // Current step index
   const [currentStepIndex, setCurrentStepIndex] = useState<number>(() => {
     if (config.persist) {
       const persisted = loadWorkflowState(config.persistKey ?? config.id);
@@ -132,12 +137,12 @@ export function useEntityWorkflow(
   });
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+  /** Set once completed: the progress just cleared is not saved again by a pending effect. */
+  const completedRef = useRef(false);
 
-  // Merge all step data into one flat object
   const allData = useMemo(() => {
     const merged: Record<string, unknown> = {};
     for (const [stepId, data] of Object.entries(stepData)) {
-      // Also make data accessible as stepId.field for cross-step conditions
       for (const [key, value] of Object.entries(data)) {
         merged[key] = value;
         merged[`${stepId}.${key}`] = value;
@@ -146,7 +151,6 @@ export function useEntityWorkflow(
     return merged;
   }, [stepData]);
 
-  // Filter steps by conditions
   const visibleSteps = useMemo(() => {
     return config.steps.filter((step) => {
       if (!step.conditions?.visible) return true;
@@ -154,16 +158,13 @@ export function useEntityWorkflow(
     });
   }, [config.steps, allData]);
 
-  // Current step (always defined — config.steps must have at least 1 step)
   const currentStep = (visibleSteps[currentStepIndex] ?? visibleSteps[0])!;
 
-  // Navigation guards
   const isFirst = currentStepIndex === 0;
   const isLast = currentStepIndex === visibleSteps.length - 1;
 
-  // Persist state when it changes
   useEffect(() => {
-    if (config.persist) {
+    if (config.persist && !completedRef.current) {
       saveWorkflowState(config.persistKey ?? config.id, {
         currentStepIndex,
         stepData,
@@ -178,12 +179,12 @@ export function useEntityWorkflow(
     stepData,
   ]);
 
-  const goNext = useCallback(
-    async (currentStepData?: Record<string, unknown>): Promise<boolean> => {
+  const runStep = useCallback(
+    async (currentStepData?: Record<string, unknown>): Promise<StepOutcome> => {
       const step = visibleSteps[currentStepIndex];
-      if (!step) return false;
+      if (!step) return { ok: false, error: new Error('crud:form.saveFailed') };
+      completedRef.current = false;
 
-      // Save current step data
       if (currentStepData) {
         setStepData((prev) => ({
           ...prev,
@@ -191,7 +192,6 @@ export function useEntityWorkflow(
         }));
       }
 
-      // Run step validation if defined
       if (step.validation?.validate) {
         const mergedForValidation = {
           ...allData,
@@ -199,12 +199,15 @@ export function useEntityWorkflow(
         };
         const result = step.validation.validate(mergedForValidation);
         if (result !== true) {
-          // Validation failed — stay on current step
-          return false;
+          const reason =
+            typeof result === 'string' ? result : step.validation.message;
+          return {
+            ok: false,
+            error: new Error(reason ?? 'crud:form.saveFailed'),
+          };
         }
       }
 
-      // Run after callback
       if (step.after) {
         const prefillData: Record<string, Record<string, unknown>> = {};
         await step.after({
@@ -219,7 +222,6 @@ export function useEntityWorkflow(
             },
           },
         });
-        // Apply prefills
         if (Object.keys(prefillData).length > 0) {
           setStepData((prev) => {
             const updated = { ...prev };
@@ -231,7 +233,6 @@ export function useEntityWorkflow(
         }
       }
 
-      // If last step, submit
       if (isLast) {
         setIsSubmitting(true);
         try {
@@ -240,23 +241,22 @@ export function useEntityWorkflow(
           if (completeFn) {
             await completeFn(finalData);
           }
-          // Clear persistence on success
+          completedRef.current = true;
           if (config.persist) {
             clearWorkflowState(config.persistKey ?? config.id);
           }
-          return true;
-        } catch {
-          return false;
+          return { ok: true };
+        } catch (error) {
+          return { ok: false, error };
         } finally {
           setIsSubmitting(false);
         }
       }
 
-      // Move to next step
       const nextIndex = currentStepIndex + 1;
       setCurrentStepIndex(nextIndex);
       onStepChange?.(currentStepIndex, nextIndex);
-      return true;
+      return { ok: true };
     },
     [
       visibleSteps,
@@ -267,6 +267,20 @@ export function useEntityWorkflow(
       config,
       onStepChange,
     ]
+  );
+
+  const goNext = useCallback(
+    async (currentStepData?: Record<string, unknown>) =>
+      (await runStep(currentStepData)).ok,
+    [runStep]
+  );
+
+  const submitStep = useCallback(
+    async (currentStepData?: Record<string, unknown>) => {
+      const outcome = await runStep(currentStepData);
+      if (!outcome.ok) throw outcome.error;
+    },
+    [runStep]
   );
 
   const goPrevious = useCallback(() => {
@@ -325,6 +339,7 @@ export function useEntityWorkflow(
     stepData,
     allData,
     goNext,
+    submitStep,
     goPrevious,
     skipStep,
     goToStep,

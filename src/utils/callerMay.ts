@@ -1,5 +1,3 @@
-// packages/features/crud/src/utils/callerMay.ts
-
 /**
  * @fileoverview Whether the UI offers an entity operation to a caller
  * @description The entity audiences (`access.create` / `read` / `update` / `delete`) read

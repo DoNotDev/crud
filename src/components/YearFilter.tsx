@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/components/YearFilter.tsx
 
 /**
  * @fileoverview YearFilter Component
@@ -54,12 +53,9 @@ export function YearFilter({
       minValue={current.min || ''}
       maxValue={current.max || ''}
       onChange={(min, max) => {
-        const y1 = min.slice(0, 4);
-        const y2 = max.slice(0, 4);
-        const n1 = y1 ? Number(y1) : undefined;
-        const n2 = y2 ? Number(y2) : undefined;
-        if (n1 !== undefined && n2 !== undefined && n1 > n2) return;
-        onChange(y1 || y2 ? { min: y1, max: y2 } : undefined);
+        const from = min.slice(0, 4);
+        const to = max.slice(0, 4);
+        onChange(from || to ? { min: from, max: to } : undefined);
       }}
       onClear={() => onChange(undefined)}
     />

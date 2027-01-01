@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/components/DisplayThumbnail.tsx
 
 /**
  * @fileoverview DisplayThumbnail component
@@ -62,7 +61,6 @@ export function DisplayThumbnail({
       style={{
         width: '100%',
         aspectRatio,
-        // A surface, as its placeholder and the ImageGallery thumbnails
         borderRadius: 'var(--radius-surface)',
         overflow: 'hidden',
         backgroundColor: 'var(--muted)',
@@ -94,7 +92,6 @@ export function DisplayThumbnail({
  */
 export const LIST_THUMBNAIL_SIZE = '40px';
 
-// Module-level: no style object per render
 const PLACEHOLDER_STYLE = {
   display: 'block',
   width: LIST_THUMBNAIL_SIZE,

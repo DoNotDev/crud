@@ -1,5 +1,3 @@
-// packages/features/crud/src/forms/hooks/__tests__/useEntityForm.validationMode.test.tsx
-
 /**
  * Validation timing of entity forms ("reward early, punish late", React Hook Form
  * `mode: 'onTouched'`, the default): no error while the user first types, the first
@@ -8,6 +6,7 @@
  * corrected field stayed red until the next blur.
  */
 
+import { leaveOnSaveEntity as entity } from '@dndev/test-entities';
 import {
   act,
   cleanup,
@@ -18,13 +17,12 @@ import {
 } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { leaveOnSaveEntity as entity } from '@dndev/test-entities';
 
+import { callerAs } from '../../../__tests__/fixtures/callers';
 import { ControlledTextField } from '../../../components/controlled/input/ControlledTextField';
 import { useFormStore } from '../../../stores';
 import type { UseEntityFormOptions } from '../../types';
 import { useEntityForm } from '../useEntityForm';
-import { callerAs } from '../../../__tests__/fixtures/callers';
 
 afterEach(() => {
   cleanup();
@@ -78,7 +76,6 @@ describe('useEntityForm validation mode', () => {
     );
     expect(message?.textContent).not.toBe('');
 
-    // No blur: the change alone re-validates
     await typeValue('Fixed');
     await waitFor(() => expect(invalid()).toBe(false));
     expect(input().hasAttribute('aria-describedby')).toBe(false);

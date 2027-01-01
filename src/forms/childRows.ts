@@ -1,5 +1,3 @@
-// packages/features/crud/src/forms/childRows.ts
-
 /**
  * @fileoverview Child rows edits (pure)
  * @description Unsaved edits of a record's child rows (1:N, link tables N:M):
@@ -20,7 +18,6 @@ import * as v from 'valibot';
 import {
   createSchemas,
   describeEntity,
-  getEntityByCollection,
   isFieldVisible,
   prepareCreate,
   prepareUpdate,
@@ -28,17 +25,18 @@ import {
 } from '@donotdev/core';
 import type { AnyEntity, BulkFailure, BulkOperations, BulkResult, Caller, dndevSchema } from '@donotdev/core';
 
-import type { ChildRowEdits } from '../stores/FormStore';
-import { callerMay } from '../utils/callerMay';
-import { injectScope } from '../utils/scopeUtils';
 import {
   extensionFieldName,
+  extensionRowWritable,
   extensionWritable,
   splitExtensionField,
   splitPatch,
   withoutLinkField,
 } from './extend';
 import type { ResolvedExtension } from './extend';
+import type { ChildRowEdits } from '../stores/FormStore';
+import { callerMay } from '../utils/callerMay';
+import { injectScope } from '../utils/scopeUtils';
 import { buildSchemaDefaults } from './utils/buildInitialValues';
 import type { Refusal } from './utils/refusalMessage';
 import { writableFields } from './utils/writableFields';
@@ -126,23 +124,6 @@ export function parentCollectionOf(entity: AnyEntity, field: string): string {
   return value.ref;
 }
 
-/**
- * The child entity of a joined list, from its collection (entities register on
- * `defineEntity`). Throws when no entity defines it.
- *
- * @param collection - The child collection
- * @returns The child entity
- */
-export function childEntityOf(collection: string): AnyEntity {
-  const entity = getEntityByCollection(collection);
-  if (!entity) {
-    throw new Error(
-      `useEntityForm: no entity defines collection "${collection}" (joined child rows). Define it with defineEntity().`
-    );
-  }
-  return entity;
-}
-
 /** What the caller may do on the child entity (`entity.access`). */
 export interface ChildRowsAccess {
   /** Add rows (`access.create`) */
@@ -182,11 +163,12 @@ function sameValue(a: unknown, b: unknown): boolean {
 
 /** Whether the edits hold anything a Save would write. */
 export function hasChildEdits(edits: ChildRowEdits): boolean {
-  return (
-    Object.keys(edits.changes).length > 0 ||
-    edits.added.length > 0 ||
-    edits.removed.length > 0
-  );
+  return countChildRows(edits) > 0;
+}
+
+/** Rows a Save would write: edited rows + added rows + removed rows. */
+export function countChildRows(edits: ChildRowEdits): number {
+  return Object.keys(edits.changes).length + edits.added.length + edits.removed.length;
 }
 
 /** Pending count: edited cells + added rows + removed rows. */
@@ -388,10 +370,6 @@ export interface ChildRowsContext {
   savedRows?: ReadonlyMap<string, ChildRow>;
 }
 
-/** Unprefixed field names of a prefixed set. */
-const unprefixed = (names: ReadonlySet<string>): Set<string> =>
-  new Set([...names].map((name) => splitExtensionField(name)?.[1] ?? name));
-
 /** Values a new extension row starts from (schema defaults the caller may set). */
 function extensionDefaults(
   ext: ResolvedExtension,
@@ -399,7 +377,7 @@ function extensionDefaults(
 ): Record<string, unknown> {
   return buildSchemaDefaults(
     ext.entity,
-    unprefixed(extensionWritable(ext, caller, 'create'))
+    extensionRowWritable(ext, caller, 'create')
   );
 }
 
@@ -546,8 +524,6 @@ export function childEditsErrors(
     stored?: Record<string, unknown>,
     changed?: Record<string, unknown>
   ) => {
-    // The CRUD rules (core/schemas crud/), as the writers and the server apply them;
-    // rule 9 with the caller editing the rows.
     const schemas = writeSchemasFor(
       schemasOf(visibleProjection(target, caller)),
       describeEntity(rules),
@@ -597,7 +573,6 @@ export function childEditsErrors(
   }
   for (const [id, patch] of Object.entries(edits.changes)) {
     if (addedIds.has(id) || removed.has(id)) continue;
-    // Not loaded yet (or gone): settled against the stored rows once they are.
     const stored = savedRows?.get(id);
     if (!stored) continue;
     const { own, byKey } = splitPatch(patch, extensions);
@@ -622,6 +597,22 @@ function ownValues(
 /** Plain object (a stored row, a value read back from storage). */
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** A stored row's version: its `updatedAt` (technical field of every entity). */
+export function baseVersion(row: unknown): unknown {
+  return isRecord(row) ? row.updatedAt : undefined;
+}
+
+/**
+ * Optimistic locking of an update (`BulkOperations.updates[].expectedUpdatedAt`): the
+ * version of the stored row the edit started from, exactly as read. None without one.
+ *
+ * @param row - The stored row
+ */
+export function expectedVersion(row: unknown): { expectedUpdatedAt?: string } {
+  const version = baseVersion(row);
+  return typeof version === 'string' ? { expectedUpdatedAt: version } : {};
 }
 
 /** Writes rows of one collection: the CRUD service's `bulk` (partial success, server ids). */
@@ -668,13 +659,6 @@ export async function writeChildEdits(
   write: ChildBulkWrite
 ): Promise<ChildRowsWriteResult> {
   const { entity, parent, extensions = [], extensionIds = {}, savedRows } = context;
-  // Optimistic locking: each update carries the version of the stored row it was edited
-  // from (`updatedAt` as loaded; an extension's under its key). None: written unchecked.
-  const versionOf = (row: unknown): { expectedUpdatedAt?: string } => {
-    const version =
-      typeof row === 'object' && row !== null && 'updatedAt' in row ? row.updatedAt : undefined;
-    return typeof version === 'string' ? { expectedUpdatedAt: version } : {};
-  };
   const addedIds = new Set(edits.added.map((row) => row.id));
   const removed = new Set(edits.removed);
   const refused: ChildRowsWriteResult['refused'] = {};
@@ -690,10 +674,8 @@ export async function writeChildEdits(
     }
   };
 
-  // 1. The rows
   const added = edits.added.map((row) => {
     const { own, byKey } = splitPatch({ ...row, ...edits.changes[row.id] }, extensions);
-    // The local id is a cache key only: the server assigns the record id.
     const values = Object.fromEntries(Object.entries(own).filter(([name]) => name !== 'id'));
     return { row, values, byKey };
   });
@@ -701,7 +683,7 @@ export async function writeChildEdits(
     .filter(([id]) => !addedIds.has(id) && !removed.has(id))
     .map(([id, patch]) => ({ id, ...splitPatch(patch, extensions) }));
   const updates = updated.flatMap(({ id, own }) =>
-    Object.keys(own).length > 0 ? [{ id, patch: own, ...versionOf(savedRows?.get(id)) }] : []
+    Object.keys(own).length > 0 ? [{ id, patch: own, ...expectedVersion(savedRows?.get(id)) }] : []
   );
   const insertedIds: Record<string, string> = {};
   if (added.length > 0 || updates.length > 0 || edits.removed.length > 0) {
@@ -726,7 +708,6 @@ export async function writeChildEdits(
         refuse(failure.id, failure.field ? [failure.field] : Object.keys(patch), failure);
       }
     }
-    // `insertedIds`: the inserts written, in input order.
     let next = 0;
     added.forEach(({ row, values }, index) => {
       const failure = failedInserts.get(index);
@@ -739,7 +720,6 @@ export async function writeChildEdits(
     });
   }
 
-  // 2. Each extension, linked to the rows' ids
   const promoted: ChildRowsWriteResult['promoted'] = {};
   const writtenAdded = new Set(Object.values(insertedIds));
   for (const ext of extensions) {
@@ -752,7 +732,7 @@ export async function writeChildEdits(
       if (existing) {
         if (!values) return;
         if (!ext.update) throw new Error(`extend.${ext.key}: the caller may not edit it.`);
-        extUpdates.push({ id: existing, patch: values, ...versionOf(savedRows?.get(rowId)?.[ext.key]) });
+        extUpdates.push({ id: existing, patch: values, ...expectedVersion(savedRows?.get(rowId)?.[ext.key]) });
         updateRows.set(existing, rowId);
       } else if ((isAdded && ext.create) || values) {
         if (!ext.create) throw new Error(`extend.${ext.key}: the caller may not create it.`);
@@ -795,7 +775,6 @@ export async function writeChildEdits(
       (extRefused.get(target.rowId) ?? extRefused.set(target.rowId, new Set()).get(target.rowId)!).add(ext.key);
       refuse(target.rowId, cellsOf(target.values, failure), failure);
       if (writtenAdded.has(target.rowId)) {
-        // An added row written (its server id) whose extension was refused: still to write.
         promoted[target.rowId] = {
           ...promoted[target.rowId],
           ...Object.fromEntries(
@@ -806,7 +785,6 @@ export async function writeChildEdits(
     }
   }
 
-  // What was written leaves the edits: refused rows and parts stay.
   const keeps = (id: string, field: string) => {
     const split = splitExtensionField(field);
     return split ? extRefused.get(id)?.has(split[0]) : ownRefused.has(id);

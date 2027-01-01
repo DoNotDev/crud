@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/components/controlled/complex/ControlledAddressField.tsx
 
 import type { ReactElement } from 'react';
 import { Controller } from 'react-hook-form';
@@ -22,8 +21,6 @@ export function ControlledAddressField(
   const { control, fieldConfig, required, t } = props;
 
   const { name, label, validation } = fieldConfig;
-
-  const options = fieldConfig.options || {};
 
   const fieldSpecific = fieldSpecificOf<'address'>(fieldConfig);
 

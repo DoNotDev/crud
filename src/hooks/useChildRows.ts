@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/hooks/useChildRows.ts
 
 /**
  * @fileoverview useChildRows hook
@@ -21,6 +20,8 @@ import { toast } from '@donotdev/components';
 import { generateUUID, REMOVED_STATUS, useAppConfig, useTranslation } from '@donotdev/core';
 import type { AnyEntity, Caller, EntityExtensions, InferEntityRow } from '@donotdev/core';
 
+import { useCallerOption } from './useCallerOption';
+import { useExtensionRows } from './useExtensionRows';
 import {
   bulkSchemasOf,
   EMPTY_CHILD_EDITS,
@@ -31,7 +32,6 @@ import {
   hasChildEdits,
   parentCollectionOf,
   parseChildEdits,
-  rebaseChildEdits,
   reconcileChildEdits,
   removeChildRows,
   setChildValues,
@@ -54,16 +54,14 @@ import {
   resolveExtensions,
   splitExtensionField,
 } from '../forms/extend';
+import { buildSchemaDefaults } from '../forms/utils/buildInitialValues';
 import type { RenderableField } from '../forms/utils/getFieldsForOperation';
 import { refusalMessage } from '../forms/utils/refusalMessage';
 import { translateFieldLabel } from '../forms/utils/translateFieldLabel';
-import { buildSchemaDefaults } from '../forms/utils/buildInitialValues';
 import { childRowsKey, NEW_RECORD_ID, useFormStore } from '../stores';
 import type { ChildRefusedCells, ChildRowEdits, ChildRowsWriter, OpenRecordForm } from '../stores';
 import { getCrudServiceInstance } from '../useCrud';
 import { useCrudList } from '../useCrudList';
-import { useCallerOption } from './useCallerOption';
-import { useExtensionRows } from './useExtensionRows';
 
 /** Parent of the child rows: the child's reference field and the parent record id. */
 export interface ChildRowsParent {
@@ -189,6 +187,11 @@ export interface UseChildRowsReturn<T extends { id: string }> {
   extensionFields: RenderableField[];
 }
 
+/** No refused cells (stable reference). */
+const NO_REFUSED: ChildRefusedCells = {};
+/** No stored rows (stable reference). */
+const NO_ROWS: ChildRow[] = [];
+
 /**
  * The edit form the child rows of `parent` join: the latest `useEntityForm` (edit
  * mode) opened on that parent record, or `null`. The parent collection comes
@@ -203,17 +206,11 @@ export interface UseChildRowsReturn<T extends { id: string }> {
  * const joined = useJoinedForm(campaignProductEntity, { field: 'campaignId', value: campaign.id }) !== null;
  * ```
  */
-/** No refused cells (stable reference). */
-const NO_REFUSED: ChildRefusedCells = {};
-/** No stored rows (stable reference). */
-const NO_ROWS: ChildRow[] = [];
-
 export function useJoinedForm(
   entity: AnyEntity,
   parent: ChildRowsParent | undefined
 ): OpenRecordForm | null {
   const collection = parent ? parentCollectionOf(entity, parent.field) : null;
-  // A parent not created yet (`value: null`): the create form open on its collection.
   const recordId = parent ? (parent.value ?? NEW_RECORD_ID) : null;
   return useFormStore((state) => {
     if (collection === null || recordId === null) return null;
@@ -223,7 +220,6 @@ export function useJoinedForm(
         return form;
       }
     }
-    // A row of a joined child list (saved or added): its own rows join the same form.
     if (recordId === NEW_RECORD_ID) return null;
     for (const list of Object.values(state.childLists)) {
       if (list.collection === collection && list.rowIds.includes(recordId)) {
@@ -291,26 +287,22 @@ export function useChildRows(
   const target = useJoinedForm(entity, parent);
   const caller = useCallerOption(options.caller ?? target?.caller);
   const access = childRowsAccess(entity, caller);
-  // No parent: every record. A parent not created yet: nothing stored to list (rows added to its create form only).
   const parentId = parent ? parent.value : undefined;
   const hasRows = parentId !== null;
   const savedParent =
     parent && parent.value !== null
       ? { field: parent.field, value: parent.value }
       : undefined;
-  // The parent the rows belong to: the saved record, or the one the joined create
-  // form writes (NEW_RECORD_ID, replaced by the server's id when the rows are written).
   const rowsParent =
     savedParent ?? (parent && target ? { field: parent.field, value: NEW_RECORD_ID } : undefined);
 
   const signature = extensionsSignature(options.extend);
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- why: `extend` is usually an object literal; its signature identifies it
+   
   const extensions = useMemo(
     () => resolveExtensions(entity, options.extend, caller),
     [entity, signature, caller]
   );
 
-  // The app's own database errors (`publish_blocked`) on refused cells.
   const errorsNamespace = useAppConfig().crud?.errorsNamespace;
   const { t } = useTranslation([
     'crud',
@@ -319,7 +311,6 @@ export function useChildRows(
     ...(errorsNamespace ? [errorsNamespace] : []),
   ]);
 
-  // The parent is a row added to a joined list (local id): nothing stored yet.
   const parentAdded = useFormStore((state) =>
     parent?.value
       ? Object.values(state.childLists).some((rows) => rows.addedIds.includes(parent.value as string))
@@ -329,7 +320,6 @@ export function useChildRows(
     entity,
     enabled: hasRows && !parentAdded,
     pagination: 'client',
-    // Stored rows: a translated field's cell edits its default-language value
     translate: false,
     ...(parent && {
       queryOptions: {
@@ -339,7 +329,6 @@ export function useChildRows(
   });
   const listLoaded =
     hasRows && list.data !== null && !list.loading && !list.error;
-  // Nothing stored for a parent not written yet (created by the form, or an added row).
   const stored = hasRows && !parentAdded ? list.items : NO_ROWS;
   const extensionRows = useExtensionRows(
     extensions,
@@ -376,8 +365,6 @@ export function useChildRows(
     target.changed();
   };
 
-  // Saved rows with their extensions: nested under the key, and flat `key.field`
-  // values (what cells, edits and validation address).
   const extensionIds: Record<string, Record<string, string>> = {};
   const saved: ChildRow[] =
     extensions.length === 0
@@ -418,14 +405,11 @@ export function useChildRows(
           return nested;
         });
 
-  // The form validates and writes joined edits through this writer (it knows the
-  // extensions and their existing rows). Stable object, latest values via a ref.
   const context: ChildRowsContext = {
     entity,
     ...(rowsParent && { parent: rowsParent }),
     extensions,
     extensionIds,
-    // Edits are checked merged with their stored row (the resulting row).
     savedRows: new Map(saved.map((row) => [row.id, row])),
   };
 
@@ -458,8 +442,6 @@ export function useChildRows(
   };
   const invalid = messagesOf(childEditsErrors(context, edits, caller));
 
-  // Cells the last write refused, shown while their value is still the one sent.
-  // Joined: in FormStore, so every instance on these rows (the table, a page button) shows them.
   const sharedRefused = useFormStore((state) =>
     key === null ? undefined : state.childRefused[key]
   );
@@ -499,8 +481,6 @@ export function useChildRows(
         `useChildRows(${entity.name}): rows of a record being created need its server id (writer.write(edits, parentId)).`
       );
     }
-    // The parent's server id when it was written in the same Save (a create form's
-    // record, an added row of the list above): the rows are linked to it.
     const context =
       rowsOf && parentId && rowsOf.value !== parentId
         ? { ...current.context, parent: { field: rowsOf.field, value: parentId } }
@@ -512,8 +492,6 @@ export function useChildRows(
       (collection, ops, schemas) =>
         service.bulk(collection, ops, bulkSchemasOf(schemas), { showSuccessToast: false, showErrorToast: false })
     );
-    // The value each refused cell was sent with (an added row under its local id,
-    // a written row whose extension was refused under its server id).
     const sentValues = (rowId: string): Record<string, unknown> => {
       const row = submitted.added.find((candidate) => candidate.id === rowId);
       return row
@@ -554,8 +532,6 @@ export function useChildRows(
     if (key === null) return;
     const store = useFormStore.getState();
     store.setChildWriter(key, writer);
-    // Edits read back from the form's draft: validated here, where the entity,
-    // the parent and the extensions are known.
     const raw = store.childDrafts[key];
     if (raw === undefined) return;
     store.setChildDraft(key, null);
@@ -563,12 +539,10 @@ export function useChildRows(
       const restored = parseChildEdits(latest.current.context, raw, latest.current.caller);
       store.setChildEdits(key, hasChildEdits(restored) ? restored : null);
     } catch (error) {
-      // Not this page's shape (older version, edited storage): keep the saved rows.
       console.warn(`[useChildRows] ${entity.collection}: draft rows rejected`, error);
     }
   }, [key, writer, entity.collection]);
 
-  // Its rows, for the lists of their own child rows (they join the same form).
   const rowIds = items.map((row) => row.id).join('\u0000');
   const addedIds = edits.added.map((row) => row.id).join('\u0000');
   const formKey = target?.formKey ?? null;
@@ -583,15 +557,12 @@ export function useChildRows(
     return () => useFormStore.getState().setChildList(key, null);
   }, [key, formKey, entity.collection, rowIds, addedIds]);
 
-  // Settle edits against the saved rows once loaded, and after every refetch
-  // (a partly failed write leaves only what was not written). Not while a write
-  // is in flight: its optimistic cache would look written before the server answers.
   const loaded = listLoaded && !extensionsLoading;
   const submitting = target ? target.submitting : saving;
   useEffect(() => {
     if (!loaded || submitting) return;
     write((current) => reconcileChildEdits(current, saved));
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- why: `write` / `saved` are rebuilt each render; their sources are listed
+     
   }, [loaded, submitting, stored, extensionRows, key, target]);
 
   const requireParent = (): void => {
@@ -674,8 +645,6 @@ export function useChildRows(
     write((current) => removeChildRows(current, ids));
   };
 
-  // CRUD rule 3: a saved row gets `{ status: 'deleted' }` on Save (no other field is
-  // validated); an added row is dropped.
   const remove = (ids: readonly string[]) => {
     const addedIds = new Set(edits.added.map((row) => row.id));
     const saved = ids.filter((id) => !addedIds.has(id));
@@ -707,7 +676,6 @@ export function useChildRows(
       );
     }
     requireParent();
-    // Exactly what this save sends: rows with invalid cells stay (the cells show why).
     const skip = new Set(Object.keys(invalid));
     const submitted: ChildRowEdits = {
       changes: Object.fromEntries(Object.entries(local.changes).filter(([id]) => !skip.has(id))),
@@ -732,7 +700,6 @@ export function useChildRows(
         setSaving(false);
       }
     }
-    // One message per save.
     const reasons = [
       ...(refused > 0 ? [t('crud:messages.bulkPartialError', { count: refused })] : []),
       ...(skip.size > 0 ? [t('crud:childRows.invalidRows', { count: skip.size })] : []),

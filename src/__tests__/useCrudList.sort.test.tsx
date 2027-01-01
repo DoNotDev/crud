@@ -1,5 +1,3 @@
-// packages/features/crud/src/__tests__/useCrudList.sort.test.tsx
-
 /**
  * @fileoverview Lists apply the sort picked in the filters bar
  * @description `useCrudList` / `useCrudCardList` order `processed` by the visitor's

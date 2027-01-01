@@ -1,12 +1,12 @@
 'use client';
-// packages/features/crud/src/components/form/fields/MapFieldComponent.tsx
 
 /**
  * @fileoverview MapFieldComponent
  * @description Input of a `map` field (a JSON object: keys to values, nested values included) as
- * JSON text. The text is the editor's own: a keystroke that leaves invalid JSON (or JSON that is
- * not an object) keeps the text and says so, and the form keeps the last valid object; valid
- * JSON updates the form at once.
+ * JSON text. While someone types, the text stays as typed: a keystroke that leaves invalid JSON
+ * (or JSON that is not an object) keeps the text and says so, and the form keeps the last valid
+ * object; valid JSON updates the form at once. A value set elsewhere (record loaded, form reset)
+ * replaces the text.
  *
  * @version 0.2.0
  * @since 0.0.1
@@ -14,7 +14,7 @@
  */
 
 import { useState } from 'react';
-import type { ChangeEvent, ComponentType } from 'react';
+import type { ComponentType } from 'react';
 
 import { useTranslation } from '@donotdev/core';
 
@@ -24,13 +24,9 @@ export interface MapFieldComponentProps {
   /** Field label */
   label: string;
   /** Map data as an object */
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: exported signature; narrowing it is a breaking change for importers (deferred to a major, any-audit 2026-11-11)
-  value?: Record<string, any>;
-  /** Change handler - accepts both event and direct value */
-  onChange: (
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: exported signature; narrowing it is a breaking change for importers (deferred to a major, any-audit 2026-11-11)
-    value: Record<string, any> | ChangeEvent<HTMLInputElement>
-  ) => void;
+  value?: Record<string, unknown>;
+  /** Called with the object of each valid JSON text */
+  onChange: (value: Record<string, unknown>) => void;
   /** Validation error (translated): shown in place of `helperText` (FieldMessage) */
   error?: string;
   /** Helper text under the field while there is no error */
@@ -63,7 +59,15 @@ const MapFieldComponent: ComponentType<MapFieldComponentProps> = ({
   required,
 }) => {
   const { t } = useTranslation('crud');
-  const [text, setText] = useState(() => JSON.stringify(value, null, 2));
+  // why: the draft holds while the value is the one it was typed against or reported
+  const [draft, setDraft] = useState<{ text: string; value: string } | null>(
+    null
+  );
+  const current = JSON.stringify(value);
+  const text =
+    draft && draft.value === current
+      ? draft.text
+      : JSON.stringify(value, null, 2);
   const invalid = parseObject(text) === null;
 
   return (
@@ -75,8 +79,12 @@ const MapFieldComponent: ComponentType<MapFieldComponentProps> = ({
       helperText={helperText}
       error={error ?? (invalid ? t('form.invalidJson') : undefined)}
       onChange={(event) => {
-        setText(event.target.value);
-        const parsed = parseObject(event.target.value);
+        const typed = event.target.value;
+        const parsed = parseObject(typed);
+        setDraft({
+          text: typed,
+          value: parsed ? JSON.stringify(parsed) : current,
+        });
         if (parsed) onChange(parsed);
       }}
     />

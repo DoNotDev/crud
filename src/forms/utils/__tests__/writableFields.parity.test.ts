@@ -6,13 +6,13 @@
  * Technical role-gated fields are written on edit only; create-only fields on create only.
  */
 
+import { writableModesEntity as scoped } from '@dndev/test-entities';
 import { describe, it, expect, expectTypeOf } from 'vitest';
 
 import type { FormValues } from '@donotdev/core';
 
-import { writableFields } from '../writableFields';
-import { writableModesEntity as scoped } from '@dndev/test-entities';
 import { callerAs } from '../../../__tests__/fixtures/callers';
+import { writableFields } from '../writableFields';
 
 
 /** Keys of every member of a union */

@@ -1,5 +1,3 @@
-// packages/features/crud/src/CrudService.bulkCache.ts
-
 /**
  * @fileoverview Local state of one `bulk()`: optimistic apply, confirm, revert
  * @description The CrudStore overlay and TanStack caches of one bulk call, split
@@ -104,7 +102,6 @@ function insertedRow<T extends Record<string, unknown>>(
   id: string
 ): T {
   const data = inserts[index];
-  // Insert payloads and cache-log entries are built one-to-one from `ops.inserts`.
   if (data === undefined) throw new Error('Bulk insert payload missing');
   return { ...data, id } as unknown as T;
 }
@@ -160,19 +157,14 @@ export function createBulkCache<T extends Record<string, unknown>>(
 ): BulkCache {
   const { inserts, updates, deletes, previous, writtenInserts, writtenUpdates } = input;
   const cacheLog: BulkCacheLog<T> = { inserts: [], updates: [], deletes: [] };
-  // Pre-mint temp ids for inserts (parallel array — server returns real ids).
   const insertTempIds = inserts.map(() => `temp_${generateUUID()}`);
   const settledInserts = new Set<string>();
   const settledUpdates = new Set<string>();
   const settledDeletes = new Set<string>();
-  // Write schema of each updated id (its PII fields), the last update of an id winning.
   const updateSchemaOf = new Map(
     input.updateSchemas.map((schema, index) => [updates[index]!.id, schema])
   );
 
-  // The row a confirmed insert caches (its `success`-th acknowledged insert): the stored
-  // row when the backend returned it (`insertedRows`, PII decrypted as a read), else the
-  // values written plus the server id.
   const insertCacheRow = (acknowledged: BulkResult, index: number, success: number, id: string): T => {
     const stored = acknowledged.insertedRows?.[success];
     return stored
@@ -180,23 +172,21 @@ export function createBulkCache<T extends Record<string, unknown>>(
       : insertedRow<T>(writtenInserts, index, id);
   };
 
-  // Undo one optimistic op (a row the adapter did not write, or the whole batch on throw).
   const revertInsert = (tempId: string) => {
-    try { updateGetCache(self, collection, tempId, null, CRUD_OPERATION.DELETE); } catch { /* continue cleanup */ }
-    try { self.store?.getState().rejectOptimistic(collection, tempId); } catch { /* continue cleanup */ }
+    try { updateGetCache(self, collection, tempId, null, CRUD_OPERATION.DELETE); } catch {  }
+    try { self.store?.getState().rejectOptimistic(collection, tempId); } catch {  }
   };
   const revertUpdate = (id: string, prev: T | null) => {
-    try { if (prev) updateGetCache(self, collection, id, prev, CRUD_OPERATION.SET); } catch { /* continue cleanup */ }
-    try { self.store?.getState().rejectUpdate(collection, id); } catch { /* continue cleanup */ }
+    try { if (prev) updateGetCache(self, collection, id, prev, CRUD_OPERATION.SET); } catch {  }
+    try { self.store?.getState().rejectUpdate(collection, id); } catch {  }
   };
   const revertDelete = (id: string, prev: T | null) => {
-    try { if (prev) updateGetCache(self, collection, id, prev, CRUD_OPERATION.SET); } catch { /* continue cleanup */ }
-    try { self.store?.getState().rejectDelete(collection, id); } catch { /* continue cleanup */ }
+    try { if (prev) updateGetCache(self, collection, id, prev, CRUD_OPERATION.SET); } catch {  }
+    try { self.store?.getState().rejectDelete(collection, id); } catch {  }
   };
 
   return {
     apply() {
-      // Inserts — store overlay only; the confirmed row goes into the queries (confirm).
       inserts.forEach((row, i) => {
         const tempId = insertTempIds[i]!;
         const tempItem = { ...(row as object), id: tempId } as unknown as T;
@@ -204,7 +194,6 @@ export function createBulkCache<T extends Record<string, unknown>>(
         if (self.store) self.store.getState().addOptimistic(collection, tempId, tempItem);
       });
 
-      // Updates — optimistic store + document cache with merged patch.
       const stagedUpdates = new Map<string, T>();
       updates.forEach(({ id, patch }, index) => {
         const prev = previous.get(id) ?? null;
@@ -221,7 +210,6 @@ export function createBulkCache<T extends Record<string, unknown>>(
         if (prev) updateGetCache(self, collection, id, merged, CRUD_OPERATION.UPDATE);
       });
 
-      // Deletes — optimistic store + document cache.
       [...new Set(deletes)].forEach((id) => {
         const prev = previous.get(id) ?? null;
         cacheLog.deletes.push({ id, prev });
@@ -243,7 +231,6 @@ export function createBulkCache<T extends Record<string, unknown>>(
         result.failed.filter((f) => f.op === 'delete').map((f) => f.id)
       );
 
-      // insertedIds lists the inserts that succeeded, in input order
       const successfulInsertRows = new Map<string, T>();
       let nextInserted = 0;
       insertTempIds.forEach((tempId, i) => {
@@ -254,9 +241,7 @@ export function createBulkCache<T extends Record<string, unknown>>(
         }
         const success = nextInserted++;
         const realId = result.insertedIds[success];
-        // Request-aware validation proved this ordered success exists.
         if (realId === undefined) throw new Error('Validated bulk insert ID missing');
-        // The temporary id becomes the server id in every cached query.
         const row = insertCacheRow(result, i, success, realId);
         successfulInsertRows.set(realId, row);
         updateListCaches(self, collection, tempId, null, CRUD_OPERATION.DELETE);
@@ -269,7 +254,6 @@ export function createBulkCache<T extends Record<string, unknown>>(
         settledInserts.add(tempId);
       });
 
-      // Stored rows of the updates (`updatedRows`, aligned with `updatedIds`) when returned.
       const storedUpdates = new Map(
         result.updatedIds.map((id, index) => [id, result.updatedRows?.[index]])
       );
@@ -278,7 +262,6 @@ export function createBulkCache<T extends Record<string, unknown>>(
         else {
           const stored = storedUpdates.get(id);
           if (stored) {
-            // The whole row as stored replaces the cached copies.
             const row = decryptPiiRow(self, updateSchemaOf.get(id), stored);
             updateListCaches(self, collection, id, row, CRUD_OPERATION.SET);
           } else {
@@ -291,12 +274,10 @@ export function createBulkCache<T extends Record<string, unknown>>(
 
       for (const { id, prev } of cacheLog.deletes) {
         if (failedDeletes.has(id)) {
-          // A prior successful insert for this ID is the actual final row, not
-          // the pre-write snapshot captured before the insert.
           const insertedRow = successfulInsertRows.get(id);
           if (insertedRow) {
-            try { updateGetCache(self, collection, id, insertedRow, CRUD_OPERATION.SET); } catch { /* recovery/refetch below */ }
-            try { self.store?.getState().rejectDelete(collection, id); } catch { /* continue */ }
+            try { updateGetCache(self, collection, id, insertedRow, CRUD_OPERATION.SET); } catch {  }
+            try { self.store?.getState().rejectDelete(collection, id); } catch {  }
           } else revertDelete(id, prev);
         }
         else {
@@ -308,7 +289,6 @@ export function createBulkCache<T extends Record<string, unknown>>(
     },
 
     settleInterrupted(result) {
-      // Settle every remaining entry independently according to the acknowledged outcome.
       const failedInsertIndexes = new Set(result.failed.filter((f) => f.op === 'insert').map((f) => f.index));
       const failedUpdateIds = new Set(result.failed.filter((f) => f.op === 'update').map((f) => f.id));
       const failedDeleteIds = new Set(result.failed.filter((f) => f.op === 'delete').map((f) => f.id));
@@ -320,19 +300,16 @@ export function createBulkCache<T extends Record<string, unknown>>(
         try {
           if (failed) self.store?.getState().rejectOptimistic(collection, tempId);
           else self.store?.getState().confirmOptimistic(collection, tempId, realId!, inserts[index]);
-        } catch { /* continue settling remaining entries */ }
+        } catch {  }
       });
       for (const { id } of cacheLog.updates) {
         if (settledUpdates.has(id)) continue;
-        try { if (failedUpdateIds.has(id)) self.store?.getState().rejectUpdate(collection, id); else self.store?.getState().confirmUpdate(collection, id); } catch { /* continue */ }
+        try { if (failedUpdateIds.has(id)) self.store?.getState().rejectUpdate(collection, id); else self.store?.getState().confirmUpdate(collection, id); } catch {  }
       }
       for (const { id } of cacheLog.deletes) {
         if (settledDeletes.has(id)) continue;
-        try { if (failedDeleteIds.has(id)) self.store?.getState().rejectDelete(collection, id); else self.store?.getState().confirmDelete(collection, id); } catch { /* continue */ }
+        try { if (failedDeleteIds.has(id)) self.store?.getState().rejectDelete(collection, id); else self.store?.getState().confirmDelete(collection, id); } catch {  }
       }
-      // Re-apply the acknowledged final detail state after an interrupted
-      // confirmation. The queries may be partly patched: the caller's refetch
-      // settles them.
       const successfulInsertRows = new Map<string, T>();
       let insertSuccess = 0;
       cacheLog.inserts.forEach(({ tempId }, index) => {
@@ -340,36 +317,34 @@ export function createBulkCache<T extends Record<string, unknown>>(
         const success = insertSuccess++;
         const id = result.insertedIds[success];
         if (id !== undefined) successfulInsertRows.set(id, insertCacheRow(result, index, success, id));
-        try { updateGetCache(self, collection, tempId, null, CRUD_OPERATION.DELETE); } catch { /* continue */ }
+        try { updateGetCache(self, collection, tempId, null, CRUD_OPERATION.DELETE); } catch {  }
       });
       for (const { id, prev } of cacheLog.updates) {
-        if (failedUpdateIds.has(id)) try { if (prev) updateGetCache(self, collection, id, prev, CRUD_OPERATION.SET); } catch { /* continue */ }
+        if (failedUpdateIds.has(id)) try { if (prev) updateGetCache(self, collection, id, prev, CRUD_OPERATION.SET); } catch {  }
       }
       for (const { id, prev } of cacheLog.deletes) {
         try {
           if (!failedDeleteIds.has(id)) updateGetCache(self, collection, id, null, CRUD_OPERATION.DELETE);
           else if (successfulInsertRows.has(id)) updateGetCache(self, collection, id, successfulInsertRows.get(id)!, CRUD_OPERATION.SET);
           else if (prev) updateGetCache(self, collection, id, prev, CRUD_OPERATION.SET);
-        } catch { /* continue settling details */ }
+        } catch {  }
       }
       for (const [id, row] of successfulInsertRows) {
         if (!cacheLog.deletes.some((entry) => entry.id === id && !failedDeleteIds.has(id))) {
-          try { updateGetCache(self, collection, id, row, CRUD_OPERATION.SET); } catch { /* continue settling details */ }
+          try { updateGetCache(self, collection, id, row, CRUD_OPERATION.SET); } catch {  }
         }
       }
     },
 
     revert() {
-      // Undo local optimistic state, not database writes. Reverse order
-      // (deletes → updates → inserts) matches the single-row rollback flows.
       for (const { id, prev } of [...cacheLog.deletes].reverse()) {
-        try { revertDelete(id, prev); } catch { /* continue rolling back all operations */ }
+        try { revertDelete(id, prev); } catch {  }
       }
       for (const { id, prev } of [...cacheLog.updates].reverse()) {
-        try { revertUpdate(id, prev); } catch { /* continue rolling back all operations */ }
+        try { revertUpdate(id, prev); } catch {  }
       }
       for (const { tempId } of [...cacheLog.inserts].reverse()) {
-        try { revertInsert(tempId); } catch { /* continue rolling back all operations */ }
+        try { revertInsert(tempId); } catch {  }
       }
     },
   };

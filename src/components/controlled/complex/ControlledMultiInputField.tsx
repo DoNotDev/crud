@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/components/controlled/complex/ControlledMultiInputField.tsx
 
 import type { ReactElement } from 'react';
 import { Controller } from 'react-hook-form';
@@ -35,8 +34,6 @@ export function ControlledMultiInputField(
           if (Array.isArray(value)) {
             field.onChange(value);
           } else {
-            // Event - parse JSON
-
             try {
               const parsed = JSON.parse(value.target.value);
 

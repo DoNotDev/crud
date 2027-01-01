@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/form/fields/GdprConsentFieldComponent.tsx
-
 /**
  * @fileoverview GDPR Consent Field Component
  * @description Renders a GDPR-compliant consent checkbox with automatic label generation including links to privacy policy and terms.
@@ -11,7 +9,12 @@
  */
 
 import { useId, useState } from 'react';
-import type { ChangeEvent, ComponentType, MouseEvent } from 'react';
+import type {
+  ChangeEvent,
+  ComponentType,
+  CSSProperties,
+  MouseEvent,
+} from 'react';
 
 import {
   Checkbox,
@@ -25,6 +28,34 @@ import {
 import { useTranslation } from '@donotdev/core';
 
 import { InlineFieldRow } from './internal/InlineFieldRow';
+
+type LegalDocument = 'privacy' | 'terms';
+
+const LABEL_STYLE: CSSProperties = { cursor: 'pointer' };
+
+const TEXT_STYLE: CSSProperties = { fontSize: 'var(--font-size-input)' };
+
+const LINK_STYLE: CSSProperties = {
+  textDecoration: 'underline',
+  cursor: 'pointer',
+};
+
+const SHEET_STYLE: CSSProperties = {
+  width: '100%',
+  height: '90%',
+  maxHeight: '90dvh',
+  display: 'flex',
+  flexDirection: 'column',
+  overflow: 'hidden',
+};
+
+const FRAME_STYLE: CSSProperties = {
+  width: '100%',
+  height: '100%',
+  border: 'none',
+  flex: 1,
+  minHeight: 0,
+};
 
 export interface GdprConsentFieldComponentProps {
   /** Whether the checkbox is checked */
@@ -66,8 +97,7 @@ const GdprConsentFieldComponent: ComponentType<
 }) => {
   const id = useId();
   const { t } = useTranslation('crud');
-  const [privacyOpen, setPrivacyOpen] = useState(false);
-  const [termsOpen, setTermsOpen] = useState(false);
+  const [openDocument, setOpenDocument] = useState<LegalDocument | null>(null);
 
   const handleChange = (checked: boolean) => {
     if (onChange) {
@@ -78,11 +108,9 @@ const GdprConsentFieldComponent: ComponentType<
   };
 
   const handleLabelClick = (e: MouseEvent<HTMLLabelElement>) => {
-    // Don't toggle if clicking on links
     if ((e.target as HTMLElement).tagName === 'A') {
       return;
     }
-    // Toggle checkbox when clicking label (but not on the checkbox itself to avoid double-toggle)
     if ((e.target as HTMLElement).closest('[data-type="checkbox"]')) {
       return;
     }
@@ -91,20 +119,20 @@ const GdprConsentFieldComponent: ComponentType<
 
   const handleLinkClick = (
     e: MouseEvent<HTMLAnchorElement>,
-    type: 'privacy' | 'terms'
+    type: LegalDocument
   ) => {
     e.preventDefault();
-    if (type === 'privacy') {
-      setPrivacyOpen(true);
-    } else {
-      setTermsOpen(true);
-    }
+    setOpenDocument(type);
   };
 
   const consentText = t('gdprConsent.consent');
   const privacyPolicyText = t('gdprConsent.privacyPolicy');
   const termsText = t('gdprConsent.terms');
   const andText = t('gdprConsent.and');
+  const legalDocuments = [
+    { type: 'privacy', path: privacyPolicyPath, title: privacyPolicyText },
+    { type: 'terms', path: termsPath, title: termsText },
+  ] as const;
 
   return (
     <>
@@ -123,14 +151,14 @@ const GdprConsentFieldComponent: ComponentType<
             required={required}
             plain
             onClick={handleLabelClick}
-            style={{ cursor: 'pointer' }}
+            style={LABEL_STYLE}
           >
-            <Text level="body" style={{ fontSize: 'var(--font-size-input)' }}>
+            <Text level="body" style={TEXT_STYLE}>
               {consentText}{' '}
               <a
                 href={privacyPolicyPath}
                 onClick={(e) => handleLinkClick(e, 'privacy')}
-                style={{ textDecoration: 'underline', cursor: 'pointer' }}
+                style={LINK_STYLE}
               >
                 {privacyPolicyText}
               </a>
@@ -138,7 +166,7 @@ const GdprConsentFieldComponent: ComponentType<
               <a
                 href={termsPath}
                 onClick={(e) => handleLinkClick(e, 'terms')}
-                style={{ textDecoration: 'underline', cursor: 'pointer' }}
+                style={LINK_STYLE}
               >
                 {termsText}
               </a>{' '}
@@ -152,58 +180,18 @@ const GdprConsentFieldComponent: ComponentType<
           helperText={helperText}
         />
       </Stack>
-      <Sheet
-        open={privacyOpen}
-        onOpenChange={setPrivacyOpen}
-        side="bottom"
-        title={privacyPolicyText}
-        style={{
-          width: '100%',
-          height: '90%',
-          maxHeight: '90dvh',
-          display: 'flex',
-          flexDirection: 'column',
-          overflow: 'hidden',
-        }}
-      >
-        <iframe
-          src={privacyPolicyPath}
-          style={{
-            width: '100%',
-            height: '100%',
-            border: 'none',
-            flex: 1,
-            minHeight: 0,
-          }}
-          title={privacyPolicyText}
-        />
-      </Sheet>
-      <Sheet
-        open={termsOpen}
-        onOpenChange={setTermsOpen}
-        side="bottom"
-        title={termsText}
-        style={{
-          width: '100%',
-          height: '90%',
-          maxHeight: '90dvh',
-          display: 'flex',
-          flexDirection: 'column',
-          overflow: 'hidden',
-        }}
-      >
-        <iframe
-          src={termsPath}
-          style={{
-            width: '100%',
-            height: '100%',
-            border: 'none',
-            flex: 1,
-            minHeight: 0,
-          }}
-          title={termsText}
-        />
-      </Sheet>
+      {legalDocuments.map(({ type, path, title }) => (
+        <Sheet
+          key={type}
+          open={openDocument === type}
+          onOpenChange={(open) => setOpenDocument(open ? type : null)}
+          side="bottom"
+          title={title}
+          style={SHEET_STYLE}
+        >
+          <iframe src={path} style={FRAME_STYLE} title={title} />
+        </Sheet>
+      ))}
     </>
   );
 };

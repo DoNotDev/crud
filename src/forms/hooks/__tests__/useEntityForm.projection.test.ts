@@ -1,5 +1,3 @@
-// packages/features/crud/src/forms/hooks/__tests__/useEntityForm.projection.test.ts
-
 /**
  * @fileoverview Regression: form state is the projection onto the written fields (design 3.4 / 3.6).
  *
@@ -11,14 +9,14 @@
  *   the stored row the edit started from (`form.record`) is now saved with the draft.
  */
 
+import { editableModesEntity as entity, requiredTitleEntity as strict } from '@dndev/test-entities';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { editableModesEntity as entity, requiredTitleEntity as strict } from '@dndev/test-entities';
 
+import { callerAs } from '../../../__tests__/fixtures/callers';
 import { useFormStore } from '../../../stores';
 import { useEntityForm } from '../useEntityForm';
-import { callerAs } from '../../../__tests__/fixtures/callers';
 
 const { service } = vi.hoisted(() => ({
   service: {
@@ -118,8 +116,6 @@ describe('useEntityForm projection', () => {
       expect(saved?.data).not.toHaveProperty('code');
       expect(saved?.extras).toMatchObject({ '@record': { revision: 7 } });
       first.unmount();
-      // The stored row moved on (revision 8): form.record is the current stored row;
-      // the restored draft keeps its base version only as the draft's base (conflict check).
       const second = mount({ ...record, revision: 8 });
       expect(second.result.current.getValues('title' as never)).toBe('Edited');
       expect(second.result.current.record).toMatchObject({ revision: 8 });
@@ -139,10 +135,7 @@ describe('useEntityForm projection', () => {
     expect(result.current.getValues('title' as never)).toBe('Draft');
   });
 
-  // One status rule: a status the viewer may not edit is not in form state; the
-  // stored status decides the schema (a stored draft keeps the draft rules).
   it('validates an edit of a stored draft with the draft rules when status is not in form state', async () => {
-    // Emptying the required title: allowed on a draft, rejected on an update (CRUD rules 2, 5).
     const submit = async (status: string) => {
       const { result } = renderHook(() => useEntityForm(strict, {
         caller: callerAs('user'), operation: 'edit', defaultValues: { id: 's1', title: 'T', status }, successPath: null,
@@ -157,8 +150,6 @@ describe('useEntityForm projection', () => {
     expect(await submit('available')).toBe(0);
   });
 
-  // A caller's create status (`defaultValues.status: 'draft'`) is the caller's choice:
-  // the default writer inserts it even when the viewer may not edit status.
   it('default writer inserts the caller create status the viewer may not edit', async () => {
     const { result } = renderHook(() => useEntityForm(entity, {
       caller: callerAs('user'), operation: 'create', defaultValues: { title: 'New', status: 'draft' }, successPath: null,

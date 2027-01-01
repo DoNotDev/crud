@@ -1,5 +1,3 @@
-// packages/features/crud/src/utils/mergeWithOptimistic.ts
-
 /**
  * @fileoverview Optimistic merge utility
  * @description Merges TanStack Query results with optimistic operations from store
@@ -34,14 +32,11 @@ export function mergeWithOptimistic<T extends WithId>(
   const result: T[] = [];
   const seenIds = new Set<string>();
 
-  // Process query data
   for (const item of queryData) {
     const op = optimistic[item.id];
 
-    // Skip deleted items
     if (op?.operation === CRUD_OPERATION.DELETE) continue;
 
-    // Apply optimistic update if exists (use optimisticData from metadata)
     if (op?.operation === CRUD_OPERATION.UPDATE && op.optimisticData) {
       result.push(op.optimisticData as T);
     } else {
@@ -50,7 +45,6 @@ export function mergeWithOptimistic<T extends WithId>(
     seenIds.add(item.id);
   }
 
-  // Append optimistic adds (items not in query results)
   for (const [id, meta] of Object.entries(optimistic)) {
     if (
       meta.operation === CRUD_OPERATION.ADD &&

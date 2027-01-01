@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/components/controlled/types.ts
 
 import type {
   Control,
@@ -85,8 +84,6 @@ export function convertValidationRules(validation: any): RegisterOptions {
   if (!validation) return {};
 
   const result: RegisterOptions = {};
-
-  // Copy only react-hook-form compatible properties
 
   if (validation.required !== undefined) result.required = validation.required;
 

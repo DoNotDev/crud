@@ -1,5 +1,3 @@
-// packages/features/crud/src/__tests__/useCrudDoc.test.tsx
-
 /**
  * @fileoverview useCrudDoc — reactivity to the CRUD cache
  * @description A displayed document must follow every write to its cache key
@@ -13,17 +11,14 @@
  * @author AMBROISE PARK Consulting
  */
 
+import { carEntity } from '@dndev/test-entities';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { Suspense } from 'react';
 import type { ReactNode } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-import { carEntity } from '@dndev/test-entities';
 
-// -----------------------------------------------------------------------------
-// Hoisted state — fake backend, fake service, minimal CrudStore.
-// -----------------------------------------------------------------------------
 
 const { db, readSpy, fakeService, store, env } = vi.hoisted(() => {
   const db = new Map<string, Record<string, unknown>>();
@@ -52,7 +47,6 @@ const { db, readSpy, fakeService, store, env } = vi.hoisted(() => {
     },
   };
 
-  // Test-controlled environment: render side, feature status, entity scope.
   const env = {
     client: true,
     status: 'ready',
@@ -72,7 +66,6 @@ vi.mock('@donotdev/core', async () => {
   );
   const routeMatch = await import('../../../../core/utils/src/common/routeMatch');
   return {
-    // Route manifest: the record page of cars, a static route beside it, brand pages
     getDndevConfig: () => ({
       routes: {
         mapping: [
@@ -123,9 +116,6 @@ vi.mock('../CrudStore', async () => {
   };
 });
 
-// -----------------------------------------------------------------------------
-// Subject — imported after mocks register.
-// -----------------------------------------------------------------------------
 
 import { updateListCaches } from '../CrudService.cache';
 import { CRUD_OPERATION } from '../types';
@@ -300,19 +290,16 @@ describe('useCrudDoc', () => {
   });
 
   it('Vite: REGRESSION: a secondary read on a valid page never marks it noindex', async () => {
-    // Record page of car c1; the page also reads a document the URL does not name
     visit('/voitures/c1');
     const secondary = renderDoc('nope');
     await waitFor(() => expect(secondary.result.current.notFound).toBe(true));
     expect(robots()).toEqual([]);
 
-    // A route of another entity holding the same value
     visit('/marques/nope');
     const otherEntity = renderDoc('nope');
     await waitFor(() => expect(otherEntity.result.current.notFound).toBe(true));
     expect(robots()).toEqual([]);
 
-    // A static route beside the record route (the router renders it)
     visit('/voitures/nouveau');
     const staticRoute = renderDoc('nouveau');
     await waitFor(() => expect(staticRoute.result.current.notFound).toBe(true));
@@ -436,7 +423,6 @@ describe('useCrudDoc', () => {
     });
     expect(result.current.data).toBeNull();
 
-    // Server refused: the flag is dropped, the cache was never touched.
     act(() => {
       store.set({ collections: { cars: { optimistic: {} } } });
     });
@@ -508,7 +494,6 @@ describe('useCrudDoc', () => {
         wrapper: suspenseWrapper,
       });
 
-      // Rendered without suspending; the browser loads it
       expect(result.current.loading).toBe(true);
       expect(fetchSpy).not.toHaveBeenCalled();
     });
@@ -516,8 +501,6 @@ describe('useCrudDoc', () => {
 });
 
 describe('useCrudDoc translated fields', () => {
-  // `model` is translated (i18n: true); passed as options.entity like the reference resolver does.
-
   function renderTranslated(options?: { translate?: boolean }) {
     return renderHook(
       () => useCrudDoc<Car>('cars', 'c3', { entity: carEntity, ...options }),

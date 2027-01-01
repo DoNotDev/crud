@@ -1,5 +1,3 @@
-// packages/features/crud/src/hooks/useGuestRead.ts
-
 /**
  * @fileoverview useGuestRead - The list query a signed-out visitor sends
  * @description The `asGuest` option of `useCrudList` / `useCrudCardList`: the entity's

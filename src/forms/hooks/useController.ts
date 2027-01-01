@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/forms/hooks/useController.ts
 
 /**
  * @fileoverview useController Hook Wrapper
@@ -13,7 +12,7 @@
 
 import { useController as useControllerRHF } from 'react-hook-form';
 import type {
-  Control,
+  
   FieldPath,
   FieldValues,
   UseControllerProps,
@@ -54,7 +53,6 @@ export function useController<
   return useControllerRHF<TFieldValues, TName>(props);
 }
 
-// Re-export types for convenience
 export type {
   UseControllerProps,
   UseControllerReturn,

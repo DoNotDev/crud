@@ -1,5 +1,3 @@
-// packages/features/crud/src/forms/index.ts
-
 /**
  * @fileoverview Form building blocks for custom forms
  * @description Exposes low-level form utilities from @donotdev/crud for building custom forms.
@@ -32,7 +30,6 @@
  * @author AMBROISE PARK Consulting
  */
 
-// Hooks
 export { useEntityForm } from './hooks/useEntityForm';
 export { FormNavigationProvider, useFormNavigation } from './FormNavigation';
 export { useFormDraftState } from './hooks/useFormDraftState';
@@ -51,7 +48,6 @@ export type {
   ControllerFieldState,
 } from './hooks/useController';
 
-// Utilities
 export {
   EMPTY_VALUE,
   fromInputValue,
@@ -62,9 +58,7 @@ export {
   translateLabel,
 } from './utils';
 
-// Types
 export type {
-  // Utility types
   RenderableField,
   GetFieldsForOperationOptions,
   EntityFieldsInput,
@@ -74,7 +68,6 @@ export type {
 } from './utils';
 
 export type {
-  // Form types
   InferEntityData,
   InferEntityCreate,
   InferEntityInput,
@@ -86,7 +79,6 @@ export type {
   EntityFormState,
   EntityFormSubmitOptions,
   EntityFieldReturn,
-  // Re-exported core types
   Entity,
   EntityField,
   FieldType,

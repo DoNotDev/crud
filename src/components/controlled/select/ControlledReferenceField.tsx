@@ -1,14 +1,17 @@
 'use client';
-// packages/features/crud/src/components/controlled/select/ControlledReferenceField.tsx
 
 import { useMemo } from 'react';
 import type { ReactElement } from 'react';
-import { Controller } from 'react-hook-form';
+import { Controller, useWatch } from 'react-hook-form';
 
 import { fromInputValue } from '../../../forms/utils';
+import { useCrudDoc } from '../../../useCrudDoc';
 import { useCrudList } from '../../../useCrudList';
+import {
+  REFERENCE_LIST_OPTIONS,
+  resolveReferenceEntity,
+} from '../../../utils/referenceEntity';
 import { buildReferenceLabel } from '../../../utils/referenceLabel';
-import { resolveReferenceEntity } from '../../../utils/referenceEntity';
 import ReferenceFieldComponent from '../../form/fields/ReferenceFieldComponent';
 import { fieldInfo, fieldSpecificOf } from '../fieldOptions';
 import { convertValidationRules, type ControlledFieldProps } from '../types';
@@ -17,7 +20,8 @@ import { convertValidationRules, type ControlledFieldProps } from '../types';
  * ControlledReferenceField — Controlled component for `type: 'reference'` fields.
  *
  * Reads `validation.reference` to determine the collection, auto-fetches items
- * via `useCrudList`, and renders the existing `ReferenceFieldComponent` (Combobox).
+ * via `useCrudList`, and renders the existing `ReferenceFieldComponent` (Combobox). The
+ * choices are what one read holds; a stored reference outside them is read on its own.
  */
 export function ControlledReferenceField(
   props: ControlledFieldProps
@@ -30,26 +34,59 @@ export function ControlledReferenceField(
 
   const fieldSpecific = fieldSpecificOf<'reference'>(fieldConfig);
 
-  // Fetch referenced collection with its entity (registered by defineEntity)
   const referencedEntity = collectionName
     ? resolveReferenceEntity(collectionName, name)
     : undefined;
   const { items, loading } = useCrudList<{ id: string }>(
     referencedEntity ? referencedEntity.collection : '__disabled__',
+    {
+      ...REFERENCE_LIST_OPTIONS,
+      enabled: !!referencedEntity,
+      entity: referencedEntity,
+    }
+  );
+
+  const value: unknown = useWatch({ control, name });
+  const unlisted =
+    !loading &&
+    typeof value === 'string' &&
+    value !== '' &&
+    !items.some((item) => item.id === value)
+      ? value
+      : null;
+  const { data: stored, loading: storedLoading } = useCrudDoc<{ id: string }>(
+    referencedEntity ? referencedEntity.collection : '__disabled__',
+    referencedEntity ? unlisted : null,
     { enabled: !!referencedEntity, entity: referencedEntity }
   );
 
-  // Build combobox options
   const referenceOptions = useMemo(() => {
-    return items.map((item) => ({
-      id: item.id,
-      label: buildReferenceLabel(
+    const labelOf = (item: { id: string }) =>
+      buildReferenceLabel(
         item,
         fieldSpecific?.labelFields,
         fieldSpecific?.displayField
-      ),
+      );
+    const options = items.map((item) => ({
+      id: item.id,
+      label: labelOf(item),
     }));
-  }, [items, fieldSpecific?.labelFields, fieldSpecific?.displayField]);
+    if (unlisted && !storedLoading) {
+      // why: a deleted or unreadable record still shows its id
+      options.push({
+        id: unlisted,
+        label: stored ? labelOf({ ...stored, id: unlisted }) : unlisted,
+      });
+    }
+    return options;
+  }, [
+    items,
+    unlisted,
+    stored,
+    storedLoading,
+    fieldSpecific?.labelFields,
+    fieldSpecific?.displayField,
+  ]);
 
   return (
     <Controller

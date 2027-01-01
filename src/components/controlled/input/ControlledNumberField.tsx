@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/components/controlled/input/ControlledNumberField.tsx
 
 import type { ReactElement } from 'react';
 import { Controller } from 'react-hook-form';
@@ -19,7 +18,7 @@ import { convertValidationRules, type ControlledFieldProps } from '../types';
 export function ControlledNumberField(
   props: ControlledFieldProps
 ): ReactElement {
-  const { control, fieldConfig, t, placeholder, required } = props;
+  const { control, fieldConfig, t, required } = props;
 
   const { name, label, validation } = fieldConfig;
 
@@ -36,21 +35,8 @@ export function ControlledNumberField(
       rules={validation ? convertValidationRules(validation) : undefined}
       render={({ field, fieldState }) => {
         const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-          if (e.target.value === '' || e.target.value === null) {
-            field.onChange(null);
-
-            return;
-          }
-
-          try {
-            const numValue = parseFloat(e.target.value);
-
-            if (!isNaN(numValue)) {
-              field.onChange(numValue);
-            }
-          } catch {
-            field.onChange(0);
-          }
+          const number = parseFloat(e.target.value);
+          field.onChange(Number.isNaN(number) ? null : number);
         };
 
         return (

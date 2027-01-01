@@ -1,5 +1,3 @@
-// packages/features/crud/src/__tests__/CrudService.writeResult.test.ts
-
 /**
  * @fileoverview Writes cache what the backend stored
  * @description `update` / `set` / `updateOptimistic` cache the stored values the
@@ -22,7 +20,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 vi.mock('@donotdev/components', () => ({ toast: vi.fn() }));
 
 vi.mock('@donotdev/core', async () => ({
-  // The CRUD rules run for real (core/schemas crud/).
   ...(await vi.importActual<Record<string, unknown>>('@donotdev/core')),
   generateUUID: () => 'uuid',
   getI18nInstance: () => ({ t: (key: string) => key }),
@@ -44,6 +41,7 @@ import { setImpl, updateImpl } from '../CrudService.mutations';
 import { updateOptimisticImpl } from '../CrudService.optimistic';
 import { CRUD_OPERATION } from '../types';
 import type { CrudServiceInternal } from '../types';
+
 import { carEntity } from '@dndev/test-entities';
 
 type Row = { id: string; name: string; revision: string; updatedAt: string };
@@ -91,7 +89,6 @@ describe('writes cache the stored row', () => {
 
     const result = await updateImpl<Row>(self, 'cars', 'c1', { name: 'Edited' }, schemas, { readSchema });
 
-    // the cached row: the adapter's write check compares with it (unchanged locked values pass)
     expect(update).toHaveBeenCalledWith('cars', 'c1', { name: 'Edited' }, { readSchema, stored });
     expect(result).toEqual(written);
     expect(queryClient.getQueryData(GET_KEY)).toEqual(written);
@@ -104,7 +101,6 @@ describe('writes cache the stored row', () => {
 
     await setImpl<Row>(self, 'cars', 'c1', { id: 'c1', name: 'Replaced' } as Row, schemas);
 
-    // The payload carries the status the CRUD create rules set (rule 7).
     expect(queryClient.getQueryData(GET_KEY)).toEqual({ ...written, status: 'available' });
   });
 
@@ -155,10 +151,8 @@ describe('cacheStored', () => {
     expect(queryClient.getQueryData(['crud', 'cars', 'get', 'c2'])).toEqual(created);
     expect(queryClient.getQueryData(LIST_KEY)).toEqual({ items: [stored, created], total: 2 });
     expect(queryClient.getQueryData(OTHER_LIST_KEY)).toEqual({ items: [stored, created], total: 8 });
-    // A key whose filter it cannot read (no `where` slot): refetched, not guessed.
     expect(queryClient.getQueryData(ARRAY_KEY)).toEqual([stored]);
     expect(queryClient.getQueryState(ARRAY_KEY)?.isInvalidated).toBe(true);
-    // Other documents' caches are untouched.
     expect(queryClient.getQueryData(GET_KEY)).toEqual(stored);
   });
 

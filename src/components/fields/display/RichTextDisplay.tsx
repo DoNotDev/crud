@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/fields/display/RichTextDisplay.tsx
-
 /**
  * @fileoverview RichTextDisplay component
  * @description Displays rich text/HTML content in read-only mode
@@ -26,8 +24,7 @@ export interface RichTextDisplayProps {
   /** HTML value to display */
   value: string;
   /** Translation function */
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: t prop signature shared by field components; narrowing it is a breaking change for callers
-  t: (key: string, options?: Record<string, any>) => string;
+  t: (key: string, options?: Record<string, unknown>) => string;
   /** Additional CSS classes */
   className?: string;
 }
@@ -43,9 +40,7 @@ export interface RichTextDisplayProps {
  * @author AMBROISE PARK Consulting
  */
 export const RichTextDisplay: ComponentType<RichTextDisplayProps> = ({
-  config,
   value,
-  t,
   className,
 }) => {
   if (!value || value.trim() === '') {
@@ -69,7 +64,6 @@ export const RichTextDisplay: ComponentType<RichTextDisplayProps> = ({
     >
       <div
         style={{
-          // Match Tiptap editor styling
           outline: 'none',
           fontSize: 'var(--font-size-base)',
           lineHeight: '1.6',
@@ -105,7 +99,7 @@ export const RichTextDisplay: ComponentType<RichTextDisplayProps> = ({
           margin: 0.5em 0;
         }
         .prose ul, .prose ol {
-          padding-left: 1.5em;
+          padding-inline-start: 1.5em;
           margin: 0.5em 0;
         }
         .prose li {
@@ -125,8 +119,8 @@ export const RichTextDisplay: ComponentType<RichTextDisplayProps> = ({
           font-size: 0.9em;
         }
         .prose blockquote {
-          border-left: 3px solid var(--border);
-          padding-left: 1em;
+          border-inline-start: 3px solid var(--border);
+          padding-inline-start: 1em;
           margin: 0.5em 0;
           color: var(--muted-foreground);
           font-style: italic;

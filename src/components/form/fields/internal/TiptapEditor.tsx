@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/components/form/fields/internal/TiptapEditor.tsx
 
 /**
  * @fileoverview Tiptap Editor Wrapper
@@ -17,13 +16,15 @@
  */
 
 import { useEffect, useId, useState } from 'react';
-import type { ChangeEvent, ComponentType } from 'react';
+import type { ComponentType } from 'react';
 
 import { FieldMessage, Stack } from '@donotdev/components';
+import { useTranslation } from '@donotdev/core';
 
+import TextAreaComponent from '../TextAreaComponent';
 import type { RichTextComponentProps } from '../types';
+import { valueEvent } from './valueEvent';
 
-// Optional peer dependency - graceful degradation if not installed
 // why: @tiptap/* are optional peers and this package ships TS source; a type import would fail consumer typechecks when Tiptap is absent
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: see the why: comment above
 type Editor = any;
@@ -38,6 +39,11 @@ interface TiptapModules {
   StarterKit: any;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: @tiptap/* are optional peers loaded dynamically; a type import would fail consumer typechecks
   Placeholder: any;
+}
+
+/** Content as stored HTML; `''` when nothing is written (Tiptap says `<p></p>`). */
+function htmlOf(editor: Editor): string {
+  return editor.isEmpty ? '' : editor.getHTML();
 }
 
 /**
@@ -67,8 +73,8 @@ const TiptapEditorInner: ComponentType<
   } = modules;
 
   const id = useId();
+  const { t } = useTranslation('crud');
 
-  // useEditor is now called at the top level of this component (not inside useMemo)
   const editor = useEditor({
     extensions: [
       StarterKit.configure({
@@ -77,31 +83,24 @@ const TiptapEditorInner: ComponentType<
         },
       }),
       PlaceholderExt.configure({
-        placeholder: placeholder || 'Start typing...',
+        placeholder: placeholder || t('richtext.placeholder'),
       }),
     ],
     content: value,
     editable: !disabled,
+    editorProps: { attributes: { 'aria-label': label } },
     onUpdate: ({ editor }: { editor: Editor }) => {
-      const html = editor.getHTML();
-      // Create synthetic event for onChange compatibility
-      const syntheticEvent = {
-        target: { value: html },
-      } as ChangeEvent<HTMLTextAreaElement>;
-      onChange(syntheticEvent);
+      onChange(valueEvent<HTMLTextAreaElement>(htmlOf(editor)));
     },
   });
 
-  // Update editor content when value prop changes (external updates)
   useEffect(() => {
-    if (editor && value !== editor.getHTML()) {
+    if (editor && value !== htmlOf(editor) && value !== editor.getHTML()) {
       editor.commands.setContent(value || '');
     }
   }, [value, editor]);
 
-  if (!editor) {
-    return null;
-  }
+  if (!editor) return null;
 
   return (
     <Stack gap="tight">
@@ -145,7 +144,7 @@ const TiptapEditorInner: ComponentType<
         }
         .ProseMirror p.is-editor-empty:first-child::before {
           content: attr(data-placeholder);
-          float: left;
+          float: inline-start;
           color: var(--muted-foreground);
           pointer-events: none;
           height: 0;
@@ -166,7 +165,7 @@ const TiptapEditorInner: ComponentType<
           margin: 0.5em 0;
         }
         .ProseMirror ul, .ProseMirror ol {
-          padding-left: 1.5em;
+          padding-inline-start: 1.5em;
         }
         .ProseMirror strong {
           font-weight: 600;
@@ -181,8 +180,8 @@ const TiptapEditorInner: ComponentType<
           font-family: monospace;
         }
         .ProseMirror blockquote {
-          border-left: 3px solid var(--border);
-          padding-left: 1em;
+          border-inline-start: 3px solid var(--border);
+          padding-inline-start: 1em;
           margin: 0.5em 0;
           color: var(--muted-foreground);
         }
@@ -190,6 +189,21 @@ const TiptapEditorInner: ComponentType<
     </Stack>
   );
 };
+
+async function loadTiptap(): Promise<TiptapModules> {
+  const [{ useEditor, EditorContent }, StarterKitModule, PlaceholderModule] =
+    await Promise.all([
+      import('@tiptap/react'),
+      import('@tiptap/starter-kit'),
+      import('@tiptap/extension-placeholder'),
+    ]);
+  return {
+    useEditor,
+    EditorContent,
+    StarterKit: StarterKitModule.default,
+    Placeholder: PlaceholderModule.default,
+  };
+}
 
 /**
  * TiptapEditor - WYSIWYG editor component
@@ -202,60 +216,29 @@ const TiptapEditorInner: ComponentType<
  * @author AMBROISE PARK Consulting
  */
 const TiptapEditor: ComponentType<RichTextComponentProps> = (props) => {
-  const [tiptapModules, setTiptapModules] = useState<TiptapModules | null>(
-    null
-  );
-  const [tiptapFailed, setTiptapFailed] = useState(false);
+  const [modules, setModules] = useState<TiptapModules | null>(null);
 
-  // Dynamically load Tiptap packages (optional peer dependency)
   useEffect(() => {
-    if (tiptapModules || tiptapFailed) return;
-
-    const loadTiptap = async () => {
-      try {
-        const [
-          { useEditor, EditorContent },
-          StarterKitModule,
-          PlaceholderModule,
-        ] = await Promise.all([
-          import('@tiptap/react'),
-          import('@tiptap/starter-kit'),
-          import('@tiptap/extension-placeholder'),
-        ]);
-
-        setTiptapModules({
-          useEditor,
-          EditorContent,
-          StarterKit: StarterKitModule.default,
-          Placeholder: PlaceholderModule.default,
-        });
-      } catch (error) {
-        // Tiptap not installed or failed to load
-        if (
-          error instanceof Error &&
-          (error.message.includes("Cannot find module '@tiptap") ||
-            error.message.includes(
-              'Failed to fetch dynamically imported module'
-            ))
-        ) {
-          console.info(
-            '[TiptapEditor] Tiptap not available. Rich text editing disabled. To enable: npm install @tiptap/react @tiptap/pm @tiptap/starter-kit @tiptap/extension-placeholder'
-          );
-        } else {
-          console.warn('[TiptapEditor] Failed to load Tiptap:', error);
-        }
-        setTiptapFailed(true);
+    let cancelled = false;
+    loadTiptap().then(
+      (loaded) => {
+        if (!cancelled) setModules(loaded);
+      },
+      (error) => {
+        console.warn(
+          '[RichText] Tiptap did not load, plain text shown. To enable the editor: npm install @tiptap/react @tiptap/pm @tiptap/starter-kit @tiptap/extension-placeholder',
+          error
+        );
       }
+    );
+    return () => {
+      cancelled = true;
     };
+  }, []);
 
-    loadTiptap();
-  }, [tiptapModules, tiptapFailed]);
+  if (!modules) return <TextAreaComponent {...props} />;
 
-  if (tiptapFailed || !tiptapModules) {
-    return null;
-  }
-
-  return <TiptapEditorInner {...props} modules={tiptapModules} />;
+  return <TiptapEditorInner {...props} modules={modules} />;
 };
 
 export default TiptapEditor;

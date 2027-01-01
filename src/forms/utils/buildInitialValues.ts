@@ -1,5 +1,3 @@
-// packages/features/crud/src/forms/utils/buildInitialValues.ts
-
 /**
  * @fileoverview Initial values builders for CRUD forms
  * @description
@@ -72,17 +70,13 @@ export function buildInitialFromRecord(
 
   Object.entries(entity.fields).forEach(([fieldName, fieldConfig]) => {
     if (!fields.has(fieldName)) return;
-    // Adapters return rows keyed by entity field names (Supabase: entity-aware mapper).
     const value = normalized[fieldName];
     const absent = !(fieldName in normalized);
     const useDefault = absent || value === null || value === undefined;
 
-    // Status: CRUD rule 7 (`createStatus`, core/schemas crud/create): the default
-    // `available`; a draft is opt-in (the caller passes `status: 'draft'`).
     if (fieldName === 'status' && useDefault) {
       normalized[fieldName] = createStatus(undefined);
     } else if (TEXT_LIKE_TYPES.has(fieldConfig.type)) {
-      // Not filled in = EMPTY_VALUE, also for a '' stored by older form versions.
       if (useDefault || value === '') normalized[fieldName] = EMPTY_VALUE;
     } else if (fieldConfig.type === 'switch') {
       if (value === null || value === undefined) {
@@ -92,7 +86,6 @@ export function buildInitialFromRecord(
         normalized[fieldName] = fieldSpecific?.uncheckedValue ?? false;
       }
     } else if (useDefault) {
-      // Schema field missing or null in DB: use type default so field shows in form.
       if (fieldConfig.type === 'price') {
         normalized[fieldName] = null;
       } else if (
@@ -105,11 +98,8 @@ export function buildInitialFromRecord(
         fieldConfig.type === 'range' ||
         fieldConfig.type === 'rating'
       ) {
-        // Empty number-like inputs: prefer undefined so we don't force 0,
-        // and let the component decide how to render the empty state.
         normalized[fieldName] = undefined;
       }
-      // Other types: leave undefined so field still renders with empty value.
     }
   });
 
@@ -135,6 +125,5 @@ export function buildSchemaDefaults(
   entity: AnyEntity,
   fields: ReadonlySet<string>
 ): Record<string, unknown> {
-  // Reuse the same normalization logic on an empty record.
   return buildInitialFromRecord(entity, {}, { fields });
 }

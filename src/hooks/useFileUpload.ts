@@ -1,11 +1,9 @@
 'use client';
-// packages/features/crud/src/hooks/useFileUpload.ts
 
 /**
  * @fileoverview useFileUpload Hook
  * @description Thin wrapper over UploadStore for file upload components (Image, File, Document).
  * Store is SSOT for per-file state. Hook provides dispatch functions + selector.
- * No useCallback, no useRef, no useState. Plain functions calling getState().
  *
  * @version 0.2.0
  * @since 0.0.1
@@ -14,7 +12,7 @@
 
 import { useEffect, useRef } from 'react';
 
-import { handleError } from '@donotdev/core';
+import { handleError, useTranslation } from '@donotdev/core';
 import type { Picture } from '@donotdev/core';
 
 import { useUploadContext } from '../contexts/UploadContext';
@@ -22,9 +20,10 @@ import {
   useUploadStore,
   useFieldFiles,
   generateStandaloneFormId,
+  revokePreviewURL,
 } from '../stores/UploadStore';
 import type { FileEntry, UploadResult } from '../stores/UploadStore';
-import { isFileAccepted } from '../utils/fileStorage';
+import { acceptTokens, isFileAccepted } from '../utils/fileStorage';
 
 /** Backwards-compatible alias */
 export type FileMetadata = FileEntry;
@@ -50,14 +49,17 @@ export interface UseFileUploadOptions {
   accept?: string[];
   /** Storage path prefix */
   storagePath?: string;
-  /** Upload function - injected to avoid coupling to specific storage */
+  /**
+   * Upload function - injected to avoid coupling to specific storage. `signal` aborts
+   * when the form's submit is cancelled.
+   */
   uploadFn?: (
     file: File,
-    onProgress: (progress: number) => void
+    onProgress: (progress: number) => void,
+    signal?: AbortSignal
   ) => Promise<UploadResult>;
 }
 
-// Counter for unique IDs
 let fileIdCounter = 0;
 
 /**
@@ -75,22 +77,17 @@ function generateStableId(url?: string): string {
   return `file-${fileIdCounter}-${timestamp}-${random}`;
 }
 
-/** Validate file against constraints */
-function validateFile(
-  file: File,
-  accept: string[],
-  maxSize: number
-): { valid: boolean; error?: string } {
-  if (!isFileAccepted(file, accept)) {
-    return { valid: false, error: `File type ${file.type} not accepted` };
-  }
-
-  if (file.size > maxSize) {
-    const maxMB = (maxSize / (1024 * 1024)).toFixed(0);
-    return { valid: false, error: `File exceeds ${maxMB}MB limit` };
-  }
-
-  return { valid: true };
+/** Entry of a file that is not uploaded yet */
+function pendingEntry(file: File): FileEntry {
+  return {
+    id: generateStableId(),
+    file,
+    previewURL: URL.createObjectURL(file),
+    status: 'pending',
+    progress: null,
+    uploaded: null,
+    error: null,
+  };
 }
 
 /**
@@ -130,7 +127,6 @@ function valueToFileEntries(value: unknown): FileEntry[] {
     })
     .map((item, index) => {
       const record = item as Record<string, string>;
-      // A private FileAsset has a storage path, no URL: no preview URL for it
       const url = record.fullUrl ?? record.url ?? '';
       const key = url || record.path || '';
       const thumbUrl = record.thumbUrl ?? url;
@@ -165,7 +161,6 @@ function filesToValue(
     .map((f) => {
       if (f.uploaded) return f.uploaded;
       if (isOptimistic) {
-        // Check if this looks like an image field (Picture shape) or file field (FileAsset shape)
         return { fullUrl: f.previewURL, thumbUrl: f.previewURL } as Picture;
       }
       return null;
@@ -183,7 +178,7 @@ function filesToValue(
  *
  * Store is SSOT. Hook provides:
  * - Selector (useFieldFiles) for React re-renders
- * - Plain dispatch functions (addFiles, removeFile, reorderFiles)
+ * - Plain dispatch functions (addFiles, replaceFile, removeFile, reorderFiles)
  * - 4 effects: init, RHF sync, registration, cleanup
  */
 export function useFileUpload({
@@ -196,32 +191,29 @@ export function useFileUpload({
   accept = [],
   uploadFn,
 }: UseFileUploadOptions) {
+  const { t } = useTranslation('crud');
   const contextFormId = useUploadContext();
 
-  // Standalone mode: generate synthetic formId, cleaned up on unmount
   const standaloneIdRef = useRef<string | null>(null);
   if (!contextFormId && !standaloneIdRef.current) {
     standaloneIdRef.current = generateStandaloneFormId();
   }
   const formId = contextFormId ?? standaloneIdRef.current!;
 
-  // Deferred upload (inside EntityFormRenderer) vs immediate (standalone)
   const shouldDeferUpload = !!contextFormId;
 
-  // Selector: per-file state from store
   const files = useFieldFiles(formId, name);
 
-  // Track last synced value signature to detect external changes
   const lastSyncedSignature = useRef<string | null>(null);
 
-  // ============================================================================
-  // Effect 1: Mount/init - populate store from value prop
-  // ============================================================================
+  const latest = useRef({ uploadFn, t });
+  useEffect(() => {
+    latest.current = { uploadFn, t };
+  });
 
   useEffect(() => {
     const currentSignature = getValueSignature(value);
 
-    // Skip if we already synced this value (prevents infinite loop)
     if (currentSignature === lastSyncedSignature.current) return;
     lastSyncedSignature.current = currentSignature;
 
@@ -229,24 +221,16 @@ export function useFileUpload({
     useUploadStore.getState().setFieldFiles(formId, name, entries);
   }, [value, formId, name]);
 
-  // ============================================================================
-  // Effect 2: RHF sync - push store changes back to form via onChange
-  // When uploaded files change in the store, compute the value and call onChange.
-  // ============================================================================
-
   useEffect(() => {
-    // Skip initial render (init effect handles that)
     if (files.length === 0 && !value) return;
 
     const newValue = filesToValue(files, multiple, shouldDeferUpload);
     const newSignature = getValueSignature(newValue);
 
-    // Only call onChange if value actually changed
     if (newSignature !== lastSyncedSignature.current) {
       lastSyncedSignature.current = newSignature;
       onChange(newValue);
 
-      // Write final results to store for synchronous read by submit flow
       if (contextFormId) {
         const completedValue = filesToValue(files, multiple, false);
         useUploadStore
@@ -264,10 +248,6 @@ export function useFileUpload({
     value,
   ]);
 
-  // ============================================================================
-  // Effect 3: Register upload callback with store for deferred upload
-  // ============================================================================
-
   useEffect(() => {
     if (!contextFormId || !name) return;
 
@@ -276,10 +256,9 @@ export function useFileUpload({
     store.registerUpload(
       contextFormId,
       name,
-      // Upload callback - reads files from getState() directly, no stale closure
-      async (_onProgress, signal) => {
-        if (!uploadFn) return;
-        if (signal?.aborted) return;
+      async (onProgress, signal) => {
+        const { uploadFn: upload, t: translate } = latest.current;
+        if (!upload || signal?.aborted) return;
 
         const currentFiles = useUploadStore
           .getState()
@@ -287,39 +266,69 @@ export function useFileUpload({
         const pending = currentFiles.filter((f) => f.status !== 'complete');
         if (pending.length === 0) return;
 
-        // Mark all pending as uploading
         for (const f of pending) {
           useUploadStore
             .getState()
             .markFileUploading(contextFormId, name, f.id);
         }
 
-        // Upload all in parallel
-        const results = await Promise.allSettled(
+        signal?.addEventListener(
+          'abort',
+          () => {
+            const { message } = signal.reason as Error;
+            for (const f of pending) {
+              useUploadStore
+                .getState()
+                .updateFileError(contextFormId, name, f.id, message);
+            }
+          },
+          { once: true }
+        );
+
+        const progressById = new Map(pending.map((f) => [f.id, 0]));
+        const report = (id: string, progress: number) => {
+          progressById.set(id, progress);
+          const total = [...progressById.values()].reduce(
+            (sum, value) => sum + value,
+            0
+          );
+          onProgress?.(total / progressById.size);
+        };
+
+        const results = await Promise.all(
           pending.map(async (f) => {
-            if (signal?.aborted) throw new Error('Upload cancelled');
             try {
-              const result = await uploadFn(f.file, (progress) => {
-                useUploadStore
-                  .getState()
-                  .updateFileProgress(contextFormId, name, f.id, progress);
-              });
+              const result = await upload(
+                f.file,
+                (progress) => {
+                  report(f.id, progress);
+                  useUploadStore
+                    .getState()
+                    .updateFileProgress(contextFormId, name, f.id, progress);
+                },
+                signal
+              );
+              report(f.id, 100);
               useUploadStore
                 .getState()
                 .updateFileResult(contextFormId, name, f.id, result);
-              return { id: f.id, error: null };
+              return true;
             } catch (err) {
+              if (signal?.aborted) return false;
               const error =
-                err instanceof Error ? err.message : 'Upload failed';
+                err instanceof Error
+                  ? err.message
+                  : translate('form.uploadFailed');
               useUploadStore
                 .getState()
                 .updateFileError(contextFormId, name, f.id, error);
-              return { id: f.id, error };
+              return false;
             }
           })
         );
 
-        // Write results to store for synchronous read by submit flow
+        signal?.throwIfAborted();
+
         const updatedFiles = useUploadStore
           .getState()
           .getFieldFiles(contextFormId, name);
@@ -328,15 +337,10 @@ export function useFileUpload({
           .getState()
           .setResult(contextFormId, name, completedValue);
 
-        // Throw if any failed (triggers UploadStore retry)
-        const failures = results.filter(
-          (r) => r.status === 'fulfilled' && r.value.error != null
-        );
-        if (failures.length > 0) {
-          throw new Error(`${failures.length} file(s) failed to upload`);
+        if (results.includes(false)) {
+          throw new Error(translate('form.uploadFailed'));
         }
       },
-      // Check pending function
       () => {
         const currentFiles = useUploadStore
           .getState()
@@ -348,11 +352,7 @@ export function useFileUpload({
     return () => {
       store.unregisterUpload(contextFormId, name);
     };
-  }, [contextFormId, name, uploadFn, multiple]);
-
-  // ============================================================================
-  // Effect 4: Cleanup on unmount
-  // ============================================================================
+  }, [contextFormId, name, multiple]);
 
   useEffect(() => {
     return () => {
@@ -360,7 +360,6 @@ export function useFileUpload({
       if (id) {
         useUploadStore.getState().clearFieldFiles(id, name);
       }
-      // Clean up standalone form entirely
       if (standaloneIdRef.current) {
         useUploadStore.getState().cleanup(standaloneIdRef.current);
         standaloneIdRef.current = null;
@@ -368,24 +367,24 @@ export function useFileUpload({
     };
   }, [contextFormId, name]);
 
-  // ============================================================================
-  // Plain dispatch functions (no useCallback - call getState() directly)
-  // ============================================================================
+  /** Tell the user why a file is not taken. */
+  function refuse(message: string) {
+    handleError(new Error(message), {
+      userMessage: message,
+      severity: 'warning',
+      showNotification: true,
+    });
+  }
 
   function addFiles(newFiles: File[]) {
+    if (newFiles.length === 0) return;
     const store = useUploadStore.getState();
     const currentFiles = store.getFieldFiles(formId, name);
     const maxAllowed = multiple ? maxFiles : 1;
     const remainingSlots = maxAllowed - currentFiles.length;
 
     if (remainingSlots <= 0) {
-      handleError(new Error('Maximum files reached'), {
-        userMessage: multiple
-          ? `Maximum ${maxFiles} files allowed`
-          : 'Only one file allowed',
-        severity: 'warning',
-        showNotification: true,
-      });
+      refuse(t('file.errors.maxFiles', { max: maxAllowed }));
       return;
     }
 
@@ -393,25 +392,16 @@ export function useFileUpload({
     const validEntries: FileEntry[] = [];
 
     for (const file of filesToAdd) {
-      const validation = validateFile(file, accept, maxSize);
-      if (!validation.valid) {
-        handleError(new Error(validation.error), {
-          userMessage: validation.error!,
-          severity: 'warning',
-          showNotification: true,
-        });
-        continue;
-      }
-
-      validEntries.push({
-        id: generateStableId(),
-        file,
-        previewURL: URL.createObjectURL(file),
-        status: 'pending',
-        progress: null,
-        uploaded: null,
-        error: null,
-      });
+      const refusal = !isFileAccepted(file, accept)
+        ? t('file.type', { types: acceptTokens(accept).join(', ') })
+        : file.size > maxSize
+          ? t('file.errors.exceedsSize', {
+              fileName: file.name,
+              size: Math.floor(maxSize / (1024 * 1024)),
+            })
+          : null;
+      if (refusal) refuse(refusal);
+      else validEntries.push(pendingEntry(file));
     }
 
     if (validEntries.length === 0) return;
@@ -419,20 +409,33 @@ export function useFileUpload({
     if (multiple) {
       store.addFileEntries(formId, name, validEntries);
     } else {
-      // Single mode: replace all existing
       const existing = store.getFieldFiles(formId, name);
-      existing.forEach((f) => {
-        if (f.previewURL.startsWith('blob:')) URL.revokeObjectURL(f.previewURL);
-      });
+      existing.forEach((f) => revokePreviewURL(f.previewURL));
       store.setFieldFiles(formId, name, validEntries);
     }
 
-    // Standalone mode: upload immediately
     if (!shouldDeferUpload && uploadFn) {
       for (const entry of validEntries) {
         uploadFileImmediately(entry);
       }
     }
+  }
+
+  function replaceFile(id: string, file: File) {
+    const store = useUploadStore.getState();
+    const currentFiles = store.getFieldFiles(formId, name);
+    const replaced = currentFiles.find((f) => f.id === id);
+    if (!replaced) return;
+
+    const entry = pendingEntry(file);
+    store.setFieldFiles(
+      formId,
+      name,
+      currentFiles.map((f) => (f.id === id ? entry : f))
+    );
+    revokePreviewURL(replaced.previewURL);
+
+    if (!shouldDeferUpload) uploadFileImmediately(entry);
   }
 
   function removeFile(id: string) {
@@ -442,10 +445,6 @@ export function useFileUpload({
   function reorderFiles(orderedIds: string[]) {
     useUploadStore.getState().reorderFileEntries(formId, name, orderedIds);
   }
-
-  // ============================================================================
-  // Immediate upload (standalone mode)
-  // ============================================================================
 
   async function uploadFileImmediately(entry: FileEntry) {
     if (!uploadFn) return;
@@ -463,14 +462,11 @@ export function useFileUpload({
         .getState()
         .updateFileResult(formId, name, entry.id, result);
     } catch (err) {
-      const error = err instanceof Error ? err.message : 'Upload failed';
+      const error =
+        err instanceof Error ? err.message : t('form.uploadFailed');
       useUploadStore.getState().updateFileError(formId, name, entry.id, error);
     }
   }
-
-  // ============================================================================
-  // Computed state
-  // ============================================================================
 
   const hasPending = files.some((f) => f.status === 'pending');
   const isUploading = files.some((f) => f.status === 'uploading');
@@ -484,6 +480,8 @@ export function useFileUpload({
     files,
     /** Add new files (from drop/paste/input) */
     addFiles,
+    /** Put an edited file in place of another, at the same position; it uploads like a new one */
+    replaceFile,
     /** Remove a file by ID */
     removeFile,
     /** Reorder files by ID array (for drag-and-drop) */

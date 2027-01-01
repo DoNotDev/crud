@@ -1,5 +1,3 @@
-// packages/features/crud/src/__tests__/CrudStore.urlSync.test.ts
-
 /**
  * @fileoverview CrudStore filter ↔ URL sync
  * @description Scope (entity collection keys only, opt-in/out), re-read on URL change
@@ -10,12 +8,12 @@
  * @author AMBROISE PARK Consulting
  */
 
+import { urlFilterProductEntity as productEntity } from '@dndev/test-entities';
 import { render, renderHook } from '@testing-library/react';
 import { Fragment, createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { urlFilterProductEntity as productEntity } from '@dndev/test-entities';
 
 vi.mock('../fieldTypeRegistry', () => ({
   getFilterType: vi.fn((type: string) => {
@@ -40,7 +38,6 @@ let useCrudStore: StoreModule['useCrudStore'];
 
 /** Fresh store module (module-level URL sync registry and listener reset). */
 async function loadStore() {
-  // The store is a global singleton by name: drop it so a fresh module creates it
   const stores = (globalThis as { _DNDEV_STORES_?: Record<string, unknown> })
     ._DNDEV_STORES_;
   if (stores) delete stores['crud-store'];
@@ -142,10 +139,10 @@ describe('CrudStore URL sync: scope', () => {
 
 describe('CrudStore URL sync: re-read on URL change', () => {
   it('back/forward (popstate) updates the filter state', async () => {
-    useCrudStore.getState().getFilters(KEY); // first access installs the listener
+    useCrudStore.getState().getFilters(KEY);
     go('/catalogue?f_type=serum');
     window.dispatchEvent(new PopStateEvent('popstate'));
-    await Promise.resolve(); // the re-read runs in a microtask
+    await Promise.resolve();
     expect(useCrudStore.getState().collections[KEY]?.ui.filters).toEqual({
       type: ['serum'],
     });
@@ -156,7 +153,7 @@ describe('CrudStore URL sync: re-read on URL change', () => {
     expect(useCrudStore.getState().getFilters(KEY)).toEqual({ type: ['serum'] });
     go('/catalogue/42');
     window.dispatchEvent(new PopStateEvent('popstate'));
-    await Promise.resolve(); // the re-read runs in a microtask
+    await Promise.resolve();
     go('/catalogue');
     window.dispatchEvent(new PopStateEvent('popstate'));
     await Promise.resolve();
@@ -181,8 +178,8 @@ describe('CrudStore URL sync: re-read on URL change', () => {
     useCrudStore.getState().getFilters(KEY);
     go('/catalogue?f_type=toner&f_skinTypes=oily');
     navigation.dispatchEvent(new Event('currententrychange'));
-    expect(useCrudStore.getState().collections[KEY]?.ui.filters).not.toEqual({ type: ['toner'], skinTypes: ['oily'] }); // not during the history write
-    await Promise.resolve(); // the re-read runs in a microtask
+    expect(useCrudStore.getState().collections[KEY]?.ui.filters).not.toEqual({ type: ['toner'], skinTypes: ['oily'] });
+    await Promise.resolve();
     expect(useCrudStore.getState().collections[KEY]?.ui.filters).toEqual({
       type: ['toner'],
       skinTypes: ['oily'],
@@ -194,7 +191,7 @@ describe('CrudStore URL sync: re-read on URL change', () => {
     useCrudStore.getState().getFilters(KEY);
     go('/catalogue?f_type=serum');
     window.dispatchEvent(new PopStateEvent('popstate'));
-    await Promise.resolve(); // the re-read runs in a microtask
+    await Promise.resolve();
     expect(useCrudStore.getState().collections[PICKER_KEY]?.ui.filters).toEqual(
       { type: 'toner' }
     );
@@ -250,7 +247,6 @@ describe('CrudStore URL sync: pure render', () => {
     });
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     const painted: unknown[] = [];
-    // Another subscriber rendered first (the shop's HeaderCart)
     function Header() {
       useCrudStore((state) => state.collections);
       return null;
@@ -276,7 +272,6 @@ describe('CrudStore URL sync: pure render', () => {
         /Cannot update a component/
       );
       expect(painted[0]).toEqual({ type: ['serum'] });
-      // Seeded by the mount effect
       expect(useCrudStore.getState().collections[KEY]?.ui.filters).toEqual({
         type: ['serum'],
       });

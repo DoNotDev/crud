@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/fields/display/index.ts
-
 /**
  * @fileoverview Display field components
  * @description Read-only display components for CRUD operations

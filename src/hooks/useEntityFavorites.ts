@@ -1,5 +1,3 @@
-// packages/features/crud/src/hooks/useEntityFavorites.ts
-
 /**
  * @fileoverview useEntityFavorites Hook - Entity Favorites Management
  * @description Reusable hook for managing entity favorites (e.g., saved cars, favorite products)
@@ -72,10 +70,8 @@ export function useEntityFavorites(
 ): UseEntityFavoritesReturn {
   const { storageKey, collection = 'entities' } = options;
 
-  // Storage key: use provided key or generate from collection
   const key = storageKey || `favorites-${collection}`;
 
-  // Use localStorage hook for reactive state
   const {
     value: favorites,
     setValue: setFavorites,
@@ -84,7 +80,6 @@ export function useEntityFavorites(
     defaultValue: [],
   });
 
-  // Check if entity is favorited
   const isFavorite = useCallback(
     (id: string): boolean => {
       return favorites.includes(id);
@@ -92,7 +87,6 @@ export function useEntityFavorites(
     [favorites]
   );
 
-  // Toggle favorite status
   const toggleFavorite = useCallback(
     (id: string) => {
       setFavorites((prev) => {
@@ -105,7 +99,6 @@ export function useEntityFavorites(
     [setFavorites]
   );
 
-  // Add to favorites
   const addFavorite = useCallback(
     (id: string) => {
       setFavorites((prev) => {
@@ -116,7 +109,6 @@ export function useEntityFavorites(
     [setFavorites]
   );
 
-  // Remove from favorites
   const removeFavorite = useCallback(
     (id: string) => {
       setFavorites((prev) => prev.filter((favoriteId) => favoriteId !== id));
@@ -124,12 +116,10 @@ export function useEntityFavorites(
     [setFavorites]
   );
 
-  // Clear all favorites
   const clearFavorites = useCallback(() => {
     setFavorites([]);
   }, [setFavorites]);
 
-  // Filter function for EntityCardList/EntityList (from @donotdev/ui)
   const favoritesFilter = useCallback(
     (item: { id: string }): boolean => {
       return favorites.includes(item.id);

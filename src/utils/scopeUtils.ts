@@ -1,5 +1,3 @@
-// packages/features/crud/src/utils/scopeUtils.ts
-
 /**
  * @fileoverview Scope Utilities for Multi-Tenancy
  * @description Internal utilities for injecting scope into CRUD operations.
@@ -65,7 +63,6 @@ export function injectScopeFilter(
 
   if (!scope) return baseOptions;
 
-  // Field name must be a string — adapters/mapper expect string (e.g. camelToSnake)
   if (typeof scope.field !== 'string') {
     console.warn(
       `[CRUD] scope.field must be a string (e.g. "companyId"), got ${typeof scope.field}. ` +

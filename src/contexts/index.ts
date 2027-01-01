@@ -1,5 +1,3 @@
-// packages/features/crud/src/contexts/index.ts
-
 export {
   UploadProvider,
   useUploadContext,

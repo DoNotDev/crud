@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/fields/display/CheckboxFieldDisplay.tsx
-
 /**
  * @fileoverview CheckboxFieldDisplay component
  * @description Displays checkbox/boolean values as badges
@@ -18,8 +16,7 @@ export interface CheckboxFieldDisplayProps {
   /** Value to display */
   value: boolean;
   /** Translation function */
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: t prop signature shared by field components; narrowing it is a breaking change for callers
-  t: (key: string, options?: Record<string, any>) => string;
+  t: (key: string, options?: Record<string, unknown>) => string;
   /** Additional CSS classes */
   className?: string;
 }
@@ -33,7 +30,7 @@ export interface CheckboxFieldDisplayProps {
  */
 export const CheckboxFieldDisplay: React.ComponentType<
   CheckboxFieldDisplayProps
-> = ({ config, value, t, className }) => {
+> = ({ value, t, className }) => {
   if (value === null || value === undefined) {
     return (
       <Text as="span" variant="muted" className={className}>

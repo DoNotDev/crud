@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/__tests__/fileFieldAccept.test.tsx
-
 /**
  * @fileoverview Regression (owner order 2026-11-29): `fieldSpecific.accept` was ignored by
  * the file and document fields. The document field took its fixed document list only (a

@@ -1,5 +1,3 @@
-// packages/features/crud/src/__tests__/CrudService.bulk.cache.test.ts
-
 /**
  * @fileoverview A confirmed write patches every cached query of its collection
  * @description Regression tests (owner decision 2026-12-04 F1,
@@ -22,7 +20,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 vi.mock('@donotdev/components', () => ({ toast: vi.fn() }));
 
 vi.mock('@donotdev/core', async () => ({
-  // The CRUD rules run for real (core/schemas crud/).
   ...(await vi.importActual<Record<string, unknown>>('@donotdev/core')),
   generateUUID: () => 'uuid',
   getI18nInstance: () => ({ t: (key: string) => key }),
@@ -89,7 +86,6 @@ function makeService(
   const service = {
     adapter: {
       bulk: vi.fn(bulk),
-      // The stored row the update rules check a patch against (no document cache).
       get: vi.fn(
         async (_collection: string, id: string) =>
           [o1, o2].find((row) => row.id === id) ?? null
@@ -132,7 +128,6 @@ describe('bulk() patches confirmed rows into every cached query', () => {
       deletedIds: [],
       failed: [],
     }));
-    // Overlay removed only once the caches hold the new row: no flash of the old one.
     store.confirmUpdate.mockImplementation(() => {
       expect(queryClient.getQueryData<Row[]>(EXT_KEY)?.[0]).toMatchObject({
         price: 12,

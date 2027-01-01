@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/components/controlled/complex/ControlledRichTextField.tsx
 
 import type { ReactElement } from 'react';
 import { Controller } from 'react-hook-form';

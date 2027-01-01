@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/controlled/index.ts
-
 /**
 
  * @fileoverview Controlled Fields
@@ -10,13 +8,9 @@
 
  */
 
-// Export shared types and utilities
-
 export type { ControlledFieldProps } from './types';
 
 export { convertValidationRules, convertPatternToRegex } from './types';
-
-// Export all controlled components
 
 export * from './input';
 

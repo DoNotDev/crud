@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/fields/display/DropdownDisplay.tsx
-
 /**
  * @fileoverview DropdownDisplay component
  * @description Displays select values as badges
@@ -18,8 +16,7 @@ export interface DropdownDisplayProps {
   /** Value to display */
   value: string;
   /** Translation function */
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: t prop signature shared by field components; narrowing it is a breaking change for callers
-  t: (key: string, options?: Record<string, any>) => string;
+  t: (key: string, options?: Record<string, unknown>) => string;
   /** Additional CSS classes */
   className?: string;
 }
@@ -32,9 +29,7 @@ export interface DropdownDisplayProps {
  * @author AMBROISE PARK Consulting
  */
 export const DropdownDisplay: React.ComponentType<DropdownDisplayProps> = ({
-  config,
   value,
-  t,
   className,
 }) => {
   if (!value) {

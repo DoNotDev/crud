@@ -1,5 +1,3 @@
-// packages/features/crud/src/forms/utils/validateEntity.ts
-
 /**
  * @fileoverview Entity validation utility
  * @description Validates data against entity definition using Valibot.
@@ -101,12 +99,11 @@ export function validateEntity<E extends AnyEntity>(
 ): ValidationResult<Record<string, unknown>> {
   const schemas = createSchemas(entity);
 
-  // Select the appropriate schema based on operation
   const schemaMap = {
     create: schemas.create,
     draft: schemas.draft,
     update: schemas.update,
-    full: schemas.get, // 'full' maps to 'get' for backward compatibility
+    full: schemas.get,
   };
 
   const schema = schemaMap[operation];
@@ -120,7 +117,6 @@ export function validateEntity<E extends AnyEntity>(
     };
   }
 
-  // Transform Valibot issues to our format
   const issues: ValidationIssue[] = result.issues.map((issue) => ({
     path: issue.path?.map((p) => p.key).join('.') || '',
     message: issue.message,

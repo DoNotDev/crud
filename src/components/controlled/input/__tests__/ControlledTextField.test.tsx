@@ -4,11 +4,9 @@ import { describe, it, expect, vi } from 'vitest';
 
 import { ControlledTextField } from '../ControlledTextField';
 
-// Mock @donotdev/components to provide Input and other primitives
 vi.mock('@donotdev/components', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@donotdev/components')>()),
   Input: ({ value, label, info, ref: _ref, ...props }: any) => (
-    // Same default as the real Input: one-time-code unless the caller sets one
     <input
       data-testid="text-input"
       autoComplete="one-time-code"

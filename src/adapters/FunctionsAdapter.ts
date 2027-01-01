@@ -1,5 +1,3 @@
-// packages/features/crud/src/adapters/FunctionsAdapter.ts
-
 /**
  * @fileoverview Firebase Functions Backend Adapter
  * @description HTTP callable Functions adapter for secure CRUD operations
@@ -97,7 +95,6 @@ export class FunctionsAdapter implements ICrudAdapter {
     try {
       const result = await getFn({ id });
       const data = result.data;
-      // Validate response if schema provided
       if (schema) {
         const validated = validateWithSchema(
           schema,
@@ -106,7 +103,6 @@ export class FunctionsAdapter implements ICrudAdapter {
         ) as Record<string, unknown>;
         return { ...validated, id } as T;
       }
-      // Include document ID in result (mirrors FirestoreAdapter contract)
       return { ...(data as Record<string, unknown>), id } as T;
     } catch (error) {
       throw wrapCrudError(error, 'FunctionsAdapter', 'get', collectionName, id);
@@ -183,8 +179,6 @@ export class FunctionsAdapter implements ICrudAdapter {
         ? `listCard_${collectionName}`
         : `list_${collectionName}`;
 
-    // Transform options to server format
-    // Server expects: { where: Array<[field, op, value]>, orderBy: Array[field, dir]>, limit, startAfterId, search }
     const serverParams: {
       where?: Array<[string, string, unknown]>;
       orderBy?: Array<[string, 'asc' | 'desc']>;
@@ -247,10 +241,7 @@ export class FunctionsAdapter implements ICrudAdapter {
     }
   }
 
-  // Functions backend doesn't support subscriptions — return no-op instead of throwing
-  // CrudService guards with `if (!adapter.subscribe)` but the method IS defined,
-  // so throwing would crash callers. Warn + no-op is the correct degradation.
-  subscribe<T>(): () => void {
+  subscribe<_T>(): () => void {
     if (process.env.NODE_ENV === 'development') {
       console.warn(
         '[dndev] FunctionsAdapter: subscriptions not supported. Use Firestore backend for real-time features.'
@@ -259,7 +250,7 @@ export class FunctionsAdapter implements ICrudAdapter {
     return () => {};
   }
 
-  subscribeToCollection<T>(): () => void {
+  subscribeToCollection<_T>(): () => void {
     if (process.env.NODE_ENV === 'development') {
       console.warn(
         '[dndev] FunctionsAdapter: subscriptions not supported. Use Firestore backend for real-time features.'

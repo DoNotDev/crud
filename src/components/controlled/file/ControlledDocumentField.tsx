@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/components/controlled/file/ControlledDocumentField.tsx
 
 import type { ReactElement } from 'react';
 import { Controller } from 'react-hook-form';

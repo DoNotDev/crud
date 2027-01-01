@@ -1,5 +1,3 @@
-// packages/features/crud/src/__tests__/FunctionsAdapter.bulk.test.ts
-
 /**
  * @fileoverview FunctionsAdapter.bulk() — unit tests
  * @description Covers the callable-backed bulk implementation:
@@ -16,11 +14,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-// -----------------------------------------------------------------------------
-// Mocks — @donotdev/core provider registry
-// -----------------------------------------------------------------------------
 
-// The mocked callable — each test clears / rewires the resolved value.
 const callableCall = vi.fn();
 
 vi.mock('@donotdev/core', async () => {
@@ -28,7 +22,6 @@ vi.mock('@donotdev/core', async () => {
     await vi.importActual<typeof import('@donotdev/core')>('@donotdev/core');
   return {
     ...actual,
-    // Provider registry lookup → returns a fake ICallableProvider.
     getProvider: vi.fn((key: string) => {
       if (key !== 'callable') {
         throw new Error(`unexpected provider lookup: ${key}`);
@@ -38,17 +31,11 @@ vi.mock('@donotdev/core', async () => {
   };
 });
 
-// -----------------------------------------------------------------------------
-// Subject under test — imported after mocks are registered.
-// -----------------------------------------------------------------------------
 
 import { BulkCollisionError } from '@donotdev/core';
 
 import { FunctionsAdapter } from '../adapters/FunctionsAdapter';
 
-// -----------------------------------------------------------------------------
-// Helpers
-// -----------------------------------------------------------------------------
 
 interface Event {
   title: string;
@@ -58,9 +45,6 @@ function resetMocks(): void {
   callableCall.mockReset();
 }
 
-// -----------------------------------------------------------------------------
-// Tests
-// -----------------------------------------------------------------------------
 
 describe('FunctionsAdapter.bulk()', () => {
   beforeEach(() => {
@@ -103,7 +87,6 @@ describe('FunctionsAdapter.bulk()', () => {
       deletes: ['e2', 'e3'],
     });
 
-    // Callable invoked exactly once with the correct name and body.
     expect(callableCall).toHaveBeenCalledTimes(1);
     const [functionName, body] = callableCall.mock.calls[0] as [
       string,
@@ -116,7 +99,6 @@ describe('FunctionsAdapter.bulk()', () => {
       deletes: ['e2', 'e3'],
     });
 
-    // Response pass-through, order preserved per bucket.
     expect(result.insertedIds).toEqual(['evt_1', 'evt_2']);
     expect(result.updatedIds).toEqual(['e1']);
     expect(result.deletedIds).toEqual(['e2', 'e3']);
@@ -172,7 +154,6 @@ describe('FunctionsAdapter.bulk()', () => {
 
     await expect(
       adapter.bulk<Event>('events', {
-        // Insert carrying an explicit id that also appears in updates.
         inserts: [{ id: 'y', title: 'A' } as unknown as Event],
         updates: [{ id: 'y', patch: { title: 'renamed' } }],
       })
@@ -191,8 +172,6 @@ describe('FunctionsAdapter.bulk()', () => {
         deletes: ['e1'],
       })
     ).rejects.toMatchObject({
-      // wrapCrudError produces a DoNotDevError whose details.context references the
-      // adapter signature `FunctionsAdapter.bulk(events)`.
       details: expect.objectContaining({ context: expect.stringContaining('FunctionsAdapter.bulk(events)') }),
     });
 
@@ -200,7 +179,6 @@ describe('FunctionsAdapter.bulk()', () => {
   });
 
   it('malformed server response (missing insertedIds) fails loud — not a silent empty result', async () => {
-    // Response is missing `insertedIds` — Valibot parse must reject.
     callableCall.mockResolvedValueOnce({
       updatedIds: [],
       deletedIds: [],
@@ -213,8 +191,6 @@ describe('FunctionsAdapter.bulk()', () => {
     });
 
     await expect(promise).rejects.toThrow();
-    // And the error message surfaces as a clean adapter error, not an empty
-    // pass-through.
     await expect(promise).rejects.toMatchObject({
       message: expect.stringContaining('FunctionsAdapter.bulk'),
     });
@@ -222,7 +198,7 @@ describe('FunctionsAdapter.bulk()', () => {
 
   it('malformed server response (wrong id type) fails loud', async () => {
     callableCall.mockResolvedValueOnce({
-      insertedIds: [42], // number, schema requires string
+      insertedIds: [42],
       updatedIds: [],
       deletedIds: [],
     });

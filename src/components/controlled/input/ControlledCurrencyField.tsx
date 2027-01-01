@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/components/controlled/input/ControlledCurrencyField.tsx
 
 import type { ReactElement } from 'react';
 import { Controller } from 'react-hook-form';
@@ -31,28 +30,11 @@ export function ControlledCurrencyField(
       control={control}
       rules={validation ? convertValidationRules(validation) : undefined}
       render={({ field, fieldState }) => {
-        // CurrencyFieldComponent expects value in cents, but we store as regular number
-        // Convert to cents for display/input, convert back on change
         const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-          // CurrencyFieldComponent returns value in cents via e.target.value
-          const cents = e.target.value;
-          if (cents === null || cents === undefined || cents === '') {
-            field.onChange(null);
-            return;
-          }
-          // Convert cents back to regular number
-          const numValue =
-            typeof cents === 'number'
-              ? cents / 100
-              : parseFloat(String(cents)) / 100;
-          if (!isNaN(numValue)) {
-            field.onChange(numValue);
-          } else {
-            field.onChange(null);
-          }
+          const cents = parseFloat(e.target.value);
+          field.onChange(Number.isNaN(cents) ? null : cents / 100);
         };
 
-        // Convert regular number to cents for CurrencyFieldComponent
         // why: RHF types field.value as any for FieldValues; the stored value is a plain number
         const centsValue =
           field.value != null && !isNaN(field.value as number)

@@ -1,4 +1,3 @@
-import { createRef } from 'react';
 import {
   cleanup,
   fireEvent,
@@ -6,6 +5,7 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react';
+import { createRef } from 'react';
 import { useForm } from 'react-hook-form';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -14,7 +14,6 @@ import PhoneNumberComponent, {
 } from '../../../form/fields/PhoneNumberComponent';
 import { ControlledPhoneField } from '../ControlledPhoneField';
 
-// Keep the actual phone component and Input: mocking Input would hide lost DOM events.
 vi.mock('../../../form/fields', async () => ({
   PhoneNumberComponent: (
     await import('../../../form/fields/PhoneNumberComponent')
@@ -23,13 +22,13 @@ vi.mock('../../../form/fields', async () => ({
 
 vi.mock('@donotdev/core', () => ({
   Flag: () => null,
-  COUNTRIES: [
+  useTranslation: () => ({ t: (key: string) => key, language: 'en' }),
+  getCountries: () => [
     { code: 'FR', dialCode: '+33', flagCode: 'FR', name: 'France' },
     { code: 'KR', dialCode: '+82', flagCode: 'KR', name: 'South Korea' },
   ],
 }));
 
-// Avoid loading unrelated form utilities through the barrel.
 vi.mock(
   '../../../../forms/utils',
   async () => import('../../../../forms/utils/emptyValue')

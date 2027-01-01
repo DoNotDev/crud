@@ -1,5 +1,3 @@
-// packages/features/crud/src/workflows/WorkflowPersistence.ts
-
 /**
  * @fileoverview Workflow persistence adapter
  * @description Saves and restores workflow progress to/from localStorage.
@@ -31,9 +29,7 @@ export function saveWorkflowState(
   try {
     const key = `${STORAGE_PREFIX}${workflowId}`;
     localStorage.setItem(key, JSON.stringify(state));
-  } catch {
-    // localStorage may be full or unavailable — silently ignore
-  }
+  } catch {}
 }
 
 /**
@@ -60,7 +56,5 @@ export function clearWorkflowState(workflowId: string): void {
   try {
     const key = `${STORAGE_PREFIX}${workflowId}`;
     localStorage.removeItem(key);
-  } catch {
-    // Silently ignore
-  }
+  } catch {}
 }

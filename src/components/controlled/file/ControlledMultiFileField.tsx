@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/components/controlled/file/ControlledMultiFileField.tsx
 
 import type { ReactElement } from 'react';
 import { Controller } from 'react-hook-form';
@@ -32,8 +31,6 @@ export function ControlledMultiFileField(
       control={control}
       rules={validation ? convertValidationRules(validation) : undefined}
       render={({ field, fieldState }) => {
-        // Normalize value to array
-
         const arrayValue = Array.isArray(field.value)
           ? field.value
           : field.value

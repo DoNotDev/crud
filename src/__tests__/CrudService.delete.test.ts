@@ -1,5 +1,3 @@
-// packages/features/crud/src/__tests__/CrudService.delete.test.ts
-
 /**
  * @fileoverview Delete cache semantics
  * @description

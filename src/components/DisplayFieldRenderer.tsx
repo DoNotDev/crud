@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/components/DisplayFieldRenderer.tsx
 
 /**
  * @fileoverview DisplayFieldRenderer component
@@ -11,7 +10,7 @@
  * @author AMBROISE PARK Consulting
  */
 
-import type { ReactElement } from 'react';
+import type { CSSProperties, ReactElement } from 'react';
 
 import { Text, Stack } from '@donotdev/components';
 import {
@@ -40,11 +39,40 @@ export interface DisplayFieldRendererProps<T extends FieldType = FieldType> {
   /** Field configuration */
   config: EntityField<T>;
   /** Current field value */
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: exported signature; narrowing it is a breaking change for importers (deferred to a major, any-audit 2026-11-11)
-  value: any;
+  value: unknown;
   /** Translation function */
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: t prop signature shared by field components; narrowing it is a breaking change for callers
-  t: (key: string, options?: Record<string, any>) => string;
+  t: (key: string, options?: Record<string, unknown>) => string;
+}
+
+const MUTED_STYLE: CSSProperties = { color: 'var(--muted-foreground)' };
+
+const ROW_STYLE: CSSProperties = {
+  marginBottom: 'var(--gap-sm)',
+  padding: 'var(--gap-sm)',
+  minHeight: '38px',
+  alignItems: 'center',
+};
+
+const LABEL_STYLE: CSSProperties = {
+  fontSize: 'var(--font-size-sm)',
+  fontWeight: 500,
+  minWidth: 'fit-content',
+  flexShrink: 0,
+};
+
+const VALUE_STYLE: CSSProperties = {
+  flex: 1,
+  display: 'flex',
+  alignItems: 'center',
+};
+
+/** Muted text: a plain span in a list cell (`compact`), else a `Text`. */
+function mutedText(text: string, compact: boolean): ReactElement {
+  return compact ? (
+    <span style={MUTED_STYLE}>{text}</span>
+  ) : (
+    <Text variant="muted">{text}</Text>
+  );
 }
 
 function warnUnregistered(config: EntityField): void {
@@ -111,51 +139,39 @@ function registryTextFormatter(
  * @param value - Field value to format
  * @param config - Field configuration
  * @param t - Translation function
- * @param options - Formatting options
- * @param options.compact - List-cell formatting: price amount only (`fieldColumnTitle` puts
+ * @param given - Formatting options
+ * @param given.compact - List-cell formatting: price amount only (`fieldColumnTitle` puts
  *   "VAT incl." in the column title), booleans as a check icon, images as a 40 px thumbnail
  *   (a neutral tile when empty), plain spans for empty values
- * @param options.asString - Text only (card titles, SEO, placeholders): translated Yes / No,
+ * @param given.asString - Text only (card titles, SEO, placeholders): translated Yes / No,
  *   option labels, price with its VAT note
- * @param options.referenceData - Resolved reference labels (`useReferenceResolver`): a
+ * @param given.referenceData - Resolved reference labels (`useReferenceResolver`): a
  *   reference shows its label instead of its id
  * @returns Formatted value as string or ReactElement
  */
 export function formatValue(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: exported signature; narrowing it is a breaking change for importers (deferred to a major, any-audit 2026-11-11)
-  value: any,
+  value: unknown,
   config: EntityField,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: t prop signature shared by field components; narrowing it is a breaking change for callers
-  t: (key: string, options?: Record<string, any>) => string,
-  options?: DisplayFormatterOptions
+  t: (key: string, options?: Record<string, unknown>) => string,
+  given?: DisplayFormatterOptions
 ): string | ReactElement {
-  // Auto-resolve locale from i18n singleton when not explicitly provided
-  if (options && !options.locale) {
-    options.locale = getI18nInstance()?.language;
-  } else if (!options) {
-    options = { locale: getI18nInstance()?.language };
-  }
+  const options: DisplayFormatterOptions = {
+    ...given,
+    locale: given?.locale || getI18nInstance()?.language,
+  };
   const compact = options.compact ?? false;
   const asString = options.asString ?? false;
 
-  // displayValue resolver: cross-field conditional display at entity level
-  // (null hides the field, a string overrides the display)
   const resolvedByEntity = Boolean(config.options?.displayValue && options.item);
 
   if (!resolvedByEntity && isEmptyFieldValue(value)) {
     if (asString) return '—';
-    // A list cell keeps the image column's rhythm: a neutral tile, not a dash
     if (compact && (config.type === 'image' || config.type === 'images')) {
       return <ImagePlaceholder />;
     }
-    return compact ? (
-      <span style={{ color: 'var(--muted-foreground)' }}>—</span>
-    ) : (
-      <Text variant="muted">—</Text>
-    );
+    return mutedText('—', compact);
   }
 
-  // Text: displayValue, displayKey (format first, then interpolate), asString
   if (asString || resolvedByEntity || config.options?.displayKey) {
     const text = formatFieldText(value, config, t, {
       item: options.item,
@@ -171,25 +187,13 @@ export function formatValue(
     try {
       return formatter(value, config, t, options);
     } catch (error) {
-      // Log error but don't crash - return safe fallback
       warnFormatError(config, error);
-      return compact ? (
-        <span style={{ color: 'var(--muted-foreground)' }}>
-          {String(value)}
-        </span>
-      ) : (
-        <Text variant="muted">{String(value)}</Text>
-      );
+      return mutedText(String(value), compact);
     }
   }
 
-  // Fallback for unregistered types - return safe display instead of crashing
   warnUnregistered(config);
-  return compact ? (
-    <span style={{ color: 'var(--muted-foreground)' }}>{String(value)}</span>
-  ) : (
-    <Text variant="muted">{String(value)}</Text>
-  );
+  return mutedText(String(value), compact);
 }
 
 /**
@@ -221,30 +225,16 @@ export function DisplayFieldRenderer<T extends FieldType = FieldType>({
     <Stack
       direction="row"
       align="baseline"
-      style={{
-        marginBottom: 'var(--gap-sm)',
-        padding: 'var(--gap-sm)',
-        minHeight: '38px',
-        alignItems: 'center',
-      }}
+      style={ROW_STYLE}
     >
       <Text
         variant="muted"
-        style={{
-          fontSize: 'var(--font-size-sm)',
-          fontWeight: 500,
-          minWidth: 'fit-content',
-          flexShrink: 0,
-        }}
+        style={LABEL_STYLE}
       >
         {tCrud('form.labelColon', { label })}
       </Text>
       <div
-        style={{
-          flex: 1,
-          display: 'flex',
-          alignItems: 'center',
-        }}
+        style={VALUE_STYLE}
       >
         {typeof formattedValue === 'string' ? (
           <Text>{formattedValue}</Text>

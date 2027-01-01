@@ -1,5 +1,3 @@
-// packages/features/crud/src/utils/matchesFilter.ts
-
 /**
  * @fileoverview Standalone filter matching utility
  * @description Pure function to check if an item value matches a filter value.
@@ -10,12 +8,17 @@
  * @author AMBROISE PARK Consulting
  */
 
+import { isCalendarDate } from '@donotdev/core';
 import type { FieldFilterConfig } from '@donotdev/core';
 
 import { getFilterType } from '../fieldTypeRegistry';
 
 /** Filter types whose values are option codes or ids: matched exactly, any-of. */
-const OPTION_FILTER_TYPES = new Set(['select', 'multiselect', 'reference']);
+export const OPTION_FILTER_TYPES: ReadonlySet<string> = new Set([
+  'select',
+  'multiselect',
+  'reference',
+]);
 
 /** The stored values of an option field: each item of an array, else the value; empty ones left out. */
 export function storedOptionsOf(value: unknown): string[] {
@@ -54,6 +57,101 @@ function matchesOptions(
   return values.some((value) => wanted.has(value));
 }
 
+/** Range field types whose value is a day or an instant; the other range types hold numbers. */
+const DATE_TYPES = new Set([
+  'date',
+  'datetime-local',
+  'timestamp',
+  'month',
+  'week',
+]);
+
+/**
+ * How a `range` field type compares: `date` (a day, an instant, the first day of a month
+ * or ISO week), `time` (`HH:mm`), else `number` (a price by its amount).
+ */
+export function rangeKindOf(fieldType: string): 'date' | 'time' | 'number' {
+  if (fieldType === 'time') return 'time';
+  return DATE_TYPES.has(fieldType) ? 'date' : 'number';
+}
+
+/** The number a number, year or price (its `amount`) field holds; NaN when none. */
+export function numericValueOf(value: unknown): number {
+  return Number(
+    typeof value === 'object' && value !== null
+      ? (value as { amount?: number }).amount
+      : value
+  );
+}
+
+const DAY_MS = 86_400_000;
+const ISO_WEEK = /^(\d{4})-W(\d{2})$/;
+
+/** A stored date value in ms (an ISO week: its Monday); NaN when it is not one. */
+function instantOf(value: unknown): number {
+  if (value instanceof Date) return value.getTime();
+  if (typeof value === 'number') return value;
+  if (typeof value !== 'string') return NaN;
+  const week = ISO_WEEK.exec(value);
+  if (!week) return new Date(value).getTime();
+  const january4 = Date.UTC(Number(week[1]), 0, 4);
+  const weekday = (new Date(january4).getUTCDay() + 6) % 7;
+  return january4 + ((Number(week[2]) - 1) * 7 - weekday) * DAY_MS;
+}
+
+/** The `YYYY-MM-DDTHH:mm…` text (UTC) of a stored date value; `''` when it is not one. */
+function isoOf(value: unknown): string {
+  const date = new Date(instantOf(value));
+  return Number.isNaN(date.getTime()) ? '' : date.toISOString();
+}
+
+type DayAndTime = { date: string; time?: string };
+type Bound = string | DayAndTime | undefined;
+
+/** Whether a range bound is set. */
+const isSet = (bound: Bound): bound is string | DayAndTime =>
+  !!(typeof bound === 'object' ? bound.date : bound);
+
+/** A date range bound in ms; a day without a time ends at its last millisecond as `max`. */
+function dateBound(bound: string | DayAndTime, isMax: boolean): number {
+  if (typeof bound === 'string') {
+    const start = new Date(bound).getTime();
+    return isMax && isCalendarDate(bound) ? start + DAY_MS - 1 : start;
+  }
+  const time = bound.time
+    ? `${bound.time}:00`
+    : isMax
+      ? '23:59:59'
+      : '00:00:00';
+  return new Date(`${bound.date}T${time}`).getTime();
+}
+
+/** Whether a value of a `range` field lies within the set bounds, both included. */
+function matchesRange(
+  itemValue: unknown,
+  { min, max }: { min?: Bound; max?: Bound },
+  fieldType: string
+): boolean {
+  const kind = rangeKindOf(fieldType);
+  if (kind !== 'date' && typeof min === 'object') return false;
+  if (!isSet(min) && !isSet(max)) return true;
+  if (itemValue === null || itemValue === undefined) return !isSet(min);
+
+  if (kind === 'time') {
+    const time = String(itemValue).slice(0, 5);
+    return (!isSet(min) || time >= min) && (!isSet(max) || time <= max);
+  }
+  const value =
+    kind === 'date' ? instantOf(itemValue) : numericValueOf(itemValue);
+  if (Number.isNaN(value)) return false;
+  const limit = (bound: string | DayAndTime, isMax: boolean) =>
+    kind === 'date' ? dateBound(bound, isMax) : Number(bound);
+  return (
+    (!isSet(min) || value >= limit(min, false)) &&
+    (!isSet(max) || value <= limit(max, true))
+  );
+}
+
 /**
  * Pure filter matching utility — checks if an item value matches a filter value.
  *
@@ -63,12 +161,8 @@ function matchesOptions(
  *   equality. An array item value (multiselect) matches when any of its items is
  *   selected; an array filter value selects any of its values (any-of). A value
  *   holding `filter.wildcard`, or empty on a field that has one, matches any selection.
- * - `range` (number, price amount, date): min/max; `rating`: minimum
- *
- * Null/undefined handling for range filters:
- * - MIN only → exclude null/undefined
- * - MAX only → include null/undefined
- * - MIN + MAX → exclude null/undefined
+ * - `range` (number, price amount, date, time): min/max, both included (a `max` day up to
+ *   its end; a month or week by its first day); `rating`: minimum
  *
  * Null/undefined handling for range filters:
  * - MIN only → exclude null/undefined
@@ -95,8 +189,7 @@ function matchesOptions(
  * ```
  */
 export function matchesFilter(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: exported signature; narrowing it is a breaking change for importers (deferred to a major, any-audit 2026-11-11)
-  itemValue: any,
+  itemValue: unknown,
 
   filterValue:
     | string
@@ -117,308 +210,37 @@ export function matchesFilter(
 
   const wildcard = filterConfig?.wildcard;
 
-  // Handle multiple date filter (array of dates)
+  const filterType = getFilterType(fieldType);
+  const isOption = !!filterType && OPTION_FILTER_TYPES.has(filterType);
+  const isDate = filterType === 'range' && rangeKindOf(fieldType) === 'date';
+
   if (Array.isArray(filterValue)) {
     if (filterValue.length === 0) return true;
-
-    const filterType = getFilterType(fieldType);
-    const isDate =
-      filterType === 'range' &&
-      (fieldType === 'date' ||
-        fieldType === 'datetime-local' ||
-        fieldType === 'timestamp');
-
-    if (!isDate) {
-      // Option fields: any of the selected values (array item values: any item)
-      if (filterType && OPTION_FILTER_TYPES.has(filterType)) {
-        return matchesOptions(itemValue, filterValue, wildcard);
-      }
-      // Other non-date arrays: itemValue equals one of the values
-      return filterValue.some((fv) => {
-        if (typeof fv === 'object' && 'date' in fv) {
-          const dateStr = fv.date;
-          if (itemValue == null) return false;
-          const d = itemValue instanceof Date ? itemValue : new Date(itemValue);
-          if (isNaN(d.getTime())) return false;
-          return d.toISOString().split('T')[0] === dateStr;
-        }
-        return String(itemValue) === String(fv);
-      });
-    }
-
-    // Date array: check if item's date matches any in the array
-    if (itemValue == null) return false;
-    const parsedDate =
-      itemValue instanceof Date ? itemValue : new Date(itemValue);
-    if (isNaN(parsedDate.getTime())) return false;
-    const itemDateStr = parsedDate.toISOString().split('T')[0];
-
-    return filterValue.some((fv) => {
-      if (typeof fv === 'string') {
-        return itemDateStr === fv;
-      }
-      if (typeof fv === 'object' && 'date' in fv) {
-        return itemDateStr === fv.date;
-      }
-      return false;
+    if (isOption) return matchesOptions(itemValue, filterValue, wildcard);
+    const day = isoOf(itemValue).slice(0, 10);
+    return filterValue.some((wanted) => {
+      if (typeof wanted === 'object') return day !== '' && day === wanted.date;
+      return isDate ? day === wanted : String(itemValue) === wanted;
     });
   }
 
-  // Handle single date filter with time (datetime object)
   if (
     typeof filterValue === 'object' &&
     'date' in filterValue &&
-    !('min' in filterValue) &&
-    !Array.isArray(filterValue)
+    !('min' in filterValue)
   ) {
-    const filterType = getFilterType(fieldType);
-    const isDate =
-      filterType === 'range' &&
-      (fieldType === 'date' ||
-        fieldType === 'datetime-local' ||
-        fieldType === 'timestamp');
-
     if (!isDate) return false;
-
-    const filterDate = filterValue.date;
-    if (!filterDate) return true;
-
-    if (itemValue === null || itemValue === undefined) return false;
-
-    const itemDateStr =
-      itemValue instanceof Date
-        ? itemValue.toISOString().split('T')[0]
-        : new Date(itemValue).toISOString().split('T')[0];
-
-    // For datetime fields, also check time if provided
-    if (
-      (fieldType === 'datetime-local' || fieldType === 'timestamp') &&
-      filterValue.time
-    ) {
-      const itemTimeStr =
-        itemValue instanceof Date
-          ? itemValue.toISOString().slice(11, 16)
-          : new Date(itemValue).toISOString().slice(11, 16);
-      return itemDateStr === filterDate && itemTimeStr === filterValue.time;
-    }
-
-    return itemDateStr === filterDate;
+    const { date, time } = filterValue;
+    if (!date) return true;
+    const iso = isoOf(itemValue);
+    const hasTime = fieldType === 'datetime-local' || fieldType === 'timestamp';
+    return (
+      iso.slice(0, 10) === date &&
+      (!hasTime || !time || iso.slice(11, 16) === time)
+    );
   }
-
-  // Handle range filters (min/max for numbers and dates)
-
-  if (typeof filterValue === 'object' && 'min' in filterValue) {
-    const filterType = getFilterType(fieldType);
-
-    if (!filterType) {
-      // Unknown field type — pass through rather than crashing the .filter() call chain.
-      // Throwing inside Array.filter() kills the entire render; warn in dev only.
-      if (process.env.NODE_ENV === 'development') {
-        console.warn(
-          `[dndev] matchesFilter: field type "${fieldType}" not registered. Skipping filter.`
-        );
-      }
-      return true;
-    }
-
-    const isDate =
-      filterType === 'range' &&
-      (fieldType === 'date' ||
-        fieldType === 'datetime-local' ||
-        fieldType === 'timestamp');
-
-    const isNumber = filterType === 'range' && !isDate;
-
-    const isPrice = fieldType === 'price';
-
-    // Price field: filter by amount (value.amount)
-
-    const numValueForRange =
-      isPrice && itemValue != null && typeof itemValue === 'object'
-        ? Number((itemValue as { amount?: number }).amount)
-        : isNumber && itemValue != null
-          ? typeof itemValue === 'number'
-            ? itemValue
-            : Number(itemValue)
-          : NaN;
-
-    if (isNumber || isPrice) {
-      // Type guard: ensure this is a string range, not datetime range
-      if (
-        typeof filterValue.min === 'object' &&
-        filterValue.min !== null &&
-        'date' in filterValue.min
-      ) {
-        return false; // Datetime range objects don't apply to numbers
-      }
-
-      // Type assertion: for numbers, filterValue is always { min?: string; max?: string }
-      const numRange = filterValue as { min?: string; max?: string };
-      const hasMin = typeof numRange.min === 'string' && numRange.min !== '';
-      const hasMax = typeof numRange.max === 'string' && numRange.max !== '';
-
-      // If min is set but max is not: only show defined values >= min (exclude null/undefined)
-
-      if (hasMin && !hasMax) {
-        if (itemValue === null || itemValue === undefined) return false;
-
-        if (isNaN(numValueForRange)) return false;
-
-        return numValueForRange >= Number(numRange.min!);
-      }
-
-      // If max is set but min is not: show value <= max OR null/undefined
-
-      if (!hasMin && hasMax) {
-        if (itemValue === null || itemValue === undefined) return true;
-
-        if (isNaN(numValueForRange)) return false;
-
-        return numValueForRange <= Number(numRange.max!);
-      }
-
-      // If both are set: show min <= value <= max (exclude null/undefined)
-
-      if (hasMin && hasMax) {
-        if (itemValue === null || itemValue === undefined) return false;
-
-        if (isNaN(numValueForRange)) return false;
-
-        return (
-          numValueForRange >= Number(numRange.min!) &&
-          numValueForRange <= Number(numRange.max!)
-        );
-      }
-
-      // If neither is set: no filter (shouldn't happen, but handle gracefully)
-
-      return true;
-    }
-
-    if (isDate) {
-      // Handle datetime range objects with time
-      if (
-        typeof filterValue.min === 'object' &&
-        filterValue.min !== null &&
-        'date' in filterValue.min &&
-        !('min' in filterValue.min)
-      ) {
-        // Type assertion: this is a datetime range object
-        const datetimeRange = filterValue as {
-          min?: { date: string; time?: string };
-          max?: { date: string; time?: string };
-        };
-        const minObj = datetimeRange.min;
-        const maxObj = datetimeRange.max;
-
-        const hasMin = minObj?.date && minObj.date !== '';
-        const hasMax = maxObj?.date && maxObj.date !== '';
-
-        if (hasMin && !hasMax) {
-          if (itemValue === null || itemValue === undefined) return false;
-          const dateValue =
-            itemValue instanceof Date
-              ? itemValue
-              : new Date(itemValue as string);
-          if (isNaN(dateValue.getTime())) return false;
-          const minDate = new Date(
-            minObj.date + (minObj.time ? `T${minObj.time}:00` : 'T00:00:00')
-          );
-          return dateValue >= minDate;
-        }
-
-        if (!hasMin && hasMax && maxObj) {
-          if (itemValue === null || itemValue === undefined) return true;
-          const dateValue =
-            itemValue instanceof Date
-              ? itemValue
-              : new Date(itemValue as string);
-          if (isNaN(dateValue.getTime())) return false;
-          const maxDate = new Date(
-            maxObj.date + (maxObj.time ? `T${maxObj.time}:00` : 'T23:59:59')
-          );
-          return dateValue <= maxDate;
-        }
-
-        if (hasMin && hasMax && maxObj) {
-          if (itemValue === null || itemValue === undefined) return false;
-          const dateValue =
-            itemValue instanceof Date
-              ? itemValue
-              : new Date(itemValue as string);
-          if (isNaN(dateValue.getTime())) return false;
-          const minDate = new Date(
-            minObj!.date + (minObj!.time ? `T${minObj!.time}:00` : 'T00:00:00')
-          );
-          const maxDate = new Date(
-            maxObj!.date + (maxObj!.time ? `T${maxObj!.time}:00` : 'T23:59:59')
-          );
-          return dateValue >= minDate && dateValue <= maxDate;
-        }
-
-        return true;
-      }
-
-      // Handle string range (legacy format)
-      // Type assertion: for date strings, filterValue is { min?: string; max?: string }
-      const dateRange = filterValue as { min?: string; max?: string };
-      const hasMin = typeof dateRange.min === 'string' && dateRange.min !== '';
-      const hasMax = typeof dateRange.max === 'string' && dateRange.max !== '';
-
-      // If min is set but max is not: only show defined dates >= min (exclude null/undefined)
-      if (hasMin && !hasMax) {
-        if (itemValue === null || itemValue === undefined) return false;
-        const dateValue =
-          itemValue instanceof Date ? itemValue : new Date(itemValue as string);
-        if (isNaN(dateValue.getTime())) return false;
-        return dateValue >= new Date(dateRange.min!);
-      }
-
-      // If max is set but min is not: show date <= max OR null/undefined (include null/undefined)
-      if (!hasMin && hasMax) {
-        if (itemValue === null || itemValue === undefined) return true;
-        const dateValue =
-          itemValue instanceof Date ? itemValue : new Date(itemValue as string);
-        if (isNaN(dateValue.getTime())) return false;
-        return dateValue <= new Date(dateRange.max!);
-      }
-
-      // If both are set: show min <= date <= max (exclude null/undefined)
-      if (hasMin && hasMax) {
-        if (itemValue === null || itemValue === undefined) return false;
-        const dateValue =
-          itemValue instanceof Date ? itemValue : new Date(itemValue as string);
-        if (isNaN(dateValue.getTime())) return false;
-        return (
-          dateValue >= new Date(dateRange.min!) &&
-          dateValue <= new Date(dateRange.max!)
-        );
-      }
-
-      // If neither is set: no filter (shouldn't happen, but handle gracefully)
-      return true;
-    }
-  }
-
-  // Rating filter: simple "min and above" comparison
-  if (
-    typeof filterValue === 'string' &&
-    getFilterType(fieldType) === 'rating'
-  ) {
-    if (itemValue === null || itemValue === undefined) return false;
-    const minRating = Number(filterValue);
-    const itemRating =
-      typeof itemValue === 'number' ? itemValue : Number(itemValue);
-    if (isNaN(minRating) || isNaN(itemRating)) return false;
-    return itemRating >= minRating;
-  }
-
-  // Handle special field types
-
-  const filterType = getFilterType(fieldType);
 
   if (!filterType) {
-    // Same as above — unknown type passes through, never throws inside .filter().
     if (process.env.NODE_ENV === 'development') {
       console.warn(
         `[dndev] matchesFilter: field type "${fieldType}" not registered. Skipping filter.`
@@ -427,32 +249,29 @@ export function matchesFilter(
     return true;
   }
 
-  if (filterType === 'address') {
-    // Address is stored as object with formatted_address string
-
-    if (itemValue === null || itemValue === undefined) return false;
-
-    if (typeof itemValue === 'object' && 'formatted_address' in itemValue) {
-      return String(itemValue.formatted_address)
-        .toLowerCase()
-
-        .includes(String(filterValue).toLowerCase());
-    }
-
-    return false;
+  if (
+    filterType === 'range' &&
+    typeof filterValue === 'object' &&
+    !('date' in filterValue)
+  ) {
+    return matchesRange(itemValue, filterValue, fieldType);
   }
 
-  if (OPTION_FILTER_TYPES.has(filterType)) {
-    // Option codes / ids: exact match (array item values: any item)
-    return matchesOptions(itemValue, [filterValue], wildcard);
-  }
-
-  // Free text: case-insensitive substring. Null/undefined values are excluded.
+  if (isOption) return matchesOptions(itemValue, [filterValue], wildcard);
 
   if (itemValue === null || itemValue === undefined) return false;
 
+  if (filterType === 'rating' && typeof filterValue === 'string') {
+    return Number(itemValue) >= Number(filterValue);
+  }
+
+  if (filterType === 'address') {
+    if (typeof itemValue !== 'object' || !('formatted_address' in itemValue)) {
+      return false;
+    }
+    itemValue = itemValue.formatted_address;
+  }
   return String(itemValue)
     .toLowerCase()
-
     .includes(String(filterValue).toLowerCase());
 }

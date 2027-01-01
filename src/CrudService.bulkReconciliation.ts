@@ -9,17 +9,15 @@ export function createBulkReconciliation(self: CrudServiceInternal, operation: s
     const previous = queues.get(collection) ?? Promise.resolve();
     const next = previous.then(async () => {
       try {
-        // withTimeout observes the underlying promise even if it settles late.
         await withTimeout(Promise.resolve().then(() => self.invalidateCollection(collection)), DEFAULT_CRUD_TIMEOUT);
       } catch (error) {
-        // Cancellation prevents a stale TanStack fetch from publishing after a newer one.
         try {
           const cancellation = self.getQueryClient().cancelQueries({ queryKey: ['crud', collection] });
           void Promise.resolve(cancellation).catch(() => {});
-        } catch { /* diagnostics must not replace the write outcome */ }
+        } catch {  }
         try {
           handleError(error, { context: { operation, collection }, showNotification: false });
-        } catch { /* detached diagnostics must never reject */ }
+        } catch {  }
       }
     });
     queues.set(collection, next);

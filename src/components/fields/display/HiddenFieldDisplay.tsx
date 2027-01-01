@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/fields/display/HiddenFieldDisplay.tsx
-
 /**
  * @fileoverview HiddenFieldDisplay component
  * @description Hidden fields are not displayed
@@ -19,8 +17,7 @@ export interface HiddenFieldDisplayProps {
   /** Value to display */
   value: string;
   /** Translation function */
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: t prop signature shared by field components; narrowing it is a breaking change for callers
-  t: (key: string, options?: Record<string, any>) => string;
+  t: (key: string, options?: Record<string, unknown>) => string;
   /** Additional CSS classes */
   className?: string;
 }

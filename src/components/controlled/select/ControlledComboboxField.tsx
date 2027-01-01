@@ -1,15 +1,14 @@
 'use client';
-// packages/features/crud/src/components/controlled/select/ControlledComboboxField.tsx
 
-import { useMemo, useEffect, useRef } from 'react';
+import { useMemo } from 'react';
 import type { ReactElement } from 'react';
 import { Controller, useWatch, useFormContext } from 'react-hook-form';
-import type { FieldValues, Path } from 'react-hook-form';
 
 import { fromInputValue, translateLabel } from '../../../forms/utils';
 import { ComboboxComponent } from '../../form/fields';
 import { fieldInfo } from '../fieldOptions';
 import { convertValidationRules, type ControlledFieldProps } from '../types';
+import { useDependentValue } from './useDependentValue';
 
 /**
 
@@ -31,11 +30,8 @@ export function ControlledComboboxField(
   const formContext = useFormContext();
 
   const setValue = formContext?.setValue;
-  const resetField = formContext?.resetField;
 
   const formValues = useWatch({ control });
-
-  // Handle dependsOn
 
   const dependsOn =
     'dependsOn' in fieldConfig ? fieldConfig.dependsOn : undefined;
@@ -43,7 +39,7 @@ export function ControlledComboboxField(
   const parentValue =
     dependsOn && formValues ? formValues[dependsOn.field] : undefined;
 
-  // Resolve options - support static arrays and dynamic functions
+  useDependentValue(name, dependsOn?.field, validation?.options);
 
   const comboboxOptions = useMemo(() => {
     const options = validation?.options;
@@ -56,23 +52,6 @@ export function ControlledComboboxField(
 
     return options;
   }, [validation?.options, formValues, parentValue]);
-
-  // Reset this field when parent changes and current value is no longer valid
-  const prevParentRef = useRef<unknown>(undefined);
-  useEffect(() => {
-    const prev = prevParentRef.current;
-    prevParentRef.current = parentValue;
-    if (prev === undefined) return; // skip mount
-    if (prev === parentValue) return;
-    const currentValue = formValues?.[name];
-    if (!currentValue) return;
-    const validValues = comboboxOptions.map((o) => o.value);
-    if (!validValues.includes(currentValue) && resetField) {
-      resetField(name);
-    }
-  }, [parentValue]);
-
-  // Translate option labels
 
   const translatedOptions = useMemo(() => {
     return comboboxOptions.map((opt) => ({

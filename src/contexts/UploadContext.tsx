@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/contexts/UploadContext.tsx
 
 /**
  * @fileoverview Upload Context
@@ -45,7 +44,6 @@ import type { AnyEntity } from '@donotdev/core';
 import { useFormStore } from '../stores/FormStore';
 import type { FormUploadTarget } from '../stores/FormStore';
 
-// Simple string context - no object wrapper, no state needed
 const UploadContext = createContext<string | undefined>(undefined);
 
 /** Props for the {@link UploadProvider} component. */

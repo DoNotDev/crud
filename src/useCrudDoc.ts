@@ -1,5 +1,3 @@
-// packages/features/crud/src/useCrudDoc.ts
-
 /**
  * @fileoverview useCrudDoc Hook - Reactive Single Document
  * @description Reads one document through the TanStack Query cache and stays in sync
@@ -125,7 +123,6 @@ export function useCrudDoc<
 ): UseCrudDocReturn<T> {
   const enabled = options.enabled ?? true;
 
-  // 1. Feature status (global) + collection setup — always called (hook order)
   const status = useCrud('status');
   const isAvailable = status === FEATURE_STATUS.READY;
   const {
@@ -135,20 +132,16 @@ export function useCrudDoc<
     _scope: scope,
   } = useCrud<T>(entityOrCollection, options);
 
-  // 2. Pending optimistic operation on this document
   const optimistic = useCrudStore((state) =>
     id ? state.collections[collection]?.optimistic[id] : undefined
   ) as OptimisticMeta | undefined;
 
-  // 3. Query descriptor — same key and read path as get()
   const service = isAvailable ? getCrudServiceInstance() : null;
   const query =
     service && schemas && id
       ? service.getDocQueryOptions<T>(collection, id, schemas.get, cacheOptions)
       : null;
 
-  // 4. Subscribe to the cache entry. A document already in a list cache (full visible
-  // record) starts from that row: no request until the list entry is stale.
   const queryClient = useQueryClient();
   const listed =
     query && id ? cachedListRow<T>(queryClient, collection, id) : undefined;
@@ -159,7 +152,6 @@ export function useCrudDoc<
     error: queryError,
     refetch,
   } = useQuery<T | null>({
-    // `null` id slot: cannot collide with a real document id
     queryKey: query?.queryKey ?? ['crud', collection, 'get', null],
     queryFn: query?.queryFn ?? (() => Promise.resolve(null)),
     staleTime: query?.staleTime,
@@ -170,10 +162,8 @@ export function useCrudDoc<
     enabled: enabled && !!query,
   });
 
-  // 5. Server render: fetch before rendering (see useServerPrefetch)
   useServerPrefetch(query, enabled, scope);
 
-  // 5b. Translated fields in the current language (cache keeps stored rows)
   const translateDoc = useRowTranslator(entityOrCollection, options);
   const data = useMemo(
     () => translateDoc(applyOptimisticToDoc(queryData ?? null, optimistic)),
@@ -181,19 +171,12 @@ export function useCrudDoc<
   );
   const onServer = !isClient();
 
-  // Stable: consumers may list it in effect dependencies. Guarded: refetch() runs even a
-  // disabled query, which would cache the placeholder's null under the shared no-id key.
   const hasQuery = !!query;
   const refresh = useCallback(async () => {
     if (!hasQuery) return;
     await refetch();
   }, [refetch, hasQuery]);
 
-  // 5c. Vite (client-rendered: every URL answers HTTP 200): while the record the URL names
-  // is not found, the page tells crawlers not to index it (`<meta name="robots"
-  // content="noindex">`). Only that read: the current route declares this entity and its
-  // param is `id` (a missing brand on a valid product page keeps the page indexable).
-  // Next answers a missing entity record with a real 404 (`notFound()`): nothing added there.
   const notFound = queryData !== undefined && data === null;
   const noindex =
     isAvailable &&
@@ -211,8 +194,6 @@ export function useCrudDoc<
     return () => robots.remove();
   }, [noindex]);
 
-  // 6. Not ready. Initializing with an id to read = loading (skeleton); degraded
-  // (consent declined, feature absent) = nothing will load, so not loading.
   if (!isAvailable) {
     return {
       status,
@@ -226,8 +207,6 @@ export function useCrudDoc<
     };
   }
 
-  // Server render: no data = loading (the browser's first pass, which fetches on mount,
-  // reports loading too), and errors stay with the browser, which retries the read.
   return {
     status,
     data,

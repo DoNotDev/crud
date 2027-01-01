@@ -1,5 +1,3 @@
-// packages/features/crud/src/utils/useRowTranslator.ts
-
 /**
  * @fileoverview Current-language view of translated entity rows
  * @description Read hooks (`useCrudDoc`, list hooks) pass rows through this so a field

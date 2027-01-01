@@ -1,5 +1,3 @@
-// packages/features/crud/src/utils/__tests__/uploadValidation.test.ts
-
 /**
  * @fileoverview Tests for isStorageUrl, validatePicture, checkForBlobUrls, hasBlobUrls
  * @description Unit tests for upload validation utilities.
@@ -124,10 +122,6 @@ describe('hasBlobUrls', () => {
   });
 });
 
-// ============================================================================
-// EDGE CASES - isStorageUrl
-// ============================================================================
-
 describe('isStorageUrl - edge cases', () => {
   it('returns false for number input', () => {
     expect(isStorageUrl(123 as any)).toBe(false);
@@ -155,10 +149,6 @@ describe('isStorageUrl - edge cases', () => {
     expect(isStorageUrl('   ')).toBe(false);
   });
 });
-
-// ============================================================================
-// EDGE CASES - validatePicture
-// ============================================================================
 
 describe('validatePicture - edge cases', () => {
   it('returns true when thumbUrl is undefined (optional field)', () => {
@@ -204,10 +194,6 @@ describe('validatePicture - edge cases', () => {
     expect(validatePicture(42 as any)).toBe(false);
   });
 });
-
-// ============================================================================
-// EDGE CASES - checkForBlobUrls (deeply nested, mixed)
-// ============================================================================
 
 describe('checkForBlobUrls - deep nesting and mixed content', () => {
   it('returns empty for primitive non-string types', () => {
@@ -306,10 +292,6 @@ describe('checkForBlobUrls - deep nesting and mixed content', () => {
     expect(checkForBlobUrls(data)).toEqual(['[1]', '[3]']);
   });
 });
-
-// ============================================================================
-// EDGE CASES - hasBlobUrls
-// ============================================================================
 
 describe('hasBlobUrls - edge cases', () => {
   it('returns false for null', () => {

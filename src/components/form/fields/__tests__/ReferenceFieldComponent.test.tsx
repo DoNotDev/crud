@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/form/fields/__tests__/ReferenceFieldComponent.test.tsx
-
 /**
  * @fileoverview Regression (audit 2026-11-25 #13): the create form showed the raw key
  * "reference.placeholder": the key was missing from the crud locales.

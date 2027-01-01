@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/components/controlled/select/ControlledDropdownField.tsx
 
 import { useMemo } from 'react';
 import type { ReactElement } from 'react';
@@ -10,6 +9,7 @@ import { translateLabel } from '../../../forms/utils';
 import { DropdownComponent } from '../../form/fields';
 import { fieldInfo } from '../fieldOptions';
 import { convertValidationRules, type ControlledFieldProps } from '../types';
+import { useDependentValue } from './useDependentValue';
 
 /**
  * ControlledDropdownField - Explicit controlled component for select/dropdown inputs
@@ -21,21 +21,21 @@ import { convertValidationRules, type ControlledFieldProps } from '../types';
 export function ControlledDropdownField(
   props: ControlledFieldProps
 ): ReactElement {
-  const { control, fieldConfig, t, onChange, required } = props;
+  const { control, fieldConfig, t, required } = props;
 
   const { name, label, validation, options: fieldOptions = {} } = fieldConfig;
 
   const formContext = useFormContext();
   const setValue = formContext?.setValue;
 
-  // dependsOn: watch only the parent field, not the entire form
   const dependsOn =
     'dependsOn' in fieldConfig ? fieldConfig.dependsOn : undefined;
   const dependsOnField = dependsOn ? dependsOn.field : undefined;
 
   const hasDynamicOptions = typeof validation?.options === 'function';
 
-  // Watch ONLY the parent field (scoped subscription, no cascade re-renders)
+  useDependentValue(name, dependsOnField, validation?.options);
+
   const parentValue = useWatch({
     control,
     // why: useWatch has no overload for an optional name; `disabled` skips the watch when there is no parent
@@ -43,23 +43,17 @@ export function ControlledDropdownField(
     disabled: !dependsOnField,
   });
 
-  // Resolve options - support static arrays and dynamic functions
   const dropdownOptions = useMemo(() => {
     const options = validation?.options;
     if (!options) return [];
 
-    // Function-based options (dynamic, depends on parent value)
     if (typeof options === 'function') {
-      // Build minimal context with just the dependency
       const context = dependsOnField ? { [dependsOnField]: parentValue } : {};
       return options(context);
     }
 
-    // Static array options
     return options;
   }, [validation?.options, hasDynamicOptions, dependsOnField, parentValue]);
-
-  // Translate option labels
 
   const translatedOptions = useMemo(() => {
     return dropdownOptions.map((opt) => ({
@@ -68,8 +62,6 @@ export function ControlledDropdownField(
       label: translateLabel(opt.label, t),
     }));
   }, [dropdownOptions, t]);
-
-  // Handle setParentOnChange
 
   // why: @donotdev/core declares no fieldSpecific shape for this field type, and FieldType is erased at registry dispatch
   const fieldSpecific = fieldOptions.fieldSpecific as
@@ -95,7 +87,6 @@ export function ControlledDropdownField(
 
           field.onChange(newValue);
 
-          // Auto-set parent when child changes
           if (dependsOn && setValue && fieldSpecific?.setParentOnChange) {
             const parentVal = fieldSpecific.setParentOnChange(
               newValue,

@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/form/fields/CheckboxFieldComponent.tsx
-
 /**
  * @fileoverview Checkbox Field Component
  * @description Renders a checkbox input with a label. Form field component for checkbox inputs in CRUD forms.

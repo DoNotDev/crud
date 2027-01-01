@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/form/fields/GeoPointFieldComponent.tsx
-
 /**
  * @fileoverview Geo Point Field Component
  * @description Provides a coordinate input field. Form field component for geographic coordinate inputs in CRUD forms.
@@ -10,16 +8,19 @@
  */
 
 import { useId } from 'react';
-import type { ChangeEvent, ComponentType } from 'react';
+import type { ChangeEvent, ComponentProps, ComponentType } from 'react';
 
 import {
   Label,
   Input,
-  cn,
   Stack,
   FieldMessage,
   fieldMessageAria,
 } from '@donotdev/components';
+import { useTranslation } from '@donotdev/core';
+
+import { useNumberDraft } from './internal/useNumberDraft';
+import { valueEvent } from './internal/valueEvent';
 
 export interface GeoPoint {
   lat: number;
@@ -43,6 +44,58 @@ export interface GeoPointFieldComponentProps {
   required?: boolean;
 }
 
+const COORDINATES = [
+  { axis: 'lat', labelKey: 'geopoint.latitude', limit: 90 },
+  { axis: 'lng', labelKey: 'geopoint.longitude', limit: 180 },
+] as const;
+
+const LABEL_STYLE = {
+  display: 'block',
+  fontSize: 'var(--font-size-sm)',
+  fontWeight: 500,
+} as const;
+
+interface CoordinateInputProps extends Omit<
+  ComponentProps<typeof Input>,
+  'value' | 'onChange'
+> {
+  value: number;
+  /** Largest coordinate, both ways */
+  limit: number;
+  onChange: (coordinate: number) => void;
+}
+
+/** One coordinate; empty (or `-` alone) counts as 0, out of range is refused. */
+function CoordinateInput({
+  value,
+  limit,
+  onChange,
+  ...props
+}: CoordinateInputProps) {
+  const { text, type, end } = useNumberDraft(value, String);
+
+  const handleChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const coordinate = parseFloat(event.target.value) || 0;
+    if (Math.abs(coordinate) > limit) return;
+    type(event.target.value, coordinate);
+    onChange(coordinate);
+  };
+
+  return (
+    <Input
+      type="number"
+      value={text}
+      onChange={handleChange}
+      onBlur={end}
+      min={-limit}
+      max={limit}
+      step="0.000001"
+      className="dndev-w-full"
+      {...props}
+    />
+  );
+}
+
 /**
  * GeoPointFieldComponent renders latitude and longitude input fields
  *
@@ -61,77 +114,30 @@ const GeoPointFieldComponent: ComponentType<GeoPointFieldComponentProps> = ({
 }) => {
   const id = useId();
 
-  const handleLatChange = (e: ChangeEvent<HTMLInputElement>) => {
-    const lat = parseFloat(e.target.value) || 0;
-    if (lat >= -90 && lat <= 90) {
-      const newPoint = { ...value, lat };
-      // Create a synthetic event with the coordinate value
-      const syntheticEvent = {
-        target: { value: JSON.stringify(newPoint) },
-      } as unknown as ChangeEvent<HTMLInputElement>;
-      onChange(syntheticEvent);
-    }
-  };
-
-  const handleLngChange = (e: ChangeEvent<HTMLInputElement>) => {
-    const lng = parseFloat(e.target.value) || 0;
-    if (lng >= -180 && lng <= 180) {
-      const newPoint = { ...value, lng };
-      // Create a synthetic event with the coordinate value
-      const syntheticEvent = {
-        target: { value: JSON.stringify(newPoint) },
-      } as unknown as ChangeEvent<HTMLInputElement>;
-      onChange(syntheticEvent);
-    }
-  };
+  const { t } = useTranslation('crud');
 
   return (
     <Stack gap="tight">
-      <Label
-        required={required}
-        style={{
-          display: 'block',
-          fontSize: 'var(--font-size-sm)',
-          fontWeight: 500,
-        }}
-      >
+      <Label required={required} style={LABEL_STYLE}>
         {label}
       </Label>
       <Stack direction="row">
-        <Input
-          label="Latitude"
-          type="number"
-          value={value.lat}
-          onChange={handleLatChange}
-          min="-90"
-          max="90"
-          step="0.000001"
-          disabled={disabled}
-          data-variant={error ? 'destructive' : undefined}
-          {...fieldMessageAria({
-            id: `${id}-message`,
-            error,
-            helperText,
-          })}
-          className="dndev-w-full"
-        />
-        <Input
-          label="Longitude"
-          type="number"
-          value={value.lng}
-          onChange={handleLngChange}
-          min="-180"
-          max="180"
-          step="0.000001"
-          disabled={disabled}
-          data-variant={error ? 'destructive' : undefined}
-          {...fieldMessageAria({
-            id: `${id}-message`,
-            error,
-            helperText,
-          })}
-          className="dndev-w-full"
-        />
+        {COORDINATES.map(({ axis, labelKey, limit }) => (
+          <CoordinateInput
+            key={axis}
+            label={t(labelKey)}
+            value={value[axis]}
+            limit={limit}
+            onChange={(coordinate) =>
+              onChange(
+                valueEvent(JSON.stringify({ ...value, [axis]: coordinate }))
+              )
+            }
+            disabled={disabled}
+            data-variant={error ? 'destructive' : undefined}
+            {...fieldMessageAria({ id: `${id}-message`, error, helperText })}
+          />
+        ))}
       </Stack>
       <FieldMessage
         id={`${id}-message`}

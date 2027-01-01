@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/fields/display/NumberFieldDisplay.tsx
-
 /**
  * @fileoverview NumberFieldDisplay component
  * @description Displays number values in read-only mode
@@ -13,7 +11,7 @@ import type { ComponentType } from 'react';
 
 import { Text, Spinner } from '@donotdev/components';
 import type { EntityField } from '@donotdev/core';
-import { getI18nInstance } from '@donotdev/core';
+import { getI18nInstance, numberFormat } from '@donotdev/core';
 
 export interface NumberFieldDisplayProps {
   /** Field configuration */
@@ -21,8 +19,7 @@ export interface NumberFieldDisplayProps {
   /** Value to display */
   value: number;
   /** Translation function */
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: t prop signature shared by field components; narrowing it is a breaking change for callers
-  t: (key: string, options?: Record<string, any>) => string;
+  t: (key: string, options?: Record<string, unknown>) => string;
   /** Additional CSS classes */
   className?: string;
   /** Whether the field is loading */
@@ -37,9 +34,7 @@ export interface NumberFieldDisplayProps {
  * @author AMBROISE PARK Consulting
  */
 export const NumberFieldDisplay: ComponentType<NumberFieldDisplayProps> = ({
-  config,
   value,
-  t,
   className,
   loading = false,
 }) => {
@@ -57,7 +52,7 @@ export const NumberFieldDisplay: ComponentType<NumberFieldDisplayProps> = ({
 
   return (
     <Text as="span" className={`font-mono ${className || ''}`}>
-      {value.toLocaleString(getI18nInstance()?.language)}
+      {numberFormat(getI18nInstance()?.language).format(value)}
     </Text>
   );
 };

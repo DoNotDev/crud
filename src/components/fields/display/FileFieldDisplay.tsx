@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/fields/display/FileFieldDisplay.tsx
-
 /**
  * @fileoverview FileFieldDisplay component
  * @description Displays file values in read-only mode
@@ -18,8 +16,7 @@ export interface FileFieldDisplayProps {
   /** Value to display */
   value: File | null;
   /** Translation function */
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: t prop signature shared by field components; narrowing it is a breaking change for callers
-  t: (key: string, options?: Record<string, any>) => string;
+  t: (key: string, options?: Record<string, unknown>) => string;
   /** Additional CSS classes */
   className?: string;
 }
@@ -32,9 +29,7 @@ export interface FileFieldDisplayProps {
  * @author AMBROISE PARK Consulting
  */
 export const FileFieldDisplay: React.ComponentType<FileFieldDisplayProps> = ({
-  config,
   value,
-  t,
   className,
 }) => {
   if (!value) {

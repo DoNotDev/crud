@@ -1,5 +1,3 @@
-// packages/features/crud/src/stores/index.ts
-
 /**
  * @fileoverview CRUD Stores
  * @description Store exports for CRUD feature
@@ -9,7 +7,6 @@
  * @author AMBROISE PARK Consulting
  */
 
-// Form Store - form submission state machine
 export {
   useFormStore,
   useFormStatus,
@@ -32,7 +29,6 @@ export {
   type FormStoreActions,
 } from './FormStore';
 
-// Upload Store - per-field upload progress + per-file state
 export {
   useUploadStore,
   useTotalProgress,

@@ -3,7 +3,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 import { FormFieldRenderer } from '../FormFieldRenderer';
 
-// Mock react-hook-form
 vi.mock('react-hook-form', () => ({
   useFormContext: vi.fn(() => ({
     register: vi.fn(),
@@ -27,7 +26,6 @@ vi.mock('react-hook-form', () => ({
   },
 }));
 
-// Mock field registry
 const fieldProps = vi.hoisted(() => [] as Array<Record<string, any>>);
 
 vi.mock('../../FieldRegistry', () => {
@@ -170,7 +168,6 @@ describe('FormFieldRenderer', () => {
           { value: 'breakage', label: 'Breakage' },
         ],
       });
-      // The entity definition itself is untouched
       expect(reasonConfig.validation.options).toHaveLength(3);
     });
 

@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/form/fields/RatingFieldComponent.tsx
-
 /**
  * @fileoverview Rating Field Component
  * @description Form field component for star ratings in CRUD forms.

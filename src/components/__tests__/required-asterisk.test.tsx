@@ -20,10 +20,8 @@ import type { EntityField } from '@donotdev/core';
 import type { ControlledFieldProps } from '../controlled/types';
 import { FormFieldRenderer } from '../FormFieldRenderer';
 
-// Track what props the controlled component receives
 let capturedProps: ControlledFieldProps | null = null;
 
-// Mock the field registry to capture props passed to controlled components
 vi.mock('../../FieldRegistry', () => {
   const CaptureComponent = (props: ControlledFieldProps) => {
     capturedProps = props;
@@ -38,7 +36,6 @@ vi.mock('../../FieldRegistry', () => {
   };
 });
 
-// Mock react-hook-form Controller to render immediately
 vi.mock('react-hook-form', () => ({
   Controller: ({ render: renderProp }: any) =>
     renderProp({

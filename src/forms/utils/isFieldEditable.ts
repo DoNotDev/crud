@@ -1,5 +1,3 @@
-// packages/features/crud/src/forms/utils/isFieldEditable.ts
-
 /**
  * @fileoverview Field editability utility
  * @description Determines if a field is editable for a viewer and operation, from the entity descriptor.

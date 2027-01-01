@@ -1,15 +1,13 @@
-// packages/features/crud/src/forms/hooks/__tests__/useFormDraftState.test.ts
-
+import { pageDraftEntity as entity } from '@dndev/test-entities';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { toast } from '@donotdev/components';
 
+import { callerAs } from '../../../__tests__/fixtures/callers';
 import { useFormStore } from '../../../stores';
 import { useEntityForm } from '../useEntityForm';
 import { useFormDraftState } from '../useFormDraftState';
-import { pageDraftEntity as entity } from '@dndev/test-entities';
-import { callerAs } from '../../../__tests__/fixtures/callers';
 
 vi.mock('@donotdev/components', async (importOriginal) => ({
   ...await importOriginal<typeof import('@donotdev/components')>(),
@@ -90,7 +88,6 @@ describe('useFormDraftState', () => {
     await act(async () => { pending = result.current.form.handleSubmit(() => request.promise)(); });
     act(() => result.current.setIds(['c', 'd']));
     await act(async () => { request.resolve(); await pending; });
-    // Later edits are based on the row just written: no base row (reopening takes the stored one).
     expect(draft()?.extras).toEqual({ productIds: ['c', 'd'] });
   });
 

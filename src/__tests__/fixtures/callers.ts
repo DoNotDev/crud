@@ -1,5 +1,3 @@
-// packages/features/crud/src/__tests__/fixtures/callers.ts
-
 /**
  * @fileoverview Callers of the CRUD tests
  * @description A {@link Caller} at a role (signed in below guest: uid `u-<role>`), the

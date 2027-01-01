@@ -1,5 +1,3 @@
-// packages/features/crud/src/utils/entitySortOptions.ts
-
 /**
  * @fileoverview Sort options of an entity (the `EntityFilters` sort select)
  * @description Pure derivation of the sorts a visitor can pick: newest first (the default),
@@ -58,8 +56,6 @@ export function getListQuerySort(args: {
   barSort: boolean | undefined;
 }): CrudSortChoice | null {
   if (args.clientSort === null || args.barSort === false) return null;
-  // An app-computed sort (EntityFilters `extraSorts`: a field the entity does not have) is the
-  // app's to apply on its loaded list; the database would refuse the column.
   if (args.chosen && isAppSort(args.entity, args.chosen)) return null;
   if (args.chosen) return args.chosen;
   if (args.clientSort !== undefined || args.hasQueryOrderBy) return null;
@@ -141,7 +137,6 @@ export function getSortOptions(entity: AnyEntity): EntitySortOption[] {
       }
     );
   }
-  // The entity's own default sort is always an option (the select starts on it)
   if (!options.some((option) => option.id === sortOptionId(defaultSort))) {
     if (!entity.fields[defaultSort.field]) {
       throw new Error(
@@ -151,8 +146,6 @@ export function getSortOptions(entity: AnyEntity): EntitySortOption[] {
     options.unshift({
       id: sortOptionId(defaultSort),
       sort: defaultSort,
-      // The entity's own order (a curated display order): "Recommended", never the raw field
-      // ("Ordre d'affichage (croissant)" read as internal wording, owner 2026-12-01).
       kind: 'recommended',
     });
   }

@@ -1,5 +1,3 @@
-// packages/features/crud/src/CrudService.queries.ts
-
 /**
  * @fileoverview CrudService read operations
  * @description get / query / getListQueryOptions / getDocQueryOptions impl
@@ -23,13 +21,13 @@ import type {
 } from '@donotdev/core';
 import { LIST_SCHEMA_TYPE, handleError } from '@donotdev/core';
 
+import { cachedListRow, listQueryKey, reportQueryKey } from './CrudService.cache';
 import {
   assertCanAccess,
   decryptPiiRow,
   ensureAdapter,
   withResilience,
 } from './CrudService.internal';
-import { cachedListRow, listQueryKey, reportQueryKey } from './CrudService.cache';
 import type { CacheOptions, CrudReportQuery, CrudServiceInternal } from './types';
 
 /** Default stale time - data never becomes stale. Mutations handle cache updates. */
@@ -58,6 +56,41 @@ export function bindRequestAccessToken(
   return true;
 }
 
+/** The adapter a query run with `client` reads with: the visitor's when one is bound, else the shared one. */
+async function adapterFor(
+  self: CrudServiceInternal,
+  client: object
+): Promise<ICrudAdapter> {
+  const shared = await ensureAdapter(self);
+  return requestAdapters.get(client) ?? shared;
+}
+
+/**
+ * Run a one-off read, its progress and its error kept in the collection's
+ * `loading` / `error` state; a failure is reported once and thrown.
+ *
+ * @param userMessage - What the user reads when it fails
+ */
+async function trackedRead<R>(
+  self: CrudServiceInternal,
+  collection: string,
+  userMessage: string,
+  read: () => Promise<R>
+): Promise<R> {
+  const store = self.store?.getState();
+  store?.setLoading(collection, true);
+  store?.setError(collection, null);
+  try {
+    return await read();
+  } catch (error) {
+    const wrappedError = handleError(error, { userMessage });
+    store?.setError(collection, wrappedError);
+    throw wrappedError;
+  } finally {
+    store?.setLoading(collection, false);
+  }
+}
+
 /**
  * Get query options for list queries. Use with useQuery() in hooks.
  * Returns reactive loading states via TanStack Query.
@@ -74,9 +107,7 @@ export function getListQueryOptionsImpl<T>(
   return {
     queryKey: listQueryKey(collection, queryOptions),
     queryFn: async ({ client }): Promise<PaginatedQueryResult<T>> => {
-      await ensureAdapter(self);
-      if (!self.adapter) throw new Error('Adapter not initialized');
-      const adapter = requestAdapters.get(client) ?? self.adapter;
+      const adapter = await adapterFor(self, client);
       return readQuery<T>(
         self,
         adapter,
@@ -117,9 +148,7 @@ export function getReportQueryOptionsImpl<T>(
   return {
     queryKey: reportQueryKey(view, queryOptions, schema),
     queryFn: async ({ client }): Promise<PaginatedQueryResult<T>> => {
-      await ensureAdapter(self);
-      if (!self.adapter) throw new Error('Adapter not initialized');
-      const adapter = requestAdapters.get(client) ?? self.adapter;
+      const adapter = await adapterFor(self, client);
       return readQuery<T>(
         self,
         adapter,
@@ -192,9 +221,7 @@ export function getDocQueryOptionsImpl<T>(
   return {
     queryKey: ['crud', collection, 'get', id] as const,
     queryFn: async ({ client }): Promise<T | null> => {
-      await ensureAdapter(self);
-      if (!self.adapter) throw new Error('Adapter not initialized');
-      const adapter = requestAdapters.get(client) ?? self.adapter;
+      const adapter = await adapterFor(self, client);
       return readDocument<T>(self, adapter, collection, id, schema);
     },
     staleTime: cacheOptions?.staleTime ?? DEFAULT_STALE_TIME,
@@ -208,86 +235,23 @@ export async function getImpl<T>(
   schema: dndevSchema<T>,
   options?: CacheOptions
 ): Promise<T | null> {
-  // Auto-initialize with Firestore if not already initialized
-  await ensureAdapter(self);
+  const adapter = await ensureAdapter(self);
+  const read = () => readDocument<T>(self, adapter, collection, id, schema);
 
-  // Direct fetch if noCache
-  if (options?.noCache) {
-    return getFromAdapter(self, collection, id, schema);
-  }
-
-  // Set loading BEFORE TanStack Query call (so it shows even for cached data)
-  if (self.store) {
-    self.store.getState().setLoading(collection, true);
-    self.store.getState().setError(collection, null);
-  }
-
-  try {
-    // Use TanStack Query for caching. A listed document starts from its list row.
+  return trackedRead(self, collection, `Failed to fetch ${collection}`, () => {
+    if (options?.noCache) return read();
     const queryClient = self.getQueryClient();
     const listed = cachedListRow<T>(queryClient, collection, id);
-    return await queryClient.fetchQuery({
+    return queryClient.fetchQuery({
       queryKey: ['crud', collection, 'get', id],
       ...(listed && {
         initialData: listed.data,
         initialDataUpdatedAt: listed.updatedAt,
       }),
-      queryFn: () => getFromAdapter(self, collection, id, schema, false), // Pass false to skip loading set
+      queryFn: read,
       staleTime: options?.staleTime ?? DEFAULT_STALE_TIME,
     });
-  } catch (error) {
-    const wrappedError = handleError(error, {
-      userMessage: `Failed to fetch ${collection}`,
-      showNotification: true,
-    });
-
-    if (self.store) {
-      self.store.getState().setError(collection, wrappedError);
-    }
-
-    throw wrappedError;
-  } finally {
-    // ALWAYS set loading false, even on error or cached data
-    if (self.store) {
-      self.store.getState().setLoading(collection, false);
-    }
-  }
-}
-
-/** Internal: fetch from adapter with store updates */
-async function getFromAdapter<T>(
-  self: CrudServiceInternal,
-  collection: string,
-  id: string,
-  schema: dndevSchema<T>,
-  setLoading = true
-): Promise<T | null> {
-  if (self.store && setLoading) {
-    self.store.getState().setLoading(collection, true);
-    self.store.getState().setError(collection, null);
-  }
-
-  try {
-    if (!self.adapter) {
-      throw new Error('Adapter not initialized');
-    }
-    return await readDocument<T>(self, self.adapter, collection, id, schema);
-  } catch (error) {
-    const wrappedError = handleError(error, {
-      userMessage: `Failed to fetch ${collection}`,
-      showNotification: true,
-    });
-
-    if (self.store) {
-      self.store.getState().setError(collection, wrappedError);
-    }
-
-    throw wrappedError;
-  } finally {
-    if (self.store && setLoading) {
-      self.store.getState().setLoading(collection, false);
-    }
-  }
+  });
 }
 
 export async function queryImpl<T>(
@@ -298,96 +262,17 @@ export async function queryImpl<T>(
   cacheOptions?: CacheOptions,
   schemaType: ListSchemaType = LIST_SCHEMA_TYPE.LIST
 ): Promise<PaginatedQueryResult<T>> {
-  // Auto-initialize with Firestore if not already initialized
-  await ensureAdapter(self);
+  const adapter = await ensureAdapter(self);
+  const read = () =>
+    readQuery<T>(self, adapter, collection, options, schema, schemaType);
 
-  // Direct fetch if noCache
-  if (cacheOptions?.noCache) {
-    return queryFromAdapter(
-      self,
-      collection,
-      options,
-      schema,
-      true,
-      schemaType
-    );
-  }
-
-  // Set loading BEFORE TanStack Query call (so it shows even for cached data)
-  if (self.store) {
-    self.store.getState().setLoading(collection, true);
-    self.store.getState().setError(collection, null);
-  }
-
-  try {
-    const queryClient = self.getQueryClient();
-    const result = await queryClient.fetchQuery({
-      queryKey: listQueryKey(collection, options),
-      queryFn: () =>
-        queryFromAdapter(self, collection, options, schema, false, schemaType), // Pass false to skip loading set
-      staleTime: cacheOptions?.staleTime ?? DEFAULT_STALE_TIME,
-    });
-
-    return result;
-  } catch (error) {
-    const wrappedError = handleError(error, {
-      userMessage: `Failed to query ${collection}`,
-      showNotification: true,
-    });
-
-    if (self.store) {
-      self.store.getState().setError(collection, wrappedError);
-    }
-
-    throw wrappedError;
-  } finally {
-    // ALWAYS set loading false, even on error or cached data
-    if (self.store) {
-      self.store.getState().setLoading(collection, false);
-    }
-  }
-}
-
-/** Internal: query from adapter with store updates */
-async function queryFromAdapter<T>(
-  self: CrudServiceInternal,
-  collection: string,
-  options: QueryOptions,
-  schema: dndevSchema<T>,
-  setLoading = true,
-  schemaType: ListSchemaType = LIST_SCHEMA_TYPE.LIST
-): Promise<PaginatedQueryResult<T>> {
-  if (self.store && setLoading) {
-    self.store.getState().setLoading(collection, true);
-    self.store.getState().setError(collection, null);
-  }
-
-  try {
-    if (!self.adapter) {
-      throw new Error('Adapter not initialized');
-    }
-    return await readQuery<T>(
-      self,
-      self.adapter,
-      collection,
-      options,
-      schema,
-      schemaType
-    );
-  } catch (error) {
-    const wrappedError = handleError(error, {
-      userMessage: `Failed to query ${collection}`,
-      showNotification: true,
-    });
-
-    if (self.store) {
-      self.store.getState().setError(collection, wrappedError);
-    }
-
-    throw wrappedError;
-  } finally {
-    if (self.store && setLoading) {
-      self.store.getState().setLoading(collection, false);
-    }
-  }
+  return trackedRead(self, collection, `Failed to query ${collection}`, () =>
+    cacheOptions?.noCache
+      ? read()
+      : self.getQueryClient().fetchQuery({
+          queryKey: listQueryKey(collection, options),
+          queryFn: read,
+          staleTime: cacheOptions?.staleTime ?? DEFAULT_STALE_TIME,
+        })
+  );
 }

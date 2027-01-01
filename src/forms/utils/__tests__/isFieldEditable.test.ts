@@ -9,14 +9,14 @@
  * @author AMBROISE PARK Consulting
  */
 
+import { editableMatrixEntity } from '@dndev/test-entities';
 import { describe, it, expect } from 'vitest';
 
 import { defineEntity, EDITABLE } from '@donotdev/core';
 import type { Editable, Visibility } from '@donotdev/core';
-import { editableMatrixEntity } from '@dndev/test-entities';
 
-import { isFieldEditable } from '../isFieldEditable';
 import { callerAs } from '../../../__tests__/fixtures/callers';
+import { isFieldEditable } from '../isFieldEditable';
 
 /** Fields edited by an audience rule: a tier, the row's owner. */
 const ruledEntity = defineEntity({
@@ -54,10 +54,6 @@ const EDITABLE_FIELDS: Record<string, string> = {
 };
 
 describe('isFieldEditable', () => {
-  // -------------------------------------------------------------------------
-  // Defaults
-  // -------------------------------------------------------------------------
-
   describe('defaults', () => {
     it('returns true when editable is undefined', () => {
       expect(isFieldEditable(editableMatrixEntity, probe(undefined), callerAs('user'), 'create')).toBe(true);
@@ -75,9 +71,6 @@ describe('isFieldEditable', () => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Generated / Computed
-  // -------------------------------------------------------------------------
 
   describe('generated and computed', () => {
     it('returns false for generated fields regardless of role or operation', () => {
@@ -97,9 +90,6 @@ describe('isFieldEditable', () => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Create-only
-  // -------------------------------------------------------------------------
 
   describe('create-only', () => {
     it('returns true for create operation', () => {
@@ -119,9 +109,6 @@ describe('isFieldEditable', () => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Role-based (hierarchy: guest < user < admin < super)
-  // -------------------------------------------------------------------------
 
   describe('role hierarchy', () => {
     it('admin field: admin+ can edit, below cannot', () => {
@@ -158,9 +145,6 @@ describe('isFieldEditable', () => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Edge cases
-  // -------------------------------------------------------------------------
 
   describe('edge cases', () => {
     it('unknown role string returns false (hasRoleAccess fail-safe)', () => {
@@ -168,15 +152,11 @@ describe('isFieldEditable', () => {
     });
 
     it('unknown editable role string is checked via hierarchy', () => {
-      // A custom role string not in ROLE_HIERARCHY defaults to Infinity required level
       expect(isFieldEditable(editableMatrixEntity, probe('moderator'), callerAs('admin'), 'edit')).toBe(false);
       expect(isFieldEditable(editableMatrixEntity, probe('moderator'), callerAs('super'), 'edit')).toBe(false);
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Descriptor rules (regression: same rule as forms and grids)
-  // -------------------------------------------------------------------------
 
   describe('descriptor rules', () => {
     it('technical fields are read-only unless editable says otherwise', () => {
@@ -185,7 +165,6 @@ describe('isFieldEditable', () => {
     });
 
     it('backend-generated names are never editable', () => {
-      // editableMatrixEntity sets `createdAt: { editable: true }`.
       expect(isFieldEditable(editableMatrixEntity, 'createdAt', callerAs('super'), 'create')).toBe(false);
     });
 

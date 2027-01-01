@@ -1,5 +1,3 @@
-// packages/features/crud/src/forms/hooks/__tests__/useEntityForm.assignability.test.ts
-
 /**
  * @fileoverview Regression: a concrete entity's form is assignable wherever the form API takes it.
  *
@@ -16,6 +14,7 @@
  * excludes `__tests__`, so check them by typechecking a copy of this file inside `src`.
  */
 
+import { movementEntity, movementOfferEntity as offerEntity } from '@dndev/test-entities';
 import type { Control } from 'react-hook-form';
 import { describe, expect, expectTypeOf, it } from 'vitest';
 
@@ -35,7 +34,6 @@ import type {
 } from '../../types';
 import { useEntityField } from '../useEntityField';
 import { useEntityForm } from '../useEntityForm';
-import { movementEntity, movementOfferEntity as offerEntity } from '@dndev/test-entities';
 
 
 
@@ -84,32 +82,27 @@ function consumerPatterns() {
     extend: { offer: { entity: offerEntity, field: 'movementId' } },
   });
 
-  // Op is inferred as the literal and keys what is submitted
   expectTypeOf(createForm.operation).toEqualTypeOf<'create'>();
   expectTypeOf(editForm.operation).toEqualTypeOf<'edit'>();
   editForm.handleSubmit(async (values) => {
     expectTypeOf(values).toEqualTypeOf<FormValues<Movement, 'edit'>>();
   });
 
-  // Form state is the same for every operation
   expectTypeOf(createForm.getValues()).toEqualTypeOf<
     EntityFormState<Movement>
   >();
   expectTypeOf(editForm.getValues()).toEqualTypeOf<
     EntityFormState<Movement>
   >();
-  // App components typed `control: Control<T>` take any form's control
   const createControl: Control<EntityFormState<Movement>> = createForm.control;
   const editControl: Control<EntityFormState<Movement>> = editForm.control;
 
-  // useEntityField: any form of the entity (StockMovementForm pattern)
   useEntityField(createForm, 'productId');
   useEntityField(createForm, 'quantity');
   useEntityField(editForm, 'note');
   useEntityField(eitherForm, 'code');
   useEntityField(extendedForm, 'productId');
 
-  // Generic helpers typed EntityFormReturn<E> (EntityFields / CancelOrderDialog pattern)
   fieldsOf(createForm);
   fieldsOf(editForm);
   fieldsOf(eitherForm);
@@ -121,7 +114,6 @@ function consumerPatterns() {
 
   const asEntityForm: EntityFormReturn<Movement> = editForm;
 
-  // FormFieldRenderer / useFieldConditions take the form's control
   useFieldConditions(createForm.fields, createForm.control);
   useFieldConditions(editForm.fields, editForm.control);
   FormFieldRenderer({

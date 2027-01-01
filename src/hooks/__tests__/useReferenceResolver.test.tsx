@@ -1,5 +1,3 @@
-// packages/features/crud/src/hooks/__tests__/useReferenceResolver.test.tsx
-
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
 import { createElement } from 'react';
@@ -36,9 +34,9 @@ vi.mock('@donotdev/core', async (orig) => ({
 
 
 import { useReferenceResolver } from '../useReferenceResolver';
-import { brandEntity, customReferenceEntity, suppliedProductEntity as product, wideReferenceEntity } from '@dndev/test-entities';
 
-// brands: the shared brandEntity (label field `name`), registered by the import.
+import {  customReferenceEntity, suppliedProductEntity as product, wideReferenceEntity } from '@dndev/test-entities';
+
 
 const wrapper = () => {
   const qc = new QueryClient();

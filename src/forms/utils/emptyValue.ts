@@ -1,5 +1,3 @@
-// packages/features/crud/src/forms/utils/emptyValue.ts
-
 /**
  * @fileoverview Empty value contract of entity forms
  * @description One value means "not filled in" in form state, in validated data and in

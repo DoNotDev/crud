@@ -1,5 +1,3 @@
-// packages/features/crud/src/__tests__/useCrud.bulk.integration.test.ts
-
 /**
  * @fileoverview useCrud().bulk — hook-level smoke integration test
  * @description Verifies the `bulk` method wired up by `useCrud` delegates to
@@ -18,9 +16,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 import type { Entity } from '@donotdev/core';
 
-// -----------------------------------------------------------------------------
-// Hoisted shared state — the fake service + spy.
-// -----------------------------------------------------------------------------
 
 const { bulkSpy, fakeService, setHasService, getCrudServiceInstanceMock } =
   vi.hoisted(() => {
@@ -50,9 +45,6 @@ const { bulkSpy, fakeService, setHasService, getCrudServiceInstanceMock } =
     };
   });
 
-// -----------------------------------------------------------------------------
-// Mocks — registered before importing useCrud.
-// -----------------------------------------------------------------------------
 
 vi.mock('@donotdev/components', () => ({ toast: vi.fn() }));
 
@@ -103,7 +95,6 @@ vi.mock('@donotdev/core', () => {
   };
 });
 
-// Stub the CrudStore — the hook subscribes to it; we return static values.
 vi.mock('../CrudStore', () => ({
   useCrudStore: Object.assign(
     (selector: (state: unknown) => unknown) =>
@@ -117,12 +108,10 @@ vi.mock('../CrudStore', () => ({
   ),
 }));
 
-// Short-circuit CrudService.getCrudService — we never need the real singleton.
 vi.mock('../CrudService', () => ({
   getCrudService: () => fakeService,
 }));
 
-// The hook reads the service via this internal getter — swap it with our spy.
 vi.mock('../useCrud', async (importOriginal) => {
   const mod = await importOriginal<typeof import('../useCrud')>();
   return {
@@ -131,26 +120,15 @@ vi.mock('../useCrud', async (importOriginal) => {
   };
 });
 
-// -----------------------------------------------------------------------------
-// Subject — React hook under test.
-// -----------------------------------------------------------------------------
 
 import { renderHook } from '@testing-library/react';
-
 import { eventEntity, scopedEntity } from '@dndev/test-entities';
 
 import { useCrud } from '../useCrud';
 
-// -----------------------------------------------------------------------------
-// Fixtures
-// -----------------------------------------------------------------------------
 
-// The same scoped entity under another scope provider (the hook's deps follow it).
 const scopedEntityB = { ...scopedEntity, scope: { ...scopedEntity.scope, provider: 'company-b' } };
 
-// -----------------------------------------------------------------------------
-// Tests
-// -----------------------------------------------------------------------------
 
 describe('useCrud().bulk — hook integration', () => {
   beforeEach(() => {
@@ -164,7 +142,6 @@ describe('useCrud().bulk — hook integration', () => {
 
     expect(result.current).toBeTruthy();
     const api = result.current as ReturnType<typeof useCrud>;
-    // Narrow by checking it's an object (not the FeatureStatus overload result).
     if (typeof api === 'string') throw new Error('unexpected status return');
     expect(typeof api.bulk).toBe('function');
   });

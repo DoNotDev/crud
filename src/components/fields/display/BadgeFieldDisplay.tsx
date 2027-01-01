@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/fields/display/BadgeFieldDisplay.tsx
-
 /**
  * @fileoverview BadgeFieldDisplay component
  * @description Displays boolean/select values as badges
@@ -18,8 +16,7 @@ export interface BadgeFieldDisplayProps {
   /** Value to display */
   value: boolean | string;
   /** Translation function */
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: t prop signature shared by field components; narrowing it is a breaking change for callers
-  t: (key: string, options?: Record<string, any>) => string;
+  t: (key: string, options?: Record<string, unknown>) => string;
   /** Additional CSS classes */
   className?: string;
 }
@@ -32,7 +29,6 @@ export interface BadgeFieldDisplayProps {
  * @author AMBROISE PARK Consulting
  */
 export const BadgeFieldDisplay: React.ComponentType<BadgeFieldDisplayProps> = ({
-  config,
   value,
   t,
   className,

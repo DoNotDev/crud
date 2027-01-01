@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/__tests__/uploadFolder.test.tsx
-
 /**
  * @fileoverview Entity files are stored at `<collection>/[<tenant>/][<owner>/][<storagePath>/]<file>`
  * (decision 2026-12-14 A3, scope folders): every segment is known before the row is
@@ -134,13 +132,10 @@ describe('useUploadFolder', () => {
   });
 
   it("owner entity: <collection>/<row owner's id>/…: the form's owner field, else the caller (a create)", () => {
-    // create: no owner value yet, the caller will own the row
     target('f', notes, user);
     expect(folderOf('f', 'proof')).toBe('up_notes/u1');
-    // an admin filling a user's row: the row owner's folder, not the admin's
     target('a', notes, admin, {}, { createdById: 'u7' });
     expect(folderOf('a', 'proof')).toBe('up_notes/u7');
-    // no owner value and no signed-in caller
     target('g', notes, callerAs('guest'));
     expect(() => folderOf('g', 'proof')).toThrow(/neither that value nor a signed-in caller/);
   });

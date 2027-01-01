@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/components/controlled/input/ControlledDurationField.tsx
 
 /**
  * @fileoverview Controlled Duration Field

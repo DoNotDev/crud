@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/components/form/fields/MultiInputTextFieldComponent.tsx
 
 /**
  * @fileoverview MultiInputTextFieldComponent
@@ -60,7 +59,6 @@ const MultiInputTextFieldComponent: ComponentType<
   const handleAdd = () => {
     if (inputValue.trim()) {
       const newValue = [...value, inputValue.trim()];
-      // Create a synthetic event with the array value
       const syntheticEvent = {
         target: { value: JSON.stringify(newValue) },
       } as ChangeEvent<HTMLInputElement>;
@@ -71,7 +69,6 @@ const MultiInputTextFieldComponent: ComponentType<
 
   const handleRemove = (index: number) => {
     const newValue = value.filter((_, i) => i !== index);
-    // Create a synthetic event with the array value
     const syntheticEvent = {
       target: { value: JSON.stringify(newValue) },
     } as ChangeEvent<HTMLInputElement>;

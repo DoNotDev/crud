@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/fields/display/LinkFieldDisplay.tsx
-
 /**
  * @fileoverview LinkFieldDisplay component
  * @description Displays URL/email/tel values as clickable links
@@ -13,6 +11,7 @@ import type { ComponentType } from 'react';
 
 import { Text } from '@donotdev/components';
 import type { EntityField } from '@donotdev/core';
+import { sanitizeHref } from '@donotdev/core';
 
 export interface LinkFieldDisplayProps {
   /** Field configuration */
@@ -20,8 +19,7 @@ export interface LinkFieldDisplayProps {
   /** Value to display */
   value: string;
   /** Translation function */
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: t prop signature shared by field components; narrowing it is a breaking change for callers
-  t: (key: string, options?: Record<string, any>) => string;
+  t: (key: string, options?: Record<string, unknown>) => string;
   /** Additional CSS classes */
   className?: string;
 }
@@ -47,6 +45,15 @@ export const LinkFieldDisplay: ComponentType<LinkFieldDisplayProps> = ({
     );
   }
 
+  const safeUrl = config.type === 'url' ? sanitizeHref(value) : value;
+  if (!safeUrl) {
+    return (
+      <Text as="span" className={className}>
+        {value}
+      </Text>
+    );
+  }
+
   const getLinkProps = () => {
     switch (config.type) {
       case 'email':
@@ -62,7 +69,7 @@ export const LinkFieldDisplay: ComponentType<LinkFieldDisplayProps> = ({
       case 'url':
       default:
         return {
-          href: value,
+          href: safeUrl,
           target: '_blank',
           rel: 'noopener noreferrer',
           'aria-label': t('common.openLink'),

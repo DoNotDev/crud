@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/fields/display/MapFieldDisplay.tsx
-
 /**
  * @fileoverview MapFieldDisplay component
  * @description Displays map values in read-only mode
@@ -20,8 +18,7 @@ export interface MapFieldDisplayProps {
   /** Value to display */
   value: { lat: number; lng: number } | null;
   /** Translation function */
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: t prop signature shared by field components; narrowing it is a breaking change for callers
-  t: (key: string, options?: Record<string, any>) => string;
+  t: (key: string, options?: Record<string, unknown>) => string;
   /** Additional CSS classes */
   className?: string;
 }
@@ -34,9 +31,7 @@ export interface MapFieldDisplayProps {
  * @author AMBROISE PARK Consulting
  */
 export const MapFieldDisplay: ComponentType<MapFieldDisplayProps> = ({
-  config,
   value,
-  t,
   className,
 }) => {
   if (!value || (value.lat === undefined && value.lng === undefined)) {

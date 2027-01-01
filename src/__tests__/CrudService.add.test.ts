@@ -1,5 +1,3 @@
-// packages/features/crud/src/__tests__/CrudService.add.test.ts
-
 /**
  * @fileoverview add() default status
  * @description
@@ -24,7 +22,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 vi.mock('@donotdev/components', () => ({ toast: vi.fn() }));
 
 vi.mock('@donotdev/core', async () => ({
-  // The CRUD rules run for real (core/schemas crud/).
   ...(await vi.importActual<Record<string, unknown>>('@donotdev/core')),
   DEFAULT_STATUS_VALUE: 'available',
   generateUUID: () => 'uuid',
@@ -43,6 +40,7 @@ import { createSchemas, defineEntity } from '@donotdev/core';
 import { addImpl } from '../CrudService.mutations';
 import { writeCallerOf } from '../CrudService.writeRules';
 import type { CrudServiceInternal } from '../types';
+
 import { carEntity } from '@dndev/test-entities';
 
 type Car = { name: string; status?: string };

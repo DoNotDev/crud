@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/fields/display/ButtonFieldDisplay.tsx
-
 /**
  * @fileoverview ButtonFieldDisplay component
  * @description Button fields are not displayed in read-only mode
@@ -15,11 +13,9 @@ export interface ButtonFieldDisplayProps {
   /** Field configuration */
   config: EntityField<'submit' | 'reset'>;
   /** Value to display */
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: exported signature; narrowing it is a breaking change for importers (deferred to a major, any-audit 2026-11-11)
-  value: any;
+  value: unknown;
   /** Translation function */
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: t prop signature shared by field components; narrowing it is a breaking change for callers
-  t: (key: string, options?: Record<string, any>) => string;
+  t: (key: string, options?: Record<string, unknown>) => string;
   /** Additional CSS classes */
   className?: string;
 }

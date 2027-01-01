@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/components/controlled/input/ControlledSwitchField.tsx
 
 import type { ReactElement } from 'react';
 import { Controller } from 'react-hook-form';
@@ -25,8 +24,6 @@ export function ControlledSwitchField(
 
   const fieldSpecific = fieldSpecificOf<'switch'>(fieldConfig);
 
-  // Default values
-
   const uncheckedValue = fieldSpecific?.uncheckedValue ?? false;
 
   const checkedValue = fieldSpecific?.checkedValue ?? true;
@@ -40,10 +37,6 @@ export function ControlledSwitchField(
       name={name}
       control={control}
       render={({ field: { value, onChange: fieldOnChange }, fieldState }) => {
-        // Value is normalized in useEntityForm to never be null/undefined
-
-        // Direct comparison - no fallback needed
-
         const isChecked = value === checkedValue;
 
         const handleChange = (checked: boolean) => {

@@ -1,5 +1,3 @@
-// packages/features/crud/src/forms/extend.ts
-
 /**
  * @fileoverview 1:1 extensions (pure)
  * @description A record split across two tables (e.g. products public +
@@ -184,6 +182,25 @@ export function extensionWritable(
         return companion ? [field.name, extensionFieldName(ext.key, companion)] : [field.name];
       })
   );
+}
+
+/**
+ * {@link extensionWritable} without the prefix: the names as the extension's own row holds
+ * them (a form keeps its values under its key).
+ *
+ * @param ext - The resolved extension
+ * @param caller - Who writes
+ * @param operation - `'create'` (insert of the extension) or `'edit'` (update)
+ * @param row - The extension row (edit)
+ */
+export function extensionRowWritable(
+  ext: ResolvedExtension,
+  caller: Caller,
+  operation: 'create' | 'edit',
+  row?: Readonly<Record<string, unknown>>
+): Set<string> {
+  const names = extensionWritable(ext, caller, operation, row);
+  return new Set([...names].map((name) => splitExtensionField(name)?.[1] ?? name));
 }
 
 /**

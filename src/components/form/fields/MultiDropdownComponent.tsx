@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/form/fields/MultiDropdownComponent.tsx
-
 /**
  * @fileoverview Multi Dropdown Component
  * @description Renders a multi-select dropdown field using Combobox component.
@@ -24,7 +22,7 @@ import { useTranslation } from '@donotdev/core';
 
 /** Show all chips up to this count; above it, collapse */
 const MAX_VISIBLE = 4;
-/** When collapsed, show this many chips + "+N more" */
+/** When collapsed, show this many chips + "+N" */
 const COLLAPSE_VISIBLE = 3;
 
 export interface MultiDropdownComponentProps {
@@ -123,7 +121,7 @@ const MultiDropdownComponent: ComponentType<MultiDropdownComponentProps> = ({
           })}
         {value.length > MAX_VISIBLE && (
           <Tag size="sm" variant="outline" disabled>
-            +{value.length - COLLAPSE_VISIBLE} more
+            +{value.length - COLLAPSE_VISIBLE}
           </Tag>
         )}
       </>
@@ -131,7 +129,6 @@ const MultiDropdownComponent: ComponentType<MultiDropdownComponentProps> = ({
 
   return (
     <Stack gap="tight" className={className}>
-      {/* Multi-select combobox with inline chips */}
       <Combobox
         {...fieldMessageAria({ id: `${id}-message`, error, helperText })}
         label={label}

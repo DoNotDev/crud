@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/forms/hooks/useFormDraftState.ts
 
 /**
  * @fileoverview useFormDraftState hook
@@ -75,9 +74,8 @@ export function useFormDraftState<T>(
 ): [T, (next: T | ((previous: T) => T)) => void] {
   const { formKey } = form.draftState;
   const edit = useFormStore((state) => state.editors[formKey]?.pageState[key]);
-  // Values are JSON by contract: one reference per value, whatever the caller rebuilds each render.
   const json = JSON.stringify(initial);
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- why: `json` is `initial`, compared by value
+   
   const live = useMemo(() => initial, [json]);
   const shown = (entry: typeof edit): T =>
     entry === undefined || (entry.savedOver !== undefined && entry.savedOver !== json)
@@ -100,8 +98,6 @@ export function useFormDraftState<T>(
 
   const set = (next: T | ((previous: T) => T)) => {
     const store = useFormStore.getState();
-    // T is data (JSON), never a function: a function argument is the updater form.
-    // TypeScript cannot narrow `T | updater` for a generic T (React's types use overloads).
     const resolved =
       typeof next === 'function'
         ? (next as (previous: T) => T)(shown(store.editors[formKey]?.pageState[key]))

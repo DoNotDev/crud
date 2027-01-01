@@ -1,5 +1,3 @@
-// packages/features/crud/src/hooks/useCrudFilters.ts
-
 /**
  * @fileoverview useCrudFilters Hook - Collection Filters Management
  * @description Reusable hook for managing collection filters from CrudStore
@@ -74,7 +72,6 @@ export interface UseCrudFiltersReturn {
  * useCrudFilters({ collection: 'products#picker' });
  * ```
  */
-// Stable empty object to avoid infinite re-renders
 const emptyFilters: FilterState = {};
 
 export function useCrudFilters(
@@ -82,7 +79,6 @@ export function useCrudFilters(
 ): UseCrudFiltersReturn {
   const { collection, urlSync, entity } = options;
 
-  // URL sync mode of this key (before the first read, which decodes the URL)
   if (urlSync === false) {
     useCrudStore.getState().setFilterUrlSync(collection, null);
   } else if (urlSync === true) {
@@ -95,24 +91,16 @@ export function useCrudFilters(
     useCrudStore.getState().setFilterUrlSync(collection, urlEntity);
   }
 
-  // Seed the store from the URL on mount, outside render (a store write during render
-  // re-renders every subscriber mid-render). A `?f_…` link replaces a state left by a
-  // previous page; a URL without params keeps it. Later URL changes:
-  // CrudStore listener.
   useEffect(() => {
     useCrudStore.getState().syncFiltersFromUrl(collection);
   }, [collection]);
 
-  // Read filters: the stored state, or the URL's until the mount effect seeds it
-  // (first client paint already filtered). Server render and hydration: no filters
-  // (the server has no URL state), the client snapshot follows right after.
   const filters = useSyncExternalStore(
     useCrudStore.subscribe,
     () => peekFilters(collection),
     () => emptyFilters
   );
 
-  // Update filters in CrudStore
   const setFilters = useCallback(
     (newFilters: FilterState) => {
       useCrudStore.getState().setFilters(collection, newFilters);
@@ -120,12 +108,10 @@ export function useCrudFilters(
     [collection]
   );
 
-  // Read favorites toggle from CrudStore
   const showFavoritesOnly = useCrudStore(
     (state) => state.collections[collection]?.ui?.showFavoritesOnly ?? false
   );
 
-  // Update favorites toggle in CrudStore
   const setShowFavoritesOnly = useCallback(
     (show: boolean) => {
       useCrudStore.getState().setShowFavoritesOnly(collection, show);

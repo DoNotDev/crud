@@ -1,5 +1,3 @@
-// packages/features/crud/src/utils/__tests__/renderRichText.test.ts
-
 /**
  * @fileoverview Tests for renderRichText
  * @description CRUD rich text renders as sanitized React elements: the Tiptap
@@ -19,8 +17,6 @@ import { renderRichText } from '../renderRichText';
 const render = (html: string) => renderToStaticMarkup(renderRichText(html));
 
 describe('renderRichText', () => {
-  // ─── Basic behavior ──────────────────────────────────────────────────────
-
   it('preserves plain text content', () => {
     expect(render('Hello, world!')).toBe('Hello, world!');
   });
@@ -70,7 +66,6 @@ describe('renderRichText', () => {
     );
   });
 
-  // ─── Script tag stripping ────────────────────────────────────────────────
 
   it('strips script tags', () => {
     expect(render('<p>Hello</p><script>alert("xss")</script>')).toBe(
@@ -84,7 +79,6 @@ describe('renderRichText', () => {
     ).toBe('text');
   });
 
-  // ─── Event handler stripping ─────────────────────────────────────────────
 
   it('strips onclick handlers', () => {
     expect(render('<div onclick="alert(1)">Click</div>')).toBe(
@@ -108,8 +102,6 @@ describe('renderRichText', () => {
     );
   });
 
-  // ─── Style tag stripping ─────────────────────────────────────────────────
-  // CRUD rich text fields never produce <style> tags: removed with their content.
 
   it('strips style tags', () => {
     expect(
@@ -129,7 +121,6 @@ describe('renderRichText', () => {
     ).toBe('<p>x</p>');
   });
 
-  // ─── XSS vectors ────────────────────────────────────────────────────────
 
   it('strips svg onload XSS', () => {
     const result = render('<svg onload="alert(1)"><circle r="10"/></svg>');
@@ -156,7 +147,6 @@ describe('renderRichText', () => {
     expect(result).not.toContain('data:');
   });
 
-  // ─── Nested malicious content ────────────────────────────────────────────
 
   it('strips nested script in div', () => {
     expect(render('<div><div><script>alert(1)</script></div></div>')).toBe(
@@ -172,7 +162,6 @@ describe('renderRichText', () => {
     ).toBe('<div><p><span><a href="#">deep</a></span></p></div>');
   });
 
-  // ─── Encoded entities ────────────────────────────────────────────────────
 
   it('preserves safe HTML entities', () => {
     const input = '<p>5 &gt; 3 &amp; 2 &lt; 4</p>';
@@ -185,7 +174,6 @@ describe('renderRichText', () => {
     );
   });
 
-  // ─── Dangerous tags ──────────────────────────────────────────────────────
 
   it('strips iframe tags with their content', () => {
     expect(render('<iframe src="https://evil.com"></iframe>safe')).toBe(

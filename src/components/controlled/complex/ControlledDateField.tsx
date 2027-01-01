@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/components/controlled/complex/ControlledDateField.tsx
 
 import type { ReactElement } from 'react';
 import { Controller } from 'react-hook-form';
@@ -20,8 +19,6 @@ export function ControlledDateField(props: ControlledFieldProps): ReactElement {
   const { control, fieldConfig, required, t } = props;
 
   const { name, label, validation, type } = fieldConfig;
-
-  // Map field type to date mode
 
   const modeMap: Record<
     string,

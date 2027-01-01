@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/utils/fileStorage.ts
 
 /**
  * @fileoverview File Storage Utilities
@@ -15,13 +14,6 @@
 import { acceptTokens, handleError, getProvider } from '@donotdev/core';
 import type { FileAsset, PrivateFileAsset } from '@donotdev/core';
 
-/** Progress callback for upload operations (local definition to avoid static Firebase import) */
-type UploadProgressCallback = (progress: {
-  bytesTransferred: number;
-  totalBytes: number;
-  progress: number;
-}) => void;
-
 export type { FileAsset };
 
 /**
@@ -30,11 +22,19 @@ export type { FileAsset };
  */
 export const PRIVATE_FILE_URL_TTL_SECONDS = 60;
 
+/**
+ * Progress of an upload. The byte counts are 0 when only the percentage is known: storage
+ * adapters report nothing else.
+ */
 export interface UploadProgress {
   bytesTransferred: number;
   totalBytes: number;
-  progress: number; // 0-100
+  /** Percentage (0-100) */
+  progress: number;
 }
+
+/** Progress callback of an upload */
+export type UploadProgressCallback = (progress: UploadProgress) => void;
 
 export interface UploadFileOptions {
   /** Folder path within the storage bucket (optional, uploads to bucket root if omitted) */
@@ -55,12 +55,12 @@ export interface UploadFileOptions {
 }
 
 /**
- * Sanitize filename for storage
+ * A filename safe in a storage path: lowercase, `_` for anything but letters, digits, `.` and `-`.
  */
-function sanitizeFilename(filename: string): string {
+export function sanitizeFilename(filename: string): string {
   return filename
-    .replace(/[^a-zA-Z0-9.-]/g, '_') // Replace special chars with underscore
-    .replace(/_{2,}/g, '_') // Remove consecutive underscores
+    .replace(/[^a-zA-Z0-9.-]/g, '_')
+    .replace(/_{2,}/g, '_')
     .toLowerCase();
 }
 
@@ -135,8 +135,7 @@ export async function uploadFiles(
 
     const fileProgress: UploadProgressCallback | undefined = options.onProgress
       ? (progress) => {
-          const currentFileProgress =
-            (progress.bytesTransferred / progress.totalBytes) * file.size;
+          const currentFileProgress = (progress.progress / 100) * file.size;
           options.onProgress!({
             bytesTransferred: uploadedSize + currentFileProgress,
             totalBytes: totalSize,
@@ -223,13 +222,6 @@ export function isPrivateFileAsset(value: unknown): value is PrivateFileAsset {
 }
 
 /**
- * Generate a unique file ID
- */
-export function generateFileId(): string {
-  return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-}
-
-/**
  * Get file extension from filename
  */
 export function getFileExtension(filename: string): string {
@@ -243,7 +235,6 @@ export function getFileExtension(filename: string): string {
 export function getFileIcon(mimeType?: string, filename?: string): string {
   const ext = filename ? getFileExtension(filename) : '';
 
-  // Check MIME type first
   if (mimeType) {
     if (mimeType.startsWith('image/')) return 'image';
     if (mimeType.startsWith('video/')) return 'video';
@@ -257,7 +248,6 @@ export function getFileIcon(mimeType?: string, filename?: string): string {
       return 'ppt';
   }
 
-  // Fallback to extension
   switch (ext) {
     case 'pdf':
       return 'pdf';

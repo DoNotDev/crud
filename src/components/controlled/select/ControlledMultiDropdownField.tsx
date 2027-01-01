@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/components/controlled/select/ControlledMultiDropdownField.tsx
 
 import { useMemo } from 'react';
 import type { ReactElement } from 'react';
@@ -10,6 +9,7 @@ import { translateLabel } from '../../../forms/utils';
 import { MultiDropdownComponent } from '../../form/fields';
 import { fieldInfo } from '../fieldOptions';
 import { convertValidationRules, type ControlledFieldProps } from '../types';
+import { useDependentValue } from './useDependentValue';
 
 /**
  * ControlledMultiDropdownField - Explicit controlled component for multiselect inputs
@@ -25,14 +25,14 @@ export function ControlledMultiDropdownField(
 
   const { name, label, validation } = fieldConfig;
 
-  // dependsOn: watch only the parent field, not the entire form
   const dependsOn =
     'dependsOn' in fieldConfig ? fieldConfig.dependsOn : undefined;
   const dependsOnField = dependsOn ? dependsOn.field : undefined;
 
   const hasDynamicOptions = typeof validation?.options === 'function';
 
-  // Watch ONLY the parent field (scoped subscription, no cascade re-renders)
+  useDependentValue(name, dependsOnField, validation?.options);
+
   const parentValue = useWatch({
     control,
     // why: useWatch has no overload for an optional name; `disabled` skips the watch when there is no parent
@@ -40,7 +40,6 @@ export function ControlledMultiDropdownField(
     disabled: !dependsOnField,
   });
 
-  // Resolve options - support static arrays and dynamic functions
   const multiselectOptions = useMemo(() => {
     const options = validation?.options;
     if (!options) return [];
@@ -52,8 +51,6 @@ export function ControlledMultiDropdownField(
 
     return options;
   }, [validation?.options, hasDynamicOptions, dependsOnField, parentValue]);
-
-  // Translate option labels
 
   const translatedOptions = useMemo(() => {
     return multiselectOptions.map((opt) => ({

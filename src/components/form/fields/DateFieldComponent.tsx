@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/form/fields/DateFieldComponent.tsx
-
 /**
  * @fileoverview Date Field Component
  * @description Renders a date (or related) input field with a label, error indication, and helper text using Radix UI components. Form field component for date inputs in CRUD forms.
@@ -51,7 +49,6 @@ export interface DateFieldComponentProps {
 function isoWeekOf(calendarDate: string): string {
   const [year, month, day] = calendarDate.split('-').map(Number);
   const date = new Date(Date.UTC(year!, month! - 1, day!));
-  // The week's Thursday decides its year (ISO 8601: weeks start on Monday)
   date.setUTCDate(date.getUTCDate() + 4 - (date.getUTCDay() || 7));
   const weekYear = date.getUTCFullYear();
   const week = Math.ceil(
@@ -81,7 +78,6 @@ function nativeInputValue(
 ): string {
   if (NATIVE_VALUE[mode].test(value)) return value;
   if (mode === 'time') {
-    // A calendar date has no time of day
     return /^\d{4}-\d{2}-\d{2}$/.test(value)
       ? ''
       : isoToZonedWallTime(value, timeZone).slice(11, 16);
@@ -116,26 +112,17 @@ const DateFieldComponent: ComponentType<DateFieldComponentProps> = ({
 }) => {
   const id = useId();
   const hasError = !!error;
-  // The app's time zone (i18n.timeZone): date-times are shown and picked as wall times in it
   const { timeZone } = useComponentLocale();
 
-  // Month / time / week (native input): the value is a calendar or wall-clock value
-  // (`YYYY-MM`, `HH:mm`, `YYYY-Www`, the field's stored format), stored as written: no
-  // instant, no zone
   const handleChange = (event: ChangeEvent<HTMLInputElement>) => {
     onChange(event.target.value || null);
   };
 
-  // DateTimePicker speaks wall time (YYYY-MM-DDTHH:MM); the stored value is an ISO
-  // instant. Convert at this boundary in the app's zone (not the machine's): every
-  // viewer sees and edits the same wall time.
   const handleDateTimeChange = (wall: string | null) => {
     onChange(wall ? zonedWallTimeToISO(wall, timeZone) : null);
   };
 
-  // Date mode: use segmented DatePicker with calendar popover
   if (mode === 'date') {
-    // A calendar date as is; a stored instant as its day in the app's zone ('' = none or invalid)
     const calendarDate = value ? toZonedCalendarDate(value, timeZone) : '';
     return (
       <Stack gap="tight">
@@ -162,7 +149,6 @@ const DateFieldComponent: ComponentType<DateFieldComponentProps> = ({
     );
   }
 
-  // Datetime-local mode: use segmented DateTimePicker with calendar popover
   if (mode === 'datetime-local') {
     return (
       <Stack gap="tight">
@@ -189,7 +175,6 @@ const DateFieldComponent: ComponentType<DateFieldComponentProps> = ({
     );
   }
 
-  // Other modes (time, month, week): native Input
   return (
     <Stack gap="tight">
       <Input

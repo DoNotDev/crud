@@ -1,10 +1,7 @@
-// packages/features/crud/src/forms/utils/__tests__/refusalMessage.test.ts
-
 import { describe, expect, it } from 'vitest';
 
 import { refusalMessage } from '../refusalMessage';
 
-// A catalogue with one app error; a missing key returns its defaultValue, else the key (i18next).
 const KEYS: Record<string, string> = {
   'crud:form.saveFailed': 'Save failed',
   'crud:checks.min': '{{field}} too small',

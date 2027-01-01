@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/stores/UploadStore.ts
 
 /**
  * @fileoverview Upload Store - Per-field upload progress tracking
@@ -57,7 +56,7 @@ export interface FileEntry {
  */
 interface FieldUploadState {
   status: UploadStatus;
-  progress: number; // 0-100
+  progress: number;
   error: string | null;
 }
 
@@ -96,10 +95,9 @@ export interface UploadStoreState {
   maxRetries: number;
   /** Base retry delay in ms (default: 1000) */
   retryDelay: number;
-  /** Upload timeout per field in ms (default: 30000) */
+  /** A field's upload without any progress for this long (ms) is tried again (default: 30000) */
   uploadTimeout: number;
 
-  // Per-file state (SSOT for file upload data)
   /** File entries: formId -> fieldName -> files */
   fileEntries: Record<string, Record<string, FileEntry[]>>;
 }
@@ -108,7 +106,6 @@ export interface UploadStoreState {
  * Upload store actions interface
  */
 export interface UploadStoreActions {
-  // Registration (replaces FormUploadContext)
   /** Register an upload function for a field */
   registerUpload: (
     formId: string,
@@ -119,7 +116,6 @@ export interface UploadStoreActions {
   /** Unregister upload function when field unmounts */
   unregisterUpload: (formId: string, fieldName: string) => void;
 
-  // State management
   /** Start upload for a field */
   startUpload: (formId: string, fieldName: string) => void;
   /** Set progress for a field */
@@ -135,13 +131,11 @@ export interface UploadStoreActions {
   /** Clean up form state (on unmount) */
   cleanup: (formId: string) => void;
 
-  // Results (upload output values, read synchronously by submit flow)
   /** Store the final upload result for a field (e.g. Picture[]) */
   setResult: (formId: string, fieldName: string, value: unknown) => void;
   /** Get all upload results for a form: fieldName → value */
   getResults: (formId: string) => Record<string, unknown>;
 
-  // Batch operations
   /** Upload all registered files for a form */
   uploadAll: (formId: string, signal?: AbortSignal) => Promise<void>;
   /** Abort all in-flight uploads for a form */
@@ -149,7 +143,6 @@ export interface UploadStoreActions {
   /** Check if any uploads are pending for a form */
   hasPendingUploads: (formId: string) => boolean;
 
-  // Getters
   /** Get upload status for a field */
   getStatus: (formId: string, fieldName: string) => UploadStatus;
   /** Get upload progress for a field */
@@ -161,7 +154,6 @@ export interface UploadStoreActions {
   /** Get error for a field */
   getError: (formId: string, fieldName: string) => string | null;
 
-  // Per-file state actions
   /** Add file entries to a field */
   addFileEntries: (
     formId: string,
@@ -216,7 +208,7 @@ export interface UploadStoreActions {
 }
 
 /** Revoke a blob preview URL to free memory */
-function revokePreviewURL(url: string): void {
+export function revokePreviewURL(url: string): void {
   if (url.startsWith('blob:')) {
     URL.revokeObjectURL(url);
   }
@@ -247,6 +239,76 @@ const initialFieldState: FieldUploadState = {
   error: null,
 };
 
+/** `map` with one field's value of one form replaced. */
+const withField = <T>(
+  map: Record<string, Record<string, T>>,
+  formId: string,
+  fieldName: string,
+  value: T
+): Record<string, Record<string, T>> => ({
+  ...map,
+  [formId]: { ...map[formId], [fieldName]: value },
+});
+
+/** A progress within 0-100. */
+const percent = (progress: number): number =>
+  Math.min(100, Math.max(0, progress));
+
+/** Mean progress of a form's fields (100 without any upload). */
+const totalProgress = (
+  fields: Record<string, FieldUploadState> = {}
+): number => {
+  const states = Object.values(fields);
+  if (states.length === 0) return 100;
+  return Math.round(
+    states.reduce((sum, field) => sum + field.progress, 0) / states.length
+  );
+};
+
+/** Whether one of a form's fields is uploading. */
+const anyUploading = (fields: Record<string, FieldUploadState> = {}): boolean =>
+  Object.values(fields).some((field) => field.status === 'uploading');
+
+/**
+ * Run an upload until it ends, `signal` aborts, or `timeout` ms pass without progress.
+ * The last two abort the upload itself, so it never runs beside its next attempt.
+ *
+ * @param timeout - Time allowed without progress (ms)
+ * @param signal - Cancels the upload
+ * @param upload - The upload; it calls its first argument at each progress
+ */
+async function untilStalled(
+  timeout: number,
+  signal: AbortSignal,
+  upload: (onProgress: () => void, signal: AbortSignal) => Promise<void>
+): Promise<void> {
+  const attempt = new AbortController();
+  const stall = () => attempt.abort(new Error('Upload timed out'));
+  const cancel = () => attempt.abort(new Error('Upload cancelled'));
+  const stopped = new Promise<never>((_, reject) => {
+    attempt.signal.addEventListener('abort', () =>
+      reject(attempt.signal.reason)
+    );
+  });
+  let timer = setTimeout(stall, timeout);
+  signal.addEventListener('abort', cancel, { once: true });
+  let over = false;
+  try {
+    await Promise.race([
+      upload(() => {
+        if (over) return;
+        clearTimeout(timer);
+        timer = setTimeout(stall, timeout);
+      }, attempt.signal),
+      stopped,
+    ]);
+  } finally {
+    over = true;
+    clearTimeout(timer);
+    signal.removeEventListener('abort', cancel);
+  }
+}
+
 /**
  * Upload store for managing file upload progress
  *
@@ -262,720 +324,464 @@ export const useUploadStore = createDoNotDevStore<
 >({
   name: 'upload-store',
 
-  createStore: (set, get) => ({
-    uploads: {},
-    uploadFunctions: {},
-    checkPendingFunctions: {},
-    results: {},
-    retryAttempts: {},
-    abortControllers: {},
-    fileEntries: {},
-    maxRetries: 3,
-    retryDelay: 1000,
-    uploadTimeout: 30_000,
-
-    // ===================================================================
-    // Registration
-    // ===================================================================
-
-    registerUpload: (
+  createStore: (set, get) => {
+    /** Set fields of a form field's upload state (created idle when missing). */
+    const patchField = (
       formId: string,
       fieldName: string,
-      uploadFn: UploadFunction,
-      checkPending?: CheckPendingFunction
-    ) => {
+      fields: Partial<FieldUploadState>
+    ) =>
       set((state) => ({
-        uploadFunctions: {
-          ...state.uploadFunctions,
-          [formId]: {
-            ...(state.uploadFunctions[formId] || {}),
-            [fieldName]: uploadFn,
-          },
-        },
-        checkPendingFunctions: {
-          ...state.checkPendingFunctions,
-          [formId]: {
-            ...(state.checkPendingFunctions[formId] || {}),
-            [fieldName]: checkPending || (() => false),
-          },
-        },
+        uploads: withField(state.uploads, formId, fieldName, {
+          ...(state.uploads[formId]?.[fieldName] ?? initialFieldState),
+          ...fields,
+        }),
       }));
-    },
 
-    unregisterUpload: (formId: string, fieldName: string) => {
+    /** Set fields of one file entry; `null` or an entry that is gone changes nothing. */
+    const patchFile = (
+      formId: string,
+      fieldName: string,
+      fileId: string,
+      change: (file: FileEntry) => Partial<FileEntry> | null
+    ) =>
       set((state) => {
-        const formFunctions = state.uploadFunctions[formId];
-        const formCheckPending = state.checkPendingFunctions[formId];
-        if (!formFunctions) return state;
-
-        const { [fieldName]: _, ...remainingFunctions } = formFunctions;
-        const { [fieldName]: __, ...remainingCheckPending } =
-          formCheckPending || {};
-
-        // Clean up retry attempts
-        const { [fieldName]: ___, ...remainingRetries } =
-          state.retryAttempts[formId] || {};
-
+        const files = state.fileEntries[formId]?.[fieldName];
+        const file = files?.find((f) => f.id === fileId);
+        const fields = file && change(file);
+        if (!files || !fields) return state;
         return {
-          uploadFunctions: {
-            ...state.uploadFunctions,
-            [formId]: remainingFunctions,
-          },
-          checkPendingFunctions: {
-            ...state.checkPendingFunctions,
-            [formId]: remainingCheckPending,
-          },
-          retryAttempts: {
-            ...state.retryAttempts,
-            [formId]: remainingRetries,
-          },
+          fileEntries: withField(
+            state.fileEntries,
+            formId,
+            fieldName,
+            files.map((f) => (f === file ? { ...f, ...fields } : f))
+          ),
         };
       });
-    },
 
-    // ===================================================================
-    // State Management
-    // ===================================================================
+    return {
+      uploads: {},
+      uploadFunctions: {},
+      checkPendingFunctions: {},
+      results: {},
+      retryAttempts: {},
+      abortControllers: {},
+      fileEntries: {},
+      maxRetries: 3,
+      retryDelay: 1000,
+      uploadTimeout: 30_000,
 
-    startUpload: (formId: string, fieldName: string) => {
-      set((state) => ({
-        uploads: {
-          ...state.uploads,
-          [formId]: {
-            ...(state.uploads[formId] || {}),
-            [fieldName]: {
-              status: 'uploading',
-              progress: 0,
-              error: null,
+      registerUpload: (
+        formId: string,
+        fieldName: string,
+        uploadFn: UploadFunction,
+        checkPending?: CheckPendingFunction
+      ) => {
+        set((state) => ({
+          uploadFunctions: withField(
+            state.uploadFunctions,
+            formId,
+            fieldName,
+            uploadFn
+          ),
+          checkPendingFunctions: withField(
+            state.checkPendingFunctions,
+            formId,
+            fieldName,
+            checkPending ?? (() => false)
+          ),
+        }));
+      },
+
+      unregisterUpload: (formId: string, fieldName: string) => {
+        set((state) => {
+          const formFunctions = state.uploadFunctions[formId];
+          const formCheckPending = state.checkPendingFunctions[formId];
+          if (!formFunctions) return state;
+
+          const { [fieldName]: _, ...remainingFunctions } = formFunctions;
+          const { [fieldName]: __, ...remainingCheckPending } =
+            formCheckPending || {};
+
+          const { [fieldName]: ___, ...remainingRetries } =
+            state.retryAttempts[formId] || {};
+
+          return {
+            uploadFunctions: {
+              ...state.uploadFunctions,
+              [formId]: remainingFunctions,
             },
-          },
-        },
-      }));
-    },
-
-    setProgress: (formId: string, fieldName: string, progress: number) => {
-      set((state) => {
-        const field = state.uploads[formId]?.[fieldName] || initialFieldState;
-        return {
-          uploads: {
-            ...state.uploads,
-            [formId]: {
-              ...(state.uploads[formId] || {}),
-              [fieldName]: {
-                ...field,
-                progress: Math.min(100, Math.max(0, progress)),
-              },
+            checkPendingFunctions: {
+              ...state.checkPendingFunctions,
+              [formId]: remainingCheckPending,
             },
-          },
-        };
-      });
-    },
-
-    completeUpload: (formId: string, fieldName: string) => {
-      set((state) => {
-        const field = state.uploads[formId]?.[fieldName] || initialFieldState;
-        return {
-          uploads: {
-            ...state.uploads,
-            [formId]: {
-              ...(state.uploads[formId] || {}),
-              [fieldName]: {
-                ...field,
-                status: 'complete',
-                progress: 100,
-              },
+            retryAttempts: {
+              ...state.retryAttempts,
+              [formId]: remainingRetries,
             },
-          },
-        };
-      });
-    },
-
-    failUpload: (formId: string, fieldName: string, error: string) => {
-      set((state) => {
-        const field = state.uploads[formId]?.[fieldName] || initialFieldState;
-        return {
-          uploads: {
-            ...state.uploads,
-            [formId]: {
-              ...(state.uploads[formId] || {}),
-              [fieldName]: {
-                ...field,
-                status: 'error',
-                error,
-              },
-            },
-          },
-        };
-      });
-    },
-
-    resetUpload: (formId: string, fieldName: string) => {
-      set((state) => ({
-        uploads: {
-          ...state.uploads,
-          [formId]: {
-            ...(state.uploads[formId] || {}),
-            [fieldName]: { ...initialFieldState },
-          },
-        },
-      }));
-    },
-
-    resetForm: (formId: string) => {
-      // Revoke blob URLs before clearing
-      const formFiles = get().fileEntries[formId];
-      if (formFiles) {
-        Object.values(formFiles).forEach((fieldFiles) => {
-          fieldFiles.forEach((f) => revokePreviewURL(f.previewURL));
+          };
         });
-      }
+      },
 
-      set((state) => ({
-        uploads: {
-          ...state.uploads,
-          [formId]: {},
-        },
-        results: {
-          ...state.results,
-          [formId]: {},
-        },
-        fileEntries: {
-          ...state.fileEntries,
-          [formId]: {},
-        },
-      }));
-    },
+      startUpload: (formId, fieldName) =>
+        patchField(formId, fieldName, {
+          status: 'uploading',
+          progress: 0,
+          error: null,
+        }),
 
-    cleanup: (formId: string) => {
-      set((state) => {
-        // Abort any in-flight uploads
-        const controller = state.abortControllers[formId];
-        if (controller) controller.abort();
+      setProgress: (formId, fieldName, progress) =>
+        patchField(formId, fieldName, { progress: percent(progress) }),
 
-        // Revoke blob URLs for all file entries in this form
-        const formFiles = state.fileEntries[formId];
+      completeUpload: (formId, fieldName) =>
+        patchField(formId, fieldName, { status: 'complete', progress: 100 }),
+
+      failUpload: (formId, fieldName, error) =>
+        patchField(formId, fieldName, { status: 'error', error }),
+
+      resetUpload: (formId, fieldName) =>
+        patchField(formId, fieldName, initialFieldState),
+
+      resetForm: (formId: string) => {
+        const formFiles = get().fileEntries[formId];
         if (formFiles) {
           Object.values(formFiles).forEach((fieldFiles) => {
             fieldFiles.forEach((f) => revokePreviewURL(f.previewURL));
           });
         }
 
-        const { [formId]: _uploads, ...remainingUploads } = state.uploads;
-        const { [formId]: _functions, ...remainingFunctions } =
-          state.uploadFunctions;
-        const { [formId]: _checkPending, ...remainingCheckPending } =
-          state.checkPendingFunctions;
-        const { [formId]: _results, ...remainingResults } = state.results;
-        const { [formId]: _retries, ...remainingRetries } = state.retryAttempts;
-        const { [formId]: _controllers, ...remainingControllers } =
-          state.abortControllers;
-        const { [formId]: _fileEntries, ...remainingFileEntries } =
-          state.fileEntries;
-        return {
-          uploads: remainingUploads,
-          uploadFunctions: remainingFunctions,
-          checkPendingFunctions: remainingCheckPending,
-          results: remainingResults,
-          retryAttempts: remainingRetries,
-          abortControllers: remainingControllers,
-          fileEntries: remainingFileEntries,
-        };
-      });
-    },
-
-    // ===================================================================
-    // Results (synchronous read path for submit flow)
-    // ===================================================================
-
-    setResult: (formId: string, fieldName: string, value: unknown) => {
-      set((state) => ({
-        results: {
-          ...state.results,
-          [formId]: {
-            ...(state.results[formId] || {}),
-            [fieldName]: value,
+        set((state) => ({
+          uploads: {
+            ...state.uploads,
+            [formId]: {},
           },
-        },
-      }));
-    },
+          results: {
+            ...state.results,
+            [formId]: {},
+          },
+          fileEntries: {
+            ...state.fileEntries,
+            [formId]: {},
+          },
+        }));
+      },
 
-    getResults: (formId: string) => {
-      return get().results[formId] || {};
-    },
+      cleanup: (formId: string) => {
+        set((state) => {
+          const controller = state.abortControllers[formId];
+          if (controller) controller.abort();
 
-    // ===================================================================
-    // Batch Operations
-    // ===================================================================
-
-    uploadAll: async (formId: string, externalSignal?: AbortSignal) => {
-      const state = get();
-      const formFunctions = state.uploadFunctions[formId];
-      if (!formFunctions) return;
-
-      // Snapshot entries at call-time so parallel uploads share the same list.
-      // Reading uploadFunctions[formId] inside the loop would be a stale snapshot
-      // because other fields may have mutated the store by the time each retry runs.
-      const entries = Object.entries(formFunctions);
-      if (entries.length === 0) return;
-
-      // Create internal controller, link to external signal
-      const controller = new AbortController();
-      if (externalSignal?.aborted) {
-        controller.abort();
-        return;
-      }
-      externalSignal?.addEventListener('abort', () => controller.abort(), {
-        once: true,
-      });
-
-      // Store controller for abortAll
-      set((s) => ({
-        abortControllers: { ...s.abortControllers, [formId]: controller },
-      }));
-
-      // Helper: Retry upload with exponential backoff.
-      // `attempt` tracks the current attempt number (1-based).
-      // Retry counts are read fresh from the store (via get()) on each failure so
-      // parallel uploads cannot observe each other's stale counter snapshot.
-      const retryUpload = async (
-        fieldName: string,
-        uploadFn: UploadFunction,
-        attempt = 1,
-        signal?: AbortSignal
-      ): Promise<void> => {
-        // Check abort before starting
-        if (signal?.aborted) {
-          get().failUpload(formId, fieldName, 'Upload cancelled');
-          return;
-        }
-
-        get().startUpload(formId, fieldName);
-        try {
-          // Wrap with per-field timeout
-          const timeout = get().uploadTimeout;
-          await Promise.race([
-            uploadFn((progress) => {
-              get().setProgress(formId, fieldName, progress);
-            }, signal),
-            new Promise<never>((_, reject) => {
-              const timer = setTimeout(
-                () => reject(new Error('Upload timed out')),
-                timeout
-              );
-              // Clean up timer if signal aborts first
-              signal?.addEventListener(
-                'abort',
-                () => {
-                  clearTimeout(timer);
-                  reject(new Error('Upload cancelled'));
-                },
-                { once: true }
-              );
-            }),
-          ]);
-          get().completeUpload(formId, fieldName);
-          // Reset retry attempts on success
-          set((s) => ({
-            retryAttempts: {
-              ...s.retryAttempts,
-              [formId]: {
-                ...(s.retryAttempts[formId] || {}),
-                [fieldName]: 0,
-              },
-            },
-          }));
-        } catch (error) {
-          // If aborted, don't retry
-          if (signal?.aborted) {
-            get().failUpload(formId, fieldName, 'Upload cancelled');
-            return;
+          const formFiles = state.fileEntries[formId];
+          if (formFiles) {
+            Object.values(formFiles).forEach((fieldFiles) => {
+              fieldFiles.forEach((f) => revokePreviewURL(f.previewURL));
+            });
           }
 
-          const errorMessage =
-            error instanceof Error ? error.message : 'Upload failed';
+          const { [formId]: _uploads, ...remainingUploads } = state.uploads;
+          const { [formId]: _functions, ...remainingFunctions } =
+            state.uploadFunctions;
+          const { [formId]: _checkPending, ...remainingCheckPending } =
+            state.checkPendingFunctions;
+          const { [formId]: _results, ...remainingResults } = state.results;
+          const { [formId]: _retries, ...remainingRetries } =
+            state.retryAttempts;
+          const { [formId]: _controllers, ...remainingControllers } =
+            state.abortControllers;
+          const { [formId]: _fileEntries, ...remainingFileEntries } =
+            state.fileEntries;
+          return {
+            uploads: remainingUploads,
+            uploadFunctions: remainingFunctions,
+            checkPendingFunctions: remainingCheckPending,
+            results: remainingResults,
+            retryAttempts: remainingRetries,
+            abortControllers: remainingControllers,
+            fileEntries: remainingFileEntries,
+          };
+        });
+      },
 
-          // Read maxRetries and current attempt count fresh to avoid stale closure
-          const maxRetries = get().maxRetries;
-          const currentAttempts = get().retryAttempts[formId]?.[fieldName] ?? 0;
+      setResult: (formId: string, fieldName: string, value: unknown) => {
+        set((state) => ({
+          results: withField(state.results, formId, fieldName, value),
+        }));
+      },
 
-          if (currentAttempts < maxRetries) {
-            // Increment retry counter atomically so parallel fields don't clobber each other
+      getResults: (formId: string) => {
+        return get().results[formId] || {};
+      },
+
+      uploadAll: async (formId, externalSignal) => {
+        const entries = Object.entries(get().uploadFunctions[formId] ?? {});
+        if (entries.length === 0 || externalSignal?.aborted) return;
+
+        const controller = new AbortController();
+        const { signal } = controller;
+        const cancel = () => controller.abort();
+        externalSignal?.addEventListener('abort', cancel, { once: true });
+
+        set((s) => ({
+          abortControllers: { ...s.abortControllers, [formId]: controller },
+        }));
+
+        const uploadField = async (
+          fieldName: string,
+          uploadFn: UploadFunction
+        ) => {
+          const { maxRetries, retryDelay, uploadTimeout } = get();
+          for (let attempt = 0; ; attempt++) {
             set((s) => ({
-              retryAttempts: {
-                ...s.retryAttempts,
-                [formId]: {
-                  ...(s.retryAttempts[formId] || {}),
-                  [fieldName]: (s.retryAttempts[formId]?.[fieldName] ?? 0) + 1,
-                },
-              },
+              retryAttempts: withField(
+                s.retryAttempts,
+                formId,
+                fieldName,
+                attempt
+              ),
             }));
-
-            // Exponential backoff: delay = retryDelay * 2^(attempt-1)
-            const delay = get().retryDelay * Math.pow(2, attempt - 1);
-            await new Promise((resolve) => setTimeout(resolve, delay));
-
-            // Check abort again before retry
-            if (signal?.aborted) {
-              get().failUpload(formId, fieldName, 'Upload cancelled');
+            get().startUpload(formId, fieldName);
+            try {
+              await untilStalled(
+                uploadTimeout,
+                signal,
+                (onProgress, attemptSignal) =>
+                  uploadFn((progress) => {
+                    if (attemptSignal.aborted) return;
+                    onProgress();
+                    get().setProgress(formId, fieldName, progress);
+                  }, attemptSignal)
+              );
+              get().completeUpload(formId, fieldName);
               return;
+            } catch (error) {
+              if (!signal.aborted && attempt < maxRetries) {
+                await new Promise((resolve) =>
+                  setTimeout(resolve, retryDelay * 2 ** attempt)
+                );
+              }
+              if (signal.aborted) {
+                get().failUpload(formId, fieldName, 'Upload cancelled');
+                return;
+              }
+              if (attempt >= maxRetries) {
+                get().failUpload(
+                  formId,
+                  fieldName,
+                  error instanceof Error ? error.message : 'Upload failed'
+                );
+                throw error;
+              }
             }
-
-            // Retry
-            return retryUpload(fieldName, uploadFn, attempt + 1, signal);
-          } else {
-            // Max retries reached, fail permanently
-            get().failUpload(formId, fieldName, errorMessage);
-            throw error;
           }
+        };
+
+        try {
+          await Promise.all(
+            entries.map(([fieldName, uploadFn]) =>
+              uploadField(fieldName, uploadFn)
+            )
+          );
+        } finally {
+          externalSignal?.removeEventListener('abort', cancel);
+          set((s) => {
+            const { [formId]: _, ...remaining } = s.abortControllers;
+            return { abortControllers: remaining };
+          });
         }
-      };
+      },
 
-      try {
-        // Upload all in parallel with retry logic
-        await Promise.all(
-          entries.map(async ([fieldName, uploadFn]) => {
-            await retryUpload(fieldName, uploadFn, 1, controller.signal);
-          })
-        );
-      } finally {
-        // Clean up controller
-        set((s) => {
-          const { [formId]: _, ...remaining } = s.abortControllers;
-          return { abortControllers: remaining };
+      abortAll: (formId: string) => {
+        const controller = get().abortControllers[formId];
+        if (controller) {
+          controller.abort();
+        }
+        const formUploads = get().uploads[formId];
+        if (formUploads) {
+          Object.entries(formUploads).forEach(([fieldName, field]) => {
+            if (field.status === 'uploading') {
+              get().failUpload(formId, fieldName, 'Upload cancelled');
+            }
+          });
+        }
+      },
+
+      hasPendingUploads: (formId: string) => {
+        const state = get();
+        const formFunctions = state.uploadFunctions[formId];
+        const formCheckPending = state.checkPendingFunctions[formId];
+
+        if (!formFunctions) return false;
+
+        return Object.entries(formFunctions).some(([fieldName, _uploadFn]) => {
+          const checkPending = formCheckPending?.[fieldName];
+          return checkPending ? checkPending() : true;
         });
-      }
-    },
+      },
 
-    abortAll: (formId: string) => {
-      const controller = get().abortControllers[formId];
-      if (controller) {
-        controller.abort();
-      }
-      // Mark all uploading fields as failed
-      const formUploads = get().uploads[formId];
-      if (formUploads) {
-        Object.entries(formUploads).forEach(([fieldName, field]) => {
-          if (field.status === 'uploading') {
-            get().failUpload(formId, fieldName, 'Upload cancelled');
-          }
+      getStatus: (formId: string, fieldName: string) => {
+        return get().uploads[formId]?.[fieldName]?.status ?? 'idle';
+      },
+
+      getProgress: (formId: string, fieldName: string) => {
+        return get().uploads[formId]?.[fieldName]?.progress ?? 0;
+      },
+
+      getTotalProgress: (formId) => totalProgress(get().uploads[formId]),
+
+      isUploading: (formId) => anyUploading(get().uploads[formId]),
+
+      getError: (formId: string, fieldName: string) => {
+        return get().uploads[formId]?.[fieldName]?.error ?? null;
+      },
+
+      addFileEntries: (
+        formId: string,
+        fieldName: string,
+        entries: FileEntry[]
+      ) => {
+        set((state) => {
+          const existing = state.fileEntries[formId]?.[fieldName] ?? [];
+          return {
+            fileEntries: withField(state.fileEntries, formId, fieldName, [
+              ...existing,
+              ...entries,
+            ]),
+          };
         });
-      }
-    },
+      },
 
-    hasPendingUploads: (formId: string) => {
-      const state = get();
-      const formFunctions = state.uploadFunctions[formId];
-      const formCheckPending = state.checkPendingFunctions[formId];
+      setFieldFiles: (
+        formId: string,
+        fieldName: string,
+        entries: FileEntry[]
+      ) => {
+        set((state) => ({
+          fileEntries: withField(state.fileEntries, formId, fieldName, entries),
+        }));
+      },
 
-      if (!formFunctions) return false;
+      removeFileEntry: (formId: string, fieldName: string, fileId: string) => {
+        const files = get().fileEntries[formId]?.[fieldName];
+        if (!files) return;
 
-      // Check each field to see if it actually has pending files
-      return Object.entries(formFunctions).some(([fieldName, _uploadFn]) => {
-        const checkPending = formCheckPending?.[fieldName];
-        // If checkPending function exists, use it; otherwise assume pending if function is registered
-        return checkPending ? checkPending() : true;
-      });
-    },
+        const file = files.find((f) => f.id === fileId);
+        if (file) revokePreviewURL(file.previewURL);
 
-    // ===================================================================
-    // Getters
-    // ===================================================================
-
-    getStatus: (formId: string, fieldName: string) => {
-      return get().uploads[formId]?.[fieldName]?.status ?? 'idle';
-    },
-
-    getProgress: (formId: string, fieldName: string) => {
-      return get().uploads[formId]?.[fieldName]?.progress ?? 0;
-    },
-
-    getTotalProgress: (formId: string) => {
-      const formUploads = get().uploads[formId];
-      if (!formUploads) return 100; // No uploads = complete
-
-      const fields = Object.values(formUploads);
-      if (fields.length === 0) return 100;
-
-      const total = fields.reduce((sum, field) => sum + field.progress, 0);
-      return Math.round(total / fields.length);
-    },
-
-    isUploading: (formId: string) => {
-      const formUploads = get().uploads[formId];
-      if (!formUploads) return false;
-
-      return Object.values(formUploads).some(
-        (field) => field.status === 'uploading'
-      );
-    },
-
-    getError: (formId: string, fieldName: string) => {
-      return get().uploads[formId]?.[fieldName]?.error ?? null;
-    },
-
-    // ===================================================================
-    // Per-File State Actions
-    // ===================================================================
-
-    addFileEntries: (
-      formId: string,
-      fieldName: string,
-      entries: FileEntry[]
-    ) => {
-      set((state) => {
-        const existing = state.fileEntries[formId]?.[fieldName] ?? [];
-        return {
+        set((state) => ({
           fileEntries: {
             ...state.fileEntries,
             [formId]: {
               ...(state.fileEntries[formId] || {}),
-              [fieldName]: [...existing, ...entries],
+              [fieldName]: (
+                state.fileEntries[formId]?.[fieldName] ?? []
+              ).filter((f) => f.id !== fileId),
             },
           },
-        };
-      });
-    },
+        }));
+      },
 
-    setFieldFiles: (
-      formId: string,
-      fieldName: string,
-      entries: FileEntry[]
-    ) => {
-      set((state) => ({
-        fileEntries: {
-          ...state.fileEntries,
-          [formId]: {
-            ...(state.fileEntries[formId] || {}),
-            [fieldName]: entries,
-          },
-        },
-      }));
-    },
+      reorderFileEntries: (
+        formId: string,
+        fieldName: string,
+        orderedIds: string[]
+      ) => {
+        set((state) => {
+          const files = state.fileEntries[formId]?.[fieldName];
+          if (!files) return state;
 
-    removeFileEntry: (formId: string, fieldName: string, fileId: string) => {
-      const files = get().fileEntries[formId]?.[fieldName];
-      if (!files) return;
+          const fileMap = new Map(files.map((f) => [f.id, f]));
+          const reordered = orderedIds
+            .map((id) => fileMap.get(id))
+            .filter((f): f is FileEntry => f != null);
 
-      const file = files.find((f) => f.id === fileId);
-      if (file) revokePreviewURL(file.previewURL);
-
-      set((state) => ({
-        fileEntries: {
-          ...state.fileEntries,
-          [formId]: {
-            ...(state.fileEntries[formId] || {}),
-            [fieldName]: (state.fileEntries[formId]?.[fieldName] ?? []).filter(
-              (f) => f.id !== fileId
+          return {
+            fileEntries: withField(
+              state.fileEntries,
+              formId,
+              fieldName,
+              reordered
             ),
-          },
-        },
-      }));
-    },
+          };
+        });
+      },
 
-    reorderFileEntries: (
-      formId: string,
-      fieldName: string,
-      orderedIds: string[]
-    ) => {
-      set((state) => {
-        const files = state.fileEntries[formId]?.[fieldName];
-        if (!files) return state;
+      updateFileProgress: (formId, fieldName, fileId, progress) => {
+        const now = Date.now();
+        const lastUpdate = progressThrottleMap.get(fileId) ?? 0;
+        if (progress < 100 && now - lastUpdate < PROGRESS_THROTTLE_MS) return;
+        progressThrottleMap.set(fileId, now);
+        patchFile(formId, fieldName, fileId, () => ({
+          progress: percent(progress),
+        }));
+      },
 
-        const fileMap = new Map(files.map((f) => [f.id, f]));
-        const reordered = orderedIds
-          .map((id) => fileMap.get(id))
-          .filter((f): f is FileEntry => f != null);
+      updateFileResult: (formId, fieldName, fileId, result) => {
+        progressThrottleMap.delete(fileId);
+        patchFile(formId, fieldName, fileId, () => ({
+          uploaded: result,
+          status: 'complete',
+          progress: 100,
+          error: null,
+        }));
+      },
 
-        return {
-          fileEntries: {
-            ...state.fileEntries,
-            [formId]: {
-              ...(state.fileEntries[formId] || {}),
-              [fieldName]: reordered,
+      updateFileError: (formId, fieldName, fileId, error) => {
+        progressThrottleMap.delete(fileId);
+        patchFile(formId, fieldName, fileId, (file) =>
+          file.status === 'complete'
+            ? null
+            : { error, status: 'error', progress: null }
+        );
+      },
+
+      markFileUploading: (formId, fieldName, fileId) =>
+        patchFile(formId, fieldName, fileId, () => ({
+          status: 'uploading',
+          progress: 0,
+          error: null,
+        })),
+
+      clearFieldFiles: (formId: string, fieldName: string) => {
+        const files = get().fileEntries[formId]?.[fieldName];
+        if (files) {
+          files.forEach((f) => revokePreviewURL(f.previewURL));
+        }
+
+        set((state) => {
+          const formEntries = state.fileEntries[formId];
+          if (!formEntries) return state;
+
+          const { [fieldName]: _, ...remainingFields } = formEntries;
+          return {
+            fileEntries: {
+              ...state.fileEntries,
+              [formId]: remainingFields,
             },
-          },
-        };
-      });
-    },
+          };
+        });
+      },
 
-    updateFileProgress: (
-      formId: string,
-      fieldName: string,
-      fileId: string,
-      progress: number
-    ) => {
-      // Throttle: skip updates within PROGRESS_THROTTLE_MS, always write 100%
-      const now = Date.now();
-      const lastUpdate = progressThrottleMap.get(fileId) ?? 0;
-      if (progress < 100 && now - lastUpdate < PROGRESS_THROTTLE_MS) return;
-      progressThrottleMap.set(fileId, now);
-      if (progress >= 100) progressThrottleMap.delete(fileId);
-
-      set((state) => {
-        const files = state.fileEntries[formId]?.[fieldName];
-        if (!files) return state;
-
-        return {
-          fileEntries: {
-            ...state.fileEntries,
-            [formId]: {
-              ...(state.fileEntries[formId] || {}),
-              [fieldName]: files.map((f) =>
-                f.id === fileId
-                  ? { ...f, progress: Math.min(100, Math.max(0, progress)) }
-                  : f
-              ),
-            },
-          },
-        };
-      });
-    },
-
-    updateFileResult: (
-      formId: string,
-      fieldName: string,
-      fileId: string,
-      result: UploadResult
-    ) => {
-      set((state) => {
-        const files = state.fileEntries[formId]?.[fieldName];
-        if (!files) return state;
-
-        return {
-          fileEntries: {
-            ...state.fileEntries,
-            [formId]: {
-              ...(state.fileEntries[formId] || {}),
-              [fieldName]: files.map((f) =>
-                f.id === fileId
-                  ? {
-                      ...f,
-                      uploaded: result,
-                      status: 'complete' as const,
-                      progress: 100,
-                      error: null,
-                    }
-                  : f
-              ),
-            },
-          },
-        };
-      });
-    },
-
-    updateFileError: (
-      formId: string,
-      fieldName: string,
-      fileId: string,
-      error: string
-    ) => {
-      set((state) => {
-        const files = state.fileEntries[formId]?.[fieldName];
-        if (!files) return state;
-
-        return {
-          fileEntries: {
-            ...state.fileEntries,
-            [formId]: {
-              ...(state.fileEntries[formId] || {}),
-              [fieldName]: files.map((f) =>
-                f.id === fileId
-                  ? { ...f, error, status: 'error' as const, progress: null }
-                  : f
-              ),
-            },
-          },
-        };
-      });
-    },
-
-    markFileUploading: (formId: string, fieldName: string, fileId: string) => {
-      set((state) => {
-        const files = state.fileEntries[formId]?.[fieldName];
-        if (!files) return state;
-
-        return {
-          fileEntries: {
-            ...state.fileEntries,
-            [formId]: {
-              ...(state.fileEntries[formId] || {}),
-              [fieldName]: files.map((f) =>
-                f.id === fileId
-                  ? {
-                      ...f,
-                      status: 'uploading' as const,
-                      progress: 0,
-                      error: null,
-                    }
-                  : f
-              ),
-            },
-          },
-        };
-      });
-    },
-
-    clearFieldFiles: (formId: string, fieldName: string) => {
-      const files = get().fileEntries[formId]?.[fieldName];
-      if (files) {
-        files.forEach((f) => revokePreviewURL(f.previewURL));
-      }
-
-      set((state) => {
-        const formEntries = state.fileEntries[formId];
-        if (!formEntries) return state;
-
-        const { [fieldName]: _, ...remainingFields } = formEntries;
-        return {
-          fileEntries: {
-            ...state.fileEntries,
-            [formId]: remainingFields,
-          },
-        };
-      });
-    },
-
-    getFieldFiles: (formId: string, fieldName: string) => {
-      return get().fileEntries[formId]?.[fieldName] ?? EMPTY_FILES;
-    },
-  }),
+      getFieldFiles: (formId: string, fieldName: string) => {
+        return get().fileEntries[formId]?.[fieldName] ?? EMPTY_FILES;
+      },
+    };
+  },
 });
 
-// Forms reach the store through this reference (uploadStoreRef): loaded with the
-// file fields, never by a form without them
 setLoadedUploadStore(useUploadStore);
-
-// ===================================================================
-// Selector Hooks (for convenience)
-// ===================================================================
 
 /**
  * Hook to get total upload progress for a form
  */
 export const useTotalProgress = (formId: string): number =>
-  useUploadStore((state) => {
-    const formUploads = state.uploads[formId];
-    if (!formUploads) return 100;
-
-    const fields = Object.values(formUploads);
-    if (fields.length === 0) return 100;
-
-    const total = fields.reduce((sum, field) => sum + field.progress, 0);
-    return Math.round(total / fields.length);
-  });
+  useUploadStore((state) => totalProgress(state.uploads[formId]));
 
 /**
  * Hook to check if any field is currently uploading
  */
 export const useIsUploading = (formId: string): boolean =>
-  useUploadStore((state) => {
-    const formUploads = state.uploads[formId];
-    if (!formUploads) return false;
-
-    return Object.values(formUploads).some(
-      (field) => field.status === 'uploading'
-    );
-  });
+  useUploadStore((state) => anyUploading(state.uploads[formId]));
 
 /**
  * Hook to get upload progress for a specific field

@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/components/SortableCardList.tsx
 
 /**
  * @fileoverview SortableCardList component
@@ -131,8 +130,6 @@ function SortableCard({ id, index, count, label, disabled, handleOnly, move, onR
   const { t } = useTranslation('crud');
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } =
     useSortable({ id, disabled });
-  // Keyboard always goes through the handle (the activator): it is the focusable,
-  // labelled control. Mouse and touch start from the whole card unless handleOnly.
   const cardListeners = handleOnly || disabled ? undefined : listeners;
 
   return (
@@ -231,7 +228,6 @@ export function SortableCardList({
 }: SortableCardListProps) {
   const { t } = useTranslation('crud');
   const sensors = useSensors(
-    // 8px before a mouse drag starts, 200ms hold on touch: clicks and scrolls stay clicks and scrolls.
     useSensor(CardMouseSensor, { activationConstraint: { distance: 8 } }),
     useSensor(CardTouchSensor, { activationConstraint: { delay: 200, tolerance: 5 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })

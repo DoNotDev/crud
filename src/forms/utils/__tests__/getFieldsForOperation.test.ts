@@ -8,14 +8,14 @@
  * @author AMBROISE PARK Consulting
  */
 
+import { requiredTitleEntity } from '@dndev/test-entities';
 import { describe, it, expect } from 'vitest';
 
 import { defineEntity, EDITABLE, type EntityField, type FieldType } from '@donotdev/core';
 
-import { requiredTitleEntity } from '@dndev/test-entities';
 
-import { getFieldsForOperation } from '../getFieldsForOperation';
 import { callerAs } from '../../../__tests__/fixtures/callers';
+import { getFieldsForOperation } from '../getFieldsForOperation';
 
 /** Helper to build minimal field config */
 function field(
@@ -31,10 +31,6 @@ function field(
 }
 
 describe('getFieldsForOperation', () => {
-  // -------------------------------------------------------------------------
-  // Generated / Computed exclusion
-  // -------------------------------------------------------------------------
-
   describe('generated and computed fields', () => {
     const fields: Record<string, EntityField<FieldType>> = {
       title: field({ name: 'title', label: 'Title' }),
@@ -108,9 +104,6 @@ describe('getFieldsForOperation', () => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Visibility filtering
-  // -------------------------------------------------------------------------
 
   describe('visibility', () => {
     const fields: Record<string, EntityField<FieldType>> = {
@@ -180,9 +173,6 @@ describe('getFieldsForOperation', () => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Editability
-  // -------------------------------------------------------------------------
 
   describe('editability', () => {
     const fields: Record<string, EntityField<FieldType>> = {
@@ -245,9 +235,6 @@ describe('getFieldsForOperation', () => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // availableFields filter
-  // -------------------------------------------------------------------------
 
   describe('availableFields', () => {
     const fields: Record<string, EntityField<FieldType>> = {
@@ -272,19 +259,13 @@ describe('getFieldsForOperation', () => {
         caller: callerAs('user'),
         availableFields: ['title'],
       });
-      // Create mode doesn't filter by availableFields (no backend data)
-      // The function checks `operation === 'edit' && availableFields`
       expect(result.length).toBe(3);
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Entity input format
-  // -------------------------------------------------------------------------
 
   describe('accepts Entity object with name and fields', () => {
     it('extracts fields from Entity-shaped input', () => {
-      // requiredTitleEntity: one consumer field (`title`) next to the framework fields.
       const result = getFieldsForOperation(requiredTitleEntity, {
         operation: 'create',
         caller: callerAs('user'),
@@ -294,9 +275,6 @@ describe('getFieldsForOperation', () => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Default caller
-  // -------------------------------------------------------------------------
 
   describe('defaults', () => {
     it('defaults the caller to a guest when not provided', () => {
@@ -314,9 +292,6 @@ describe('getFieldsForOperation', () => {
       expect(names).not.toContain('adminOnly');
     });
   });
-  // -------------------------------------------------------------------------
-  // Audience rules and vector fields
-  // -------------------------------------------------------------------------
 
   describe('audience rules', () => {
     const notes = defineEntity({

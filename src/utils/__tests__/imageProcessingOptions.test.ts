@@ -1,5 +1,3 @@
-// packages/features/crud/src/utils/__tests__/imageProcessingOptions.test.ts
-
 import { describe, expect, it } from 'vitest';
 
 import { readImageProcessingOptions } from '../imageProcessing';

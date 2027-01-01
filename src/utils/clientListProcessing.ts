@@ -1,5 +1,3 @@
-// packages/features/crud/src/utils/clientListProcessing.ts
-
 /**
  * @fileoverview Client-side list processing utilities
  * @description Pure functions for filtering, searching, and sorting entity items.
@@ -14,7 +12,6 @@ import { describeEntity } from '@donotdev/core';
 import type { AnyEntity } from '@donotdev/core';
 
 import { matchesFilter } from './matchesFilter';
-import { isFilterable } from '../fieldTypeRegistry';
 import type { FilterState } from '../types';
 
 /**
@@ -48,6 +45,22 @@ export type ClientSort<T = Record<string, unknown>> =
   | ClientSortConfig
   | ((a: T, b: T) => number);
 
+/** Whether an item passes the filter of one field, matched by the field's type and `filter` config. */
+export function matchesFieldFilter(
+  item: Readonly<Record<string, unknown>>,
+  fieldName: string,
+  filterValue: FilterState[string],
+  entity: AnyEntity
+): boolean {
+  const fieldConfig = entity.fields[fieldName];
+  return matchesFilter(
+    item[fieldName],
+    filterValue,
+    fieldConfig?.type || 'text',
+    fieldConfig?.filter
+  );
+}
+
 /**
  * Apply filter state to items using entity field type metadata: every filter must
  * match ({@link matchesFilter} semantics per field type; the field's `filter.wildcard`
@@ -75,16 +88,9 @@ export function applyFilters<T extends Record<string, any>>(
   if (filterEntries.length === 0) return items;
 
   return items.filter((item) =>
-    filterEntries.every(([fieldName, filterValue]) => {
-      const fieldConfig = entity.fields[fieldName];
-      const fieldType = fieldConfig?.type || 'text';
-      return matchesFilter(
-        item[fieldName],
-        filterValue,
-        fieldType,
-        fieldConfig?.filter
-      );
-    })
+    filterEntries.every(([fieldName, filterValue]) =>
+      matchesFieldFilter(item, fieldName, filterValue, entity)
+    )
   );
 }
 
@@ -101,17 +107,14 @@ export function applyFilters<T extends Record<string, any>>(
  * @since 0.0.1
  */
 export function getSearchableFields(entity: AnyEntity): string[] {
-  // Explicit config takes priority
   if (entity.search?.fields && entity.search.fields.length > 0) {
     return entity.search.fields;
   }
 
-  // Auto-detect: all visible text fields
   const result: string[] = [];
   const { fields } = describeEntity(entity);
 
   for (const [fieldName, descriptor] of Object.entries(fields)) {
-    // Skip hidden/technical fields
     if (
       descriptor.visibleAt === 'hidden' ||
       descriptor.visibleAt === 'technical'
@@ -151,7 +154,6 @@ export function applySearch<T extends Record<string, any>>(
   const searchLower = query.toLowerCase();
   const searchFields = getSearchableFields(entity);
 
-  // Fallback: if no searchable fields found, search all values (original behavior)
   if (searchFields.length === 0) {
     return items.filter((item) =>
       Object.values(item).some((value) => {
@@ -166,7 +168,6 @@ export function applySearch<T extends Record<string, any>>(
       const value = item[fieldName];
       if (value === null || value === undefined) return false;
 
-      // Handle address objects
       if (typeof value === 'object' && 'formatted_address' in value) {
         return String(value.formatted_address)
           .toLowerCase()
@@ -213,17 +214,14 @@ export function applySort<T extends Record<string, any>>(
     const aVal = a[field];
     const bVal = b[field];
 
-    // Nulls last regardless of direction
     if (aVal == null && bVal == null) return 0;
     if (aVal == null) return 1;
     if (bVal == null) return -1;
 
-    // Numeric comparison
     if (typeof aVal === 'number' && typeof bVal === 'number') {
       return (aVal - bVal) * multiplier;
     }
 
-    // Price comparison (by amount)
     if (
       typeof aVal === 'object' &&
       'amount' in aVal &&
@@ -233,12 +231,10 @@ export function applySort<T extends Record<string, any>>(
       return ((aVal.amount as number) - (bVal.amount as number)) * multiplier;
     }
 
-    // Date comparison
     if (aVal instanceof Date && bVal instanceof Date) {
       return (aVal.getTime() - bVal.getTime()) * multiplier;
     }
 
-    // String comparison (default)
     return String(aVal).localeCompare(String(bVal)) * multiplier;
   });
 }

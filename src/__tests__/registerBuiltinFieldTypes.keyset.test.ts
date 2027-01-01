@@ -1,5 +1,3 @@
-// packages/features/crud/src/__tests__/registerBuiltinFieldTypes.keyset.test.ts
-
 /**
  * @fileoverview Key-set parity of the formatter registry
  * @description Design 2026-11-17 §6 "Key-set parity": FIELD_TYPES = keys of

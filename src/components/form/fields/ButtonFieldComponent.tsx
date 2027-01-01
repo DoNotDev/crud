@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/form/fields/ButtonFieldComponent.tsx
-
 /**
  * @fileoverview ButtonFieldComponent
  * @description Button field component for form inputs

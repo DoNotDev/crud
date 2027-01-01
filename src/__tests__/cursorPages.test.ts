@@ -1,5 +1,3 @@
-// packages/features/crud/src/__tests__/cursorPages.test.ts
-
 /**
  * @fileoverview Numbered pages over a cursor read (`utils/cursorPages`)
  * @description Regression: a jump past the next page (1 → 3) read from the cursor starting

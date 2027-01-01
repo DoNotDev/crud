@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/components/controlled/complex/ControlledGeoPointField.tsx
 
 import type { ReactElement } from 'react';
 import { Controller } from 'react-hook-form';
@@ -32,8 +31,6 @@ export function ControlledGeoPointField(
           value: GeoPoint | React.ChangeEvent<HTMLInputElement>
         ) => {
           if ('target' in value) {
-            // Event - parse JSON
-
             try {
               const parsed = JSON.parse(value.target.value);
 
@@ -42,8 +39,6 @@ export function ControlledGeoPointField(
               field.onChange({ lat: 0, lng: 0 });
             }
           } else {
-            // Direct value
-
             field.onChange(value || { lat: 0, lng: 0 });
           }
         };

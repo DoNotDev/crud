@@ -1,18 +1,17 @@
+import { draftAcknowledgementEntity as entity } from '@dndev/test-entities';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { createElement, type ReactElement, type ReactNode } from 'react';
 import { useController } from 'react-hook-form';
-import * as v from 'valibot';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { toast } from '@donotdev/components';
 
+import { callerAs } from '../../../__tests__/fixtures/callers';
 import { UploadProvider } from '../../../contexts/UploadContext';
 import { useFileUpload } from '../../../hooks/useFileUpload';
 import { useFormStore } from '../../../stores';
 import { useUploadStore } from '../../../stores/UploadStore';
 import { useEntityForm } from '../useEntityForm';
-import { draftAcknowledgementEntity as entity } from '@dndev/test-entities';
-import { callerAs } from '../../../__tests__/fixtures/callers';
 
 const gate = vi.hoisted(() => ({ hold: undefined as (() => Promise<void>) | undefined }));
 vi.mock('@donotdev/components', async (importOriginal) => ({
@@ -195,7 +194,6 @@ describe('entity form local drafts and submitted editor baselines', () => {
     }));
     await waitFor(() => expect(toast).toHaveBeenCalledOnce());
     expect(vi.mocked(toast).mock.calls[0]?.[0]).toMatchObject({ toastType: 'warning', duration: Infinity });
-    // form.record is the current stored row; the draft's base is only the conflict check.
     expect(result.current.record).toMatchObject({ updatedAt: '2026-02-01T00:00:00.000Z' });
   });
 
@@ -230,7 +228,6 @@ describe('entity form local drafts and submitted editor baselines', () => {
   it('persists the draft at submit so a failed save after unmount keeps edits made inside the debounce', async () => {
     vi.useFakeTimers();
     const { result, unmount } = mount();
-    // Edit and submit at once: the 3s autosave has not fired.
     act(() => result.current.setValue('title', 'Edited just now', { shouldDirty: true }));
     const request = deferred();
     const submit = vi.fn(() => request.promise);
@@ -240,7 +237,6 @@ describe('entity form local drafts and submitted editor baselines', () => {
     });
     expect(submit).toHaveBeenCalledOnce();
     expect(draft()).toMatchObject({ title: 'Edited just now' });
-    // The page leaves before the server answers, then the save fails.
     unmount();
     await act(async () => { request.reject(new Error('server rejected')); await pending; });
     expect(draft()).toMatchObject({ title: 'Edited just now' });
@@ -258,7 +254,6 @@ describe('entity form local drafts and submitted editor baselines', () => {
     await act(async () => { request.resolve(); await pending; });
     expect(result.current.isDirty).toBe(true);
     expect(draft()).toMatchObject({ address: { city: 'Later city' } });
-    // Returning to the accepted snapshot is clean, not the original pre-save baseline.
     act(() => result.current.setValue('address.city', defaults.address.city, { shouldDirty: true }));
     expect(result.current.isDirty).toBe(false);
   });
@@ -276,7 +271,6 @@ describe('entity form local drafts and submitted editor baselines', () => {
     const submit = vi.fn((_data: Record<string, unknown>) => request.promise);
     let pending!: Promise<void>;
     act(() => { pending = result.current.handleSubmit(submit)(); });
-    // Attach rejection handling before settling the deferred request.
     const settled = pending.then(() => undefined, (error: unknown) => error);
     await waitFor(() => expect(enteredValidation).toHaveBeenCalledOnce());
     act(() => result.current.setValue('address.street', 'During validation', { shouldDirty: true }));

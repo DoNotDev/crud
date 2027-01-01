@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/form/fields/types.ts
-
 /**
  * @fileoverview Shared Field Component Types
  * @description Types shared between field components to break circular dependencies

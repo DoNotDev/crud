@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/controlled/fieldOptions.ts
-
 import type {
   BuiltInFieldType,
   EntityField,

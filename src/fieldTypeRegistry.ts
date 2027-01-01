@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/fieldTypeRegistry.ts
 
 /**
  * @fileoverview Unified Field Type Registry: storage, readers and the built-in registration.
@@ -33,8 +32,6 @@ export type {
   FieldTypeMetadata,
 } from './fieldTypeRegistry.types';
 
-// --- Storage (globalThis-backed to survive chunk splits) ---
-
 interface MetadataRegistryState {
   registry: Map<string, FieldTypeMetadata>;
   builtinsRegistered: boolean;
@@ -56,8 +53,6 @@ export function getMetadataRegistry(): Map<string, FieldTypeMetadata> {
   }
   return state.registry;
 }
-
-// --- Readers (public API) ---
 
 export function getFieldTypeMetadata(
   type: string
@@ -90,8 +85,6 @@ export function clearFieldTypeRegistry(): void {
   state.registry.clear();
   state.builtinsRegistered = false;
 }
-
-// --- Registration ---
 
 /**
  * Register a built-in field type with all metadata.

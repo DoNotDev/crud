@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/controlled/complex/index.ts
-
 export { ControlledAddressField } from './ControlledAddressField';
 
 export {

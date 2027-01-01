@@ -1,5 +1,3 @@
-// packages/features/crud/src/utils/__tests__/privateFiles.test.tsx
-
 /**
  * @fileoverview Private files (field `fieldSpecific.private`, security audit F4
  * 2026-11-28): upload to the adapter's private store (path, no URL), delete by path,

@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/form/fields/ComboboxComponent.tsx
-
 /**
  * @fileoverview Combobox Component
  * @description Renders a searchable combobox input with optional creatable mode.
@@ -17,7 +15,6 @@ import type { ChangeEvent, ComponentType } from 'react';
 import {
   Combobox,
   Stack,
-  cn,
   FieldMessage,
   fieldMessageAria,
 } from '@donotdev/components';

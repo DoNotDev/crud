@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/form/fields/HiddenFieldComponent.tsx
-
 /**
  * @fileoverview HiddenFieldComponent
  * @description Hidden field component for form inputs

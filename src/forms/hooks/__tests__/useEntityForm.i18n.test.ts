@@ -1,3 +1,4 @@
+import { adminNamespaceEntity as admin, shopNamespaceEntity as shop } from '@dndev/test-entities';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
@@ -6,10 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getI18nInstance, RequestLanguageProvider } from '@donotdev/core';
 
 import { useEntityForm } from '../useEntityForm';
-import { adminNamespaceEntity as admin, shopNamespaceEntity as shop } from '@dndev/test-entities';
 
-// Exercise the real framework translation hook with an isolated i18next instance.
-vi.mock('../../../../../../core/i18n/src/instance.vite', async () => {
+vi.mock('../../../../../../core/i18n/src/instance', async () => {
   const { createInstance } = await import('i18next');
   const instance = createInstance();
   const { initReactI18next } = await import('react-i18next');

@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/form/fields/__tests__/InlineFieldRow.test.tsx
-
 import { render, screen } from '@testing-library/react';
 import { describe, it, expect } from 'vitest';
 

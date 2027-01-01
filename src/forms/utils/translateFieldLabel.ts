@@ -1,5 +1,3 @@
-// packages/features/crud/src/forms/utils/translateFieldLabel.ts
-
 /**
  * @fileoverview Field label translation utility
  * @description Centralized helper for translating field labels with namespace support.
@@ -42,8 +40,7 @@ import type { EntityField, FieldType } from '@donotdev/core';
  */
 export function translateLabel(
   label: string,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: t prop signature shared by field components; narrowing it is a breaking change for callers
-  t: (key: string, options?: Record<string, any>) => string
+  t: (key: string, options?: Record<string, unknown>) => string
 ): string {
   return translateEntityLabel(label, t);
 }
@@ -88,8 +85,7 @@ export function translateLabel(
 export function translateFieldLabel<T extends FieldType = FieldType>(
   fieldName: string,
   config: EntityField<T> | undefined,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: t prop signature shared by field components; narrowing it is a breaking change for callers
-  t: (key: string, options?: Record<string, any>) => string
+  t: (key: string, options?: Record<string, unknown>) => string
 ): string {
   const label = config?.label || fieldName;
   return translateLabel(label, t);

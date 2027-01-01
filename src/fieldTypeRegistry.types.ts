@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/fieldTypeRegistry.types.ts
 
 /**
  * @fileoverview Shared types for field type registry.
@@ -53,11 +52,9 @@ export type DisplayFormatterOptions = {
 };
 
 export type DisplayFormatter = (
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: exported signature; narrowing it is a breaking change for importers (deferred to a major, any-audit 2026-11-11)
-  value: any,
+  value: unknown,
   config: EntityField,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: t prop signature shared by field components; narrowing it is a breaking change for callers
-  t: (key: string, options?: Record<string, any>) => string,
+  t: (key: string, options?: Record<string, unknown>) => string,
   options?: DisplayFormatterOptions
 ) => string | ReactElement;
 
@@ -65,7 +62,7 @@ export type DisplayFormatter = (
  * Component registration for a field type
  */
 export interface ComponentRegistration {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: exported signature; narrowing it is a breaking change for importers (deferred to a major, any-audit 2026-11-11)
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: each field component declares its own props; a registry of all of them needs `any` (parameter contravariance)
   controlled: ComponentType<ControlledFieldProps<any, any>>;
   uncontrolled?: ComponentType<UncontrolledFieldProps>;
 }

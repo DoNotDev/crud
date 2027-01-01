@@ -8,22 +8,16 @@
  * valibotResolver, proving that partial data passes update but fails create.
  */
 
+import { editableResolverEntity as testEntity } from '@dndev/test-entities';
 import { valibotResolver } from '@hookform/resolvers/valibot';
 import type { FieldValues, ResolverOptions } from 'react-hook-form';
 import type * as v from 'valibot';
 import { describe, it, expect } from 'vitest';
 
 import { createSchemas } from '@donotdev/core';
-import { editableResolverEntity as testEntity } from '@dndev/test-entities';
-
-// ---------------------------------------------------------------------------
-// Test Entity: mimics apartment with required fields + computed field
-// ---------------------------------------------------------------------------
 
 
-// ---------------------------------------------------------------------------
-// Helper: run resolver and return { values, errors }
-// ---------------------------------------------------------------------------
+
 
 async function resolve(
   schema: Parameters<typeof valibotResolver>[0],
@@ -37,9 +31,6 @@ async function resolve(
   return resolver(data as FieldValues, undefined, options);
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 describe('dynamicResolver schema selection', () => {
   const schemas = createSchemas(testEntity);
@@ -65,15 +56,11 @@ describe('dynamicResolver schema selection', () => {
         schemas.create as Parameters<typeof valibotResolver>[0],
         partialUpdate
       );
-      // create schema requires reference (required: true) → error
       expect(Object.keys(result.errors).length).toBeGreaterThan(0);
       expect(result.errors.reference).toBeDefined();
     });
   });
 
-  // -----------------------------------------------------------------------
-  // Create with full data must still pass create schema
-  // -----------------------------------------------------------------------
 
   describe('create operation (full data)', () => {
     const fullCreate = {
@@ -93,9 +80,6 @@ describe('dynamicResolver schema selection', () => {
     });
   });
 
-  // -----------------------------------------------------------------------
-  // Create with missing required field must fail create schema
-  // -----------------------------------------------------------------------
 
   describe('create operation (missing required)', () => {
     const missingRent = {
@@ -121,20 +105,14 @@ describe('dynamicResolver schema selection', () => {
     });
   });
 
-  // -----------------------------------------------------------------------
-  // Schema shape: generated fields excluded, computed fields included
-  // -----------------------------------------------------------------------
 
   describe('schema field inclusion', () => {
     it('create schema excludes generated fields (rent_cc)', () => {
-      // rent_cc uses EDITABLE.GENERATED → isWriteExcluded returns true
       const shape = (schemas.create as v.ObjectSchema<any, any>).entries;
       expect(shape).not.toHaveProperty('rent_cc');
     });
 
     it('create schema includes computed fields (district_code)', () => {
-      // district_code uses EDITABLE.COMPUTED → NOT excluded from write schemas
-      // (computed = frontend-set, DB-persisted)
       const shape = (schemas.create as v.ObjectSchema<any, any>).entries;
       expect(shape).toHaveProperty('district_code');
     });
@@ -145,7 +123,6 @@ describe('dynamicResolver schema selection', () => {
     });
 
     it('update schema includes computed fields as optional', async () => {
-      // Partial update without computed field must pass
       const result = await resolve(
         schemas.update as Parameters<typeof valibotResolver>[0],
         { id: 'apt-1', rent: 900 }

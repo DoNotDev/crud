@@ -1,5 +1,3 @@
-// packages/features/crud/src/utils/__tests__/matchesFilter.test.ts
-
 /**
  * @fileoverview Tests for matchesFilter
  * @description Unit tests for pure filter matching across all field types.
@@ -14,7 +12,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { FilterType } from '../../fieldTypeRegistry.types';
 import { matchesFilter } from '../matchesFilter';
 
-// Mock the registry - we control what getFilterType returns per test
 vi.mock('../../fieldTypeRegistry', () => ({
   getFilterType: vi.fn(),
 }));
@@ -33,8 +30,6 @@ describe('matchesFilter', () => {
     mockGetFilterType.mockReset();
   });
 
-  // ─── Empty / falsy filter → pass everything ───────────────────────
-
   describe('empty filter', () => {
     it('returns true when filterValue is empty string', () => {
       expect(matchesFilter('anything', '' as any, 'text')).toBe(true);
@@ -48,8 +43,6 @@ describe('matchesFilter', () => {
       expect(matchesFilter('anything', undefined as any, 'text')).toBe(true);
     });
   });
-
-  // ─── Text filters (default string contains) ──────────────────────
 
   describe('text filter (string contains)', () => {
     beforeEach(() => setFilterType('text'));
@@ -78,8 +71,6 @@ describe('matchesFilter', () => {
       expect(matchesFilter(12345, '234', 'text')).toBe(true);
     });
   });
-
-  // ─── Select filter (exact option code) ───────────────────────────
 
   describe('select filter', () => {
     beforeEach(() => setFilterType('select'));
@@ -124,8 +115,6 @@ describe('matchesFilter', () => {
     });
   });
 
-  // ─── Reference filter (exact id) ─────────────────────────────────
-
   describe('reference filter', () => {
     beforeEach(() => setFilterType('reference'));
 
@@ -146,8 +135,6 @@ describe('matchesFilter', () => {
       ).toBe(false);
     });
   });
-
-  // ─── Number range filters ────────────────────────────────────────
 
   describe('number range filter', () => {
     beforeEach(() => setFilterType('range'));
@@ -172,7 +159,6 @@ describe('matchesFilter', () => {
       expect(matchesFilter(55, { min: '10', max: '50' }, 'number')).toBe(false);
     });
 
-    // Min only
     it('min only: includes values >= min', () => {
       expect(matchesFilter(100, { min: '10' }, 'number')).toBe(true);
     });
@@ -185,7 +171,6 @@ describe('matchesFilter', () => {
       expect(matchesFilter(undefined, { min: '10' }, 'number')).toBe(false);
     });
 
-    // Max only (min key must exist but be empty for range branch to activate)
     it('max only: includes values <= max', () => {
       expect(matchesFilter(5, { min: '', max: '50' }, 'number')).toBe(true);
     });
@@ -204,25 +189,20 @@ describe('matchesFilter', () => {
       expect(matchesFilter(100, { min: '', max: '50' }, 'number')).toBe(false);
     });
 
-    // Both set: excludes null
     it('min+max: excludes null', () => {
       expect(matchesFilter(null, { min: '10', max: '50' }, 'number')).toBe(
         false
       );
     });
 
-    // Neither set: passes through
     it('empty range object: returns true (no filter)', () => {
       expect(matchesFilter(42, { min: '', max: '' }, 'number')).toBe(true);
     });
 
-    it('empty object without min key falls through to string filter', () => {
-      // {} has no 'min' key, so it never enters the range branch
-      // Falls to string comparison: String(42).includes(String({})) = '42'.includes('[object Object]') = false
-      expect(matchesFilter(42, {} as any, 'number')).toBe(false);
+    it('object without bounds: returns true (no filter)', () => {
+      expect(matchesFilter(42, {}, 'number')).toBe(true);
     });
 
-    // String coercion
     it('coerces string itemValue to number', () => {
       expect(matchesFilter('25', { min: '10', max: '50' }, 'number')).toBe(
         true
@@ -235,8 +215,6 @@ describe('matchesFilter', () => {
       );
     });
   });
-
-  // ─── Price range filters ─────────────────────────────────────────
 
   describe('price range filter', () => {
     beforeEach(() => setFilterType('range'));
@@ -269,8 +247,6 @@ describe('matchesFilter', () => {
       expect(matchesFilter(null, { min: '', max: '50' }, 'price')).toBe(true);
     });
   });
-
-  // ─── Date range filters (string format) ──────────────────────────
 
   describe('date range filter (string min/max)', () => {
     beforeEach(() => setFilterType('range'));
@@ -348,7 +324,28 @@ describe('matchesFilter', () => {
     });
   });
 
-  // ─── Datetime range filters (object with date+time) ──────────────
+  describe('range bounds per kind of value', () => {
+    beforeEach(() => setFilterType('range'));
+
+    it.each([
+      ['timestamp', '2024-12-31T14:00:00Z', '2024-12-31', '2024-12-31', true],
+      ['timestamp', '2025-01-01T00:00:00Z', '2024-12-31', '2024-12-31', false],
+      ['month', '2024-06', '2024-06-01', '2024-06-30', true],
+      ['month', '2024-07', '2024-06-01', '2024-06-30', false],
+      ['week', '2024-W01', '2024-01-01', '2024-01-01', true],
+      ['week', '2026-W53', '2026-12-28', '2026-12-28', true],
+      ['time', '14:30:20', '09:00', '14:30', true],
+      ['time', '08:59', '09:00', '', false],
+      ['year', 2024, '2024', '2024', true],
+      ['number', 9, '10', '', false],
+    ])('%s %s in [%s, %s]: %s', (type, value, min, max, expected) => {
+      expect(matchesFilter(value, { min, max }, type)).toBe(expected);
+    });
+
+    it('a number that is no date is refused, not thrown', () => {
+      expect(matchesFilter(1e20, { date: '2024-06-15' }, 'date')).toBe(false);
+    });
+  });
 
   describe('datetime range filter (object min/max with time)', () => {
     beforeEach(() => setFilterType('range'));
@@ -419,8 +416,6 @@ describe('matchesFilter', () => {
     });
   });
 
-  // ─── Single date filter (exact match) ─────────────────────────────
-
   describe('single date filter (exact date object)', () => {
     beforeEach(() => setFilterType('range'));
 
@@ -477,8 +472,6 @@ describe('matchesFilter', () => {
     });
   });
 
-  // ─── Date array filter ────────────────────────────────────────────
-
   describe('date array filter', () => {
     beforeEach(() => setFilterType('range'));
 
@@ -527,8 +520,6 @@ describe('matchesFilter', () => {
     });
   });
 
-  // ─── Non-date array filter (select multiple) ─────────────────────
-
   describe('non-date array filter', () => {
     beforeEach(() => setFilterType('select'));
 
@@ -549,14 +540,11 @@ describe('matchesFilter', () => {
     });
 
     it('returns false for null itemValue', () => {
-      // date-like object entries with null itemValue
       expect(
         matchesFilter(null, [{ date: '2024-06-15' }] as any, 'select')
       ).toBe(false);
     });
   });
-
-  // ─── Rating filter ────────────────────────────────────────────────
 
   describe('rating filter', () => {
     beforeEach(() => setFilterType('rating'));
@@ -589,8 +577,6 @@ describe('matchesFilter', () => {
       expect(matchesFilter('5', '3', 'rating')).toBe(true);
     });
   });
-
-  // ─── Address filter ───────────────────────────────────────────────
 
   describe('address filter', () => {
     beforeEach(() => setFilterType('address'));
@@ -630,8 +616,6 @@ describe('matchesFilter', () => {
     });
   });
 
-  // ─── Multiselect filter (any-of, exact items) ─────────────────────
-
   describe('multiselect filter', () => {
     beforeEach(() => setFilterType('multiselect'));
 
@@ -662,7 +646,6 @@ describe('matchesFilter', () => {
     });
 
     it('array filter value does not compare the stringified array', () => {
-      // was: String(['dry','oily']) === 'dry,oily'
       expect(matchesFilter(['dry', 'oily'], ['dry,oily'], 'multiselect')).toBe(
         false
       );
@@ -708,8 +691,6 @@ describe('matchesFilter', () => {
     });
   });
 
-  // ─── Text filter keeps substring semantics ────────────────────────
-
   describe('text filter with wildcard config', () => {
     beforeEach(() => setFilterType('text'));
 
@@ -724,8 +705,6 @@ describe('matchesFilter', () => {
     });
   });
 
-  // ─── Unknown field type ───────────────────────────────────────────
-
   describe('unknown field type (unregistered)', () => {
     beforeEach(() => setFilterType(undefined));
 
@@ -739,8 +718,6 @@ describe('matchesFilter', () => {
       );
     });
   });
-
-  // ─── Boolean field (falls to string contains) ────────────────────
 
   describe('boolean field (string contains fallback)', () => {
     beforeEach(() => setFilterType('text'));

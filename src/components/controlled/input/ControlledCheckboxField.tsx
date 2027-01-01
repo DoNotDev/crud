@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/components/controlled/input/ControlledCheckboxField.tsx
 
 import type { ReactElement } from 'react';
 import { Controller } from 'react-hook-form';
@@ -22,7 +21,6 @@ export function ControlledCheckboxField(
 
   const { name, label, validation } = fieldConfig;
 
-  // Use translated string label
   const labelContent = typeof label === 'string' ? t(label) : label;
 
   return (

@@ -1,5 +1,3 @@
-// packages/features/crud/src/forms/utils/refusalMessage.ts
-
 /**
  * @fileoverview Message of a write the backend refused
  * @description One rule for refused cells (`useChildRows`) and the form's message

@@ -1,5 +1,4 @@
 'use client';
-// packages/features/crud/src/hooks/useReport.ts
 
 /**
  * @fileoverview useReport Hook
@@ -17,7 +16,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { DEFAULT_TABLE_PAGE_SIZE } from '@donotdev/components';
-
 import { useQuery } from '@donotdev/core';
 import type { dndevSchema, QueryOptions } from '@donotdev/core';
 
@@ -26,12 +24,13 @@ import { useCrudStore } from '../CrudStore';
 import { getCrudServiceInstance, useCrud } from '../useCrud';
 import {
   effectivePageMode,
+  forgetCursors,
   listRead,
   newCursorCache,
   outgrowsClientRead,
   pageOf,
 } from '../utils/cursorPages';
-import type { CursorCache, EffectivePageMode, PaginationConfig } from '../utils/cursorPages';
+import type { EffectivePageMode, PaginationConfig } from '../utils/cursorPages';
 
 /** Options of {@link useReport}. */
 export interface UseReportOptions {
@@ -73,12 +72,6 @@ export interface UseReportReturn<T> {
   error: Error | null;
   /** Reload the report now. */
   refresh: () => Promise<void>;
-}
-
-/** The cursors of the server pages read, for one set of query options. */
-interface Paging {
-  query: string;
-  cursors: CursorCache;
 }
 
 /**
@@ -148,7 +141,6 @@ export function useReport<T extends Record<string, unknown> = Record<string, unk
   const { page, pageSize } = pagination;
   const isAvailable = useCrud('status') === 'ready';
 
-  // Auto mode: in the browser until the read stops short of the matching rows (`hasMore`)
   const [autoSwitchedToServer, setAutoSwitchedToServer] = useState(false);
   const effectiveMode = effectivePageMode(pagination.mode, autoSwitchedToServer);
   const orderField = queryOptions.orderBy?.[0]?.field;
@@ -156,16 +148,11 @@ export function useReport<T extends Record<string, unknown> = Record<string, unk
     throw new Error(`useReport("${view}"): server pages need queryOptions.orderBy (a view has no key to page on).`);
   }
 
-  // Other query options start again from page 1's cursor.
   const queryJson = JSON.stringify(queryOptions);
-  const paging = useRef<Paging>({ query: queryJson, cursors: newCursorCache() });
-  if (paging.current.query !== queryJson) {
-    paging.current = { query: queryJson, cursors: newCursorCache() };
-  }
-  // One read per page shown: the cursors its rows record later never change it (as the lists').
+  const cursors = useMemo(newCursorCache, [view, queryJson, pageSize]);
   const read = useMemo(
-    () => listRead(queryOptions, pagination, effectiveMode, paging.current.cursors),
-    [queryJson, pagination.mode, effectiveMode, page, pageSize]
+    () => listRead(queryOptions, pagination, effectiveMode, cursors),
+    [queryJson, pagination.mode, effectiveMode, page, pageSize, cursors]
   );
   const readOptions: QueryOptions = read.options ?? {};
 
@@ -174,7 +161,6 @@ export function useReport<T extends Record<string, unknown> = Record<string, unk
     queryFn: (context) => {
       const service = getCrudServiceInstance();
       if (!service) throw new Error('useReport: the CRUD service is not ready');
-      // A report read (`report: true` down to `adapter.query`): the view's rows as they are.
       return service
         .getReportQueryOptions<T>(view, readOptions, schema)
         .queryFn(context);
@@ -186,7 +172,6 @@ export function useReport<T extends Record<string, unknown> = Record<string, unk
     ssr: false,
   });
 
-  // Reload after a confirmed write; the count seen at mount is not a write to follow.
   const confirmedWrites = useCrudStore((state) => state.confirmedWrites);
   const seenWrites = useRef(confirmedWrites);
   useEffect(() => {
@@ -195,25 +180,23 @@ export function useReport<T extends Record<string, unknown> = Record<string, unk
     void refetch();
   }, [confirmedWrites, refetch]);
 
-  // Auto mode: switch to server pages when the read stopped short of the matching rows
   useEffect(() => {
     if (outgrowsClientRead(pagination.mode, autoSwitchedToServer, data)) setAutoSwitchedToServer(true);
   }, [data, pagination.mode, autoSwitchedToServer]);
 
-  // Server mode: the page's rows; the cursor each page read ends with recorded (its last row's orderBy field).
   const rows = useMemo(() => {
     const items = data?.items ?? [];
     if (effectiveMode !== 'server' || orderField === undefined) return items;
     return pageOf(
       items,
       data?.lastVisible,
-      paging.current.cursors,
+      cursors,
       read.fromPage,
       page,
       pageSize,
       (row) => String(row[orderField] ?? '')
     );
-  }, [data, read, effectiveMode, orderField, page, pageSize]);
+  }, [data, read, effectiveMode, orderField, page, pageSize, cursors]);
 
   return {
     rows,
@@ -223,8 +206,7 @@ export function useReport<T extends Record<string, unknown> = Record<string, unk
     fetching: isFetching,
     error,
     refresh: async () => {
-      // From page 1's cursor again, as the lists' refresh
-      paging.current = { query: queryJson, cursors: newCursorCache() };
+      forgetCursors(cursors);
       await refetch();
     },
   };

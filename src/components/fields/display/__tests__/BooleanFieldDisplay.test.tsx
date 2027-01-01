@@ -1,5 +1,3 @@
-// packages/features/crud/src/components/fields/display/__tests__/BooleanFieldDisplay.test.tsx
-
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -11,7 +9,7 @@ afterEach(cleanup);
 /** French `crud:boolean.*`, the documented Yes / No keys */
 const t = (key: string) =>
   ({ 'crud:boolean.yes': 'Oui', 'crud:boolean.no': 'Non' })[key] ?? key;
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: the config is not read for booleans
+ 
 const config = {} as any;
 
 describe('Yes / No field displays', () => {
@@ -30,7 +28,7 @@ describe('Yes / No field displays', () => {
 
   it('an empty value shows the documented dash', () => {
     render(
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- why: an empty row value
+       
       <CheckboxFieldDisplay config={config} value={null as any} t={t} />
     );
     expect(screen.getByText('—')).toBeTruthy();

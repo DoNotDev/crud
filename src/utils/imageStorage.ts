@@ -1,5 +1,3 @@
-// packages/features/crud/src/utils/imageStorage.ts
-
 /**
  * @fileoverview Image Storage Utilities
  * @description Handle image uploads to storage with progress tracking, WebP conversion, and thumbnails.
@@ -14,20 +12,12 @@
 import { handleError, getProvider } from '@donotdev/core';
 import type { Picture } from '@donotdev/core';
 
-/** Progress callback for upload operations (local definition to avoid static Firebase import) */
-type UploadProgressCallback = (progress: {
-  bytesTransferred: number;
-  totalBytes: number;
-  progress: number;
-}) => void;
+import { sanitizeFilename } from './fileStorage';
+import type { UploadProgress, UploadProgressCallback } from './fileStorage';
 
 export type { Picture };
 
-export interface UploadProgress {
-  bytesTransferred: number;
-  totalBytes: number;
-  progress: number; // 0-100
-}
+export type { UploadProgress };
 
 export interface UploadImageOptions {
   /** Folder path within the storage bucket (optional, uploads to bucket root if omitted) */
@@ -43,18 +33,8 @@ export interface UploadImageOptions {
 }
 
 /**
- * Sanitize filename for storage
- */
-function sanitizeFilename(filename: string): string {
-  return filename
-    .replace(/[^a-zA-Z0-9.-]/g, '_') // Replace special chars with underscore
-    .replace(/_{2,}/g, '_') // Remove consecutive underscores
-    .toLowerCase();
-}
-
-/**
  * Upload full and thumbnail images to storage with progress tracking.
- * Uses configured storage provider, or Firebase as default fallback.
+ * Goes to the configured storage provider; what was stored is removed when it fails.
  */
 export async function uploadImage(
   fullBlob: Blob,
@@ -75,24 +55,17 @@ export async function uploadImage(
   const thumbPath = storagePath ? `${storagePath}/${thumbName}` : thumbName;
 
   try {
-    const fullFile = new File([fullBlob], `${baseNameWithoutExt}_full.webp`, {
+    const fullFile = new File([fullBlob], fullName, {
       type: 'image/webp',
     });
-    const thumbFile = new File(
-      [thumbBlob],
-      `${baseNameWithoutExt}_thumb.webp`,
-      { type: 'image/webp' }
-    );
-
-    let fullUrl: string;
-    let thumbUrl: string;
+    const thumbFile = new File([thumbBlob], thumbName, { type: 'image/webp' });
 
     const storage = getProvider('storage');
 
     const fullResult = await storage.upload(fullFile, {
       storagePath,
       bucket,
-      filename: `${baseNameWithoutExt}_full.webp`,
+      filename: fullName,
       onProgress: onProgress
         ? (pct) =>
             onProgress({
@@ -103,21 +76,18 @@ export async function uploadImage(
         : undefined,
       signal,
     });
-    fullUrl = fullResult.url;
 
     if (signal?.aborted) {
       try {
         await storage.delete(fullResult.url);
-      } catch {
-        /* ignore cleanup errors */
-      }
+      } catch {}
       throw new Error('Upload cancelled');
     }
 
     const thumbResult = await storage.upload(thumbFile, {
       storagePath,
       bucket,
-      filename: `${baseNameWithoutExt}_thumb.webp`,
+      filename: thumbName,
       onProgress: onProgress
         ? (pct) =>
             onProgress({
@@ -128,25 +98,21 @@ export async function uploadImage(
         : undefined,
       signal,
     });
-    thumbUrl = thumbResult.url;
 
-    return { fullUrl, thumbUrl };
+    return { fullUrl: fullResult.url, thumbUrl: thumbResult.url };
   } catch (error) {
-    // Cleanup on error
     try {
       const s = getProvider('storage');
       await s.delete(fullPath, { bucket }).catch(() => {});
       await s.delete(thumbPath, { bucket }).catch(() => {});
-    } catch {
-      // Ignore cleanup errors
-    }
+    } catch {}
 
     throw error;
   }
 }
 
 /**
- * Delete image from storage. Uses configured provider, or Firebase as default fallback.
+ * Delete an image and its thumbnail from the configured storage provider.
  */
 export async function deleteImage(picture: Picture): Promise<void> {
   try {

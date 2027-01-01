@@ -1,5 +1,3 @@
-// packages/features/crud/src/__tests__/CrudService.readPaths.test.ts
-
 /**
  * @fileoverview Read-path parity: every read that fills the cache yields the same rows
  * @description get() / getDocQueryOptions share `['crud', c, 'get', id]`; query() /
@@ -23,12 +21,10 @@ vi.mock('@donotdev/core', () => ({
   getI18nInstance: () => ({ t: (key: string) => key }),
   hasProvider: () => true,
   getProvider: vi.fn(),
-  // Test schemas flag restriction directly; the real introspection has its own tests.
   hasRestrictedVisibility: (schema: { restricted?: boolean }) =>
     schema?.restricted === true,
   withTimeout: <T>(p: Promise<T>) => p,
   DEFAULT_CRUD_TIMEOUT: 30_000,
-  // No registered entity: no read conditions to refuse on a direct adapter
   getEntityByCollection: () => undefined,
 }));
 
